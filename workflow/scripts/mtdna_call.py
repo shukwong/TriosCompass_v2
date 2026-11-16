@@ -23,7 +23,8 @@ import pysam
 
 from mtdna import read_pedigree, write_table
 from mtdna_reads import prepare_reads, rotate_sequence, validate_rcrs, write_reference
-from mtdna_pileup import load_candidates, merge_candidates, write_candidates_vcf, count_sample_candidates, COLUMNS
+from mtdna_pileup import (load_candidates, merge_candidates, write_candidates_vcf,
+                          count_sample_candidates, COLUMNS, CONTROL_END, CONTROL_START)
 
 DEFAULTS = dict(contig="chrM", shift=8000, threads=2, java_heap_mb=3000,
                 min_mapq=20, min_baseq=30, autosomal_windows=10,
@@ -146,7 +147,12 @@ def alignment_and_calls(runner, sequence, r1, r2, sample, stage, nuclear_depth):
         raw, filtered, final = (Path(str(prefix) + suffix) for suffix in (".raw.vcf.gz", ".filtered.vcf.gz", ".numt.vcf.gz"))
         f1r2 = Path(str(prefix) + ".f1r2.tar.gz")
         priors = Path(str(prefix) + ".orientation.tar.gz")
-        runner.gatk(["Mutect2", "-R", fasta, "-I", bam, "-O", raw, "--mitochondria-mode", "true",
+        # Call only the region owned by this linearization. The control region
+        # is contiguous after rotation; all rCRS bases are covered exactly once.
+        start, end = ((CONTROL_END + 1, CONTROL_START - 1) if not rotation else
+                      (CONTROL_START - rotation, len(sequence) + CONTROL_END - rotation))
+        interval = f"{cfg['contig']}:{start}-{end}"
+        runner.gatk(["Mutect2", "-R", fasta, "-I", bam, "-O", raw, "-L", interval, "--mitochondria-mode", "true",
                      "--max-reads-per-alignment-start", "0", "--max-mnp-distance", "0",
                      "--minimum-mapping-quality", cfg["min_mapq"], "--min-base-quality-score", cfg["min_baseq"],
                      "--native-pair-hmm-threads", cfg["threads"], "--f1r2-tar-gz", f1r2],
@@ -159,7 +165,7 @@ def alignment_and_calls(runner, sequence, r1, r2, sample, stage, nuclear_depth):
         # GATK >=4.1.7 moved this option out of FilterMutectCalls.
         runner.gatk(["NuMTFilterTool", "-R", fasta, "-V", filtered, "-O", final,
                      "--autosomal-coverage", nuclear_depth], stage + "_" + orientation + "_numt")
-        outputs[orientation] = dict(reference=str(fasta), bam=str(bam), vcf=str(final), rotation=rotation)
+        outputs[orientation] = dict(reference=str(fasta), bam=str(bam), vcf=str(final), rotation=rotation, interval=interval)
     return outputs
 
 

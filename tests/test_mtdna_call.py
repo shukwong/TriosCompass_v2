@@ -102,6 +102,17 @@ class ConfigurationAndCommandTests(unittest.TestCase):
                                     ('--max-reads-per-alignment-start','0'),('--max-mnp-distance','0')):
                     self.assertEqual(args[args.index(flag)+1], value)
                 self.assertIn('--f1r2-tar-gz', args)
+            owned_positions = []
+            for args, rotation in zip(mutects, (0, 8000)):
+                contig, interval = args[args.index('-L') + 1].split(':')
+                self.assertEqual(contig, 'chrM')
+                first, last = map(int, interval.split('-'))
+                self.assertTrue(1 < first <= last < 16569)
+                positions = {(p - 1 + rotation) % 16569 + 1 for p in range(first, last + 1)}
+                self.assertTrue(all((p <= 576 or p >= 16024) == bool(rotation) for p in positions))
+                owned_positions.append(positions)
+            self.assertFalse(owned_positions[0] & owned_positions[1])
+            self.assertEqual(owned_positions[0] | owned_positions[1], set(range(1, 16570)))
             for args in filters:
                 self.assertEqual(args[args.index('--min-allele-fraction')+1], '0.005')
                 self.assertIn('--ob-priors', args)

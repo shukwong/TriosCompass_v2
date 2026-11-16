@@ -35,7 +35,8 @@ The per-sample stage:
    mates.
 2. Aligns paired reads against rCRS and an 8,000-base rotated reference, calls
    with Mutect2 mitochondrial mode, and applies FilterMutectCalls. Standard and
-   rotated calls cover the non-control and control regions respectively, with
+   rotated calls are restricted to the non-control and control regions
+   respectively (`chrM:577-16023` and rotated `chrM:8024-9145`), with
    shifted coordinates returned to rCRS and source calls retained. The caller
    learns read-orientation artifact priors and applies the separate GATK
    `NuMTFilterTool` with the estimated autosomal coverage.
