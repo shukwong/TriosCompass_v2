@@ -346,3 +346,5 @@ sequencing data. These engineering checks do not by themselves establish mtDNA
 truth-set sensitivity/specificity, clinical validity, or appropriate blood-tissue
 thresholds; GIAB material is not a calibration cohort for the proposed blood
 heteroplasmy endpoint.
+
+Completed engineering-validation results are recorded in [MTDNA_VALIDATION.md](MTDNA_VALIDATION.md).
