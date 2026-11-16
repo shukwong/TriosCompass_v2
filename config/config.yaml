@@ -134,16 +134,16 @@ igv_reports:
   min_sv_length: 50
   exclude_flags: 1536
   max_variants: 0
-# Initial mtDNA evidence-analysis module; see MTDNA.md for the input contract.
-# These inputs are normalized rCRS force-counts and independently assessed QC.
+# Optional mtDNA module; see MTDNA.md for evidence and BAM/CRAM mode contracts.
 mtdna:
   enable: false
+  mode: evidence  # bam processes the existing effective sample BAMs/CRAMs
   counts: ''
   sample_qc: ''
   background: ''
   thresholds: {}
-  mem_mb: 2000
-  runtime_minutes: 60
+  calling: {}  # BAM defaults: 2 threads, 3000 MB Java heap, two-pass SNV self-reference
+  # Resource defaults: evidence 2000 MB / 60 min; bam 6000 MB / 240 min.
 containers:
   samtools: docker://euformatics/samtools:1.19.2
   picard: docker://quay.io/biocontainers/picard:2.27.3--hdfd78af_0

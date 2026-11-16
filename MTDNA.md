@@ -1,16 +1,109 @@
 # Mitochondrial trio evidence analysis
 
-The optional `mtdna` module compares explicit allele counts in the pedigree-defined
-father, mother and child. It produces per-family variant evidence, sample QC and a
-cohort summary, including MultiQC custom content. It is disabled by default.
+The optional `mtdna` module analyzes the pedigree-defined father, mother and child.
+It can process indexed BAM/CRAM files (`mode: bam`) or consume prepared allele
+evidence (`mode: evidence`, the backward-compatible default). Both routes produce
+family VCF/TSV evidence, sample QC, cohort summaries and MultiQC custom content.
+The module is disabled by default.
 
-This is the first implementation of the supplied *TriosCompass mtDNA trio module
-design* (10 November 2026): the family evidence and classification layer. It
-consumes prepared evidence rather than calling mtDNA directly from BAM/CRAM.
-A child-only finding in blood can be germline or somatic; the output does not
-establish its origin or provide a clinical interpretation.
+The implementation follows the supplied *TriosCompass mtDNA trio module design*
+(10 November 2026), with the implemented boundaries below. A child-only finding
+in blood can be germline or somatic; the output does not establish its origin or
+provide a clinical interpretation.
 
-## Prepare evidence
+## Process BAM/CRAM inputs
+
+BAM mode uses the workflow's existing effective sample alignments: supplied
+BAM/CRAM files, read-group-corrected BAMs when `bam_input.reset_RG` is enabled, or
+BAMs produced from FASTQs. The source files must be indexed, the sample's `@RG/SM`
+identity must match the sample sheet/PED, and the supplied whole-genome reference
+must match the alignments. Its `chrM` (or explicitly selected `MT`) must be rCRS;
+legacy hg19 mitochondrial coordinates cannot be relabeled into this mode.
+
+The environment pins GATK 4.3.0.0. The old `--autosomal-coverage` option of
+`FilterMutectCalls` was retired in GATK 4.1.7; this module does not pass
+that obsolete option ([Broad's version clarification](https://gatk.broadinstitute.org/hc/en-us/community/posts/360077083311-Mitochondrial-analysis-FilterMutectCalls-autosomal-coverage-is-not-an-option)).
+Retained nuclear-mate evidence and copy-number estimates support NUMT review;
+they do not by themselves constitute a validated clean NUMT assessment.
+
+The per-sample stage:
+
+1. Uses indexed extraction to retain complete primary, nonduplicate read pairs
+   whose two mates map to the mitochondrial contig. Mitochondrial reads with
+   nuclear mates are retained separately for NUMT review. Incomplete or ambiguous
+   pairs are counted in extraction diagnostics rather than supplied as invented
+   mates.
+2. Aligns paired reads against rCRS and an 8,000-base rotated reference, calls
+   with Mutect2 mitochondrial mode, and applies FilterMutectCalls. Standard and
+   rotated calls cover the non-control and control regions respectively, with
+   shifted coordinates returned to rCRS and source calls retained. The caller
+   learns read-orientation artifact priors and applies the separate GATK
+   `NuMTFilterTool` with the estimated autosomal coverage.
+3. By default builds a sample reference from passing near-homoplasmic SNVs and
+   repeats alignment/calling on that sequence and its rotation. This reference
+   keeps the rCRS length and coordinates. Indels are **not** inserted into the
+   self-reference: indel-aware reference construction and coordinate liftover
+   remain later work.
+4. Combines candidates across all family members and counts every candidate in
+   every member's final alignments with fixed mapping/base quality filters and
+   fragment-aware overlap handling. Missing support is measured, not inferred
+   from a singleton VCF. Sequence indels use exploratory read-span evidence and
+   remain excluded from the SNV endpoint; these counts are not a replacement for
+   assembly-based indel force-genotype confidence.
+
+Original-alignment mitochondrial depth and a deterministic sample of autosomal
+windows provide a matched-filter mtCN estimate. The nuclear denominator is a
+**sampled autosomal median**, not an exact whole-genome coverage statistic; the
+selected windows and usable bases are recorded. Final alignment/calling and
+extraction artifacts remain under the sample's calling directory for review.
+
+BAM mode does not manufacture a cohort background model from a single trio or
+mark unperformed contamination/NUMT/identity reviews as clean. Its generated QC
+and annotation tables preserve unavailable evidence as unknown. Without the
+independent background and QC evidence required by the analysis contract,
+qualified child-only endpoints remain unavailable even when raw variants have
+clear read support. Use imported-evidence mode after any external QC review or
+calibration to supply those reviewed assessments explicitly.
+
+### BAM-mode configuration
+
+```yaml
+mtdna:
+  enable: true
+  mode: bam
+  background: ''  # independently fitted family-excluded models, if available
+  calling:
+    contig: chrM
+    shift: 8000
+    threads: 2
+    java_heap_mb: 3000
+    min_mapq: 20
+    min_baseq: 30
+    autosomal_windows: 10
+    autosomal_window_size: 1000
+    self_reference: true
+    discovery_vaf: 0.005
+  mem_mb: 6000
+  runtime_minutes: 240
+```
+
+Omit `counts` and `sample_qc` in BAM mode: they are generated per family. All
+calling options above have these defaults; the implemented control-region split
+requires `shift: 8000`. Snakemake's effective thread count,
+including any reduction by `--cores`, is passed to the caller. The Java heap must
+be smaller than the rule memory allocation. Resource defaults are 6,000 MB and
+240 minutes in BAM mode, versus 2,000 MB and 60 minutes in evidence mode.
+
+With a suitable Conda environment or container, run just this module with the
+`mtdna_all` target shown below. A complete strict-mode `containers.mtdna` image
+must provide the Python dependencies plus BWA, samtools, bcftools and GATK.
+In non-strict execution only, `mtdna.calling.commands` can map those four tool
+names to explicit argv prefixes, for example `gatk: ["/path/to/gatk"]`. Prefixes
+are argument lists, not shell strings. Strict container mode requires the native
+commands `["bwa"]`, `["samtools"]`, `["bcftools"]` and `["gatk"]` inside that image;
+nested container launch prefixes are rejected.
+
+## Prepare imported evidence
 
 Use rCRS coordinates (16,569 bases; GRCh38 chrM or b37 MT) and one consistent,
 normalized representation of each sequence allele. Do not mix `chrM` and `MT`
@@ -122,6 +215,7 @@ Retain the workflow's sample PEP, reference and PED configuration, then add:
 ```yaml
 mtdna:
   enable: true
+  mode: evidence
   counts: /path/to/mtdna.force_counts.tsv
   sample_qc: /path/to/mtdna.sample_qc.tsv
   background: /path/to/mtdna.background.tsv  # '' if unavailable
@@ -130,9 +224,9 @@ mtdna:
   runtime_minutes: 60
 ```
 
-All paths are relative to the run directory unless absolute. The mtDNA analysis
-itself uses only these tables and PED files; the existing workflow still parses
-its PEP and reference configuration. Run just the evidence module with:
+All paths are relative to the run directory unless absolute. Evidence mode uses
+these tables and PED files; the existing workflow still parses its PEP and
+reference configuration. BAM mode adds the effective alignment/reference inputs. Run just the evidence module with:
 
 ```bash
 snakemake --snakefile /path/to/TriosCompass_v2/workflow/Snakefile \
@@ -144,10 +238,10 @@ nuclear workflow and additionally includes enabled mtDNA outputs. If MultiQC is
 enabled, its normal target receives the mtDNA custom-content JSON. `mtdna_all`
 produces that JSON without running the combined MultiQC report or nuclear callers.
 
-`workflow/envs/mtdna.yaml` pins Python 3.11 and SciPy 1.11.4. In container-only
-mode, supply `containers.mtdna` with an image containing those dependencies and
-use the existing container profile/arguments; Conda is disabled in that mode.
-There is deliberately no unverified default image for mtDNA.
+`workflow/envs/mtdna.yaml` pins the Python/statistical, read-processing and calling
+dependencies. In container-only mode, supply `containers.mtdna` with an image
+containing those dependencies and use the existing container profile/arguments;
+Conda is disabled in that mode. There is no unverified default mtDNA image.
 
 The helper can also run independently of Snakemake:
 
@@ -214,6 +308,11 @@ Under `{output_dir}/mtdna/`:
 
 | File | Contents |
 | --- | --- |
+| `calling/{sample}/` (BAM mode) | Extracted read evidence, alignments, per-pass calls and completion/provenance manifest |
+| `evidence/{family}.counts.tsv` (BAM mode) | Force-counted family candidate union |
+| `evidence/{family}.sample_qc.tsv` (BAM mode) | Generated QC estimates with unknown external assessments preserved |
+| `evidence/{family}.diagnostics.json` (BAM mode) | Family preparation diagnostics and provenance |
+| `evidence/{family}.union.vcf` (BAM mode) | Candidate alleles gathered across the trio |
 | `families/{family}.variants.tsv` | Per-allele family evidence, classification, bounds and QC reasons |
 | `families/{family}.vcf` | The same allele set with trio read evidence for downstream review |
 | `families/{family}.qc.tsv` | Per-family sample QC and mtCN |
@@ -227,12 +326,10 @@ mutation rate or radiation-exposure estimate is produced from it.
 
 ## Remaining design work
 
-The following stages still require implementation and validation before an
-end-to-end mtDNA analysis is available:
+The following design stages remain beyond the implemented BAM-to-evidence path:
 
-- Read-pair extraction with retained nuclear-mate evidence; rCRS and rotated-rCRS
-  alignment, coordinate liftover, self-reference alignment and two-pass calling.
-- Mutect2 mitochondrial calls and indel force calls; orthogonal mutserve2 calls.
+- Indel-aware self-reference construction and full indel-coordinate liftover;
+  assembly-based indel force genotyping and orthogonal mutserve2 calls.
 - Cohort error-model fitting with relationship-aware control exclusion.
 - Haplogrep/haplocheck, full-sequence identity, family contamination, NUMT and
   linked-read evidence, recurrence review and complete coverage/callability QC.
@@ -240,5 +337,9 @@ end-to-end mtDNA analysis is available:
   exposure models with sample-era/tissue and age covariates.
 - Technical mixtures, replicate and orthogonal validation on appropriate data.
 
-Synthetic tests check evidence handling and workflow integration. They do not
-establish sensitivity, specificity or clinical validity on real sequencing data.
+Synthetic tests check evidence handling, circular coordinates, read filters and
+workflow integration. GIAB HG002/HG003/HG004 runs test execution on public trio
+sequencing data. These engineering checks do not by themselves establish mtDNA
+truth-set sensitivity/specificity, clinical validity, or appropriate blood-tissue
+thresholds; GIAB material is not a calibration cohort for the proposed blood
+heteroplasmy endpoint.

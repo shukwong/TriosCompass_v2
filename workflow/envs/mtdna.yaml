@@ -1,5 +1,11 @@
 channels:
   - conda-forge
+  - bioconda
 dependencies:
   - python=3.11
   - scipy=1.11.4
+  - pysam=0.23.3
+  - bwa=0.7.17
+  - samtools=1.23
+  - bcftools=1.23
+  - gatk4=4.3.0.0

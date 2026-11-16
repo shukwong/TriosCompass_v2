@@ -6,11 +6,13 @@
 
 A Snakemake workflow for DNM (de novo mutation) calling.
 
-The optional [mtDNA trio evidence module](MTDNA.md) compares prepared rCRS
-allele counts across the pedigree and reports child-only candidates, maternal
-transmission patterns and sample QC. It is disabled by default; its initial
-implementation consumes force-counts and QC inputs rather than calling from
-BAM/CRAM. Use the `mtdna_all` target to run it independently of nuclear calling.
+The optional [mtDNA trio module](MTDNA.md) processes indexed BAM/CRAM inputs or
+compares prepared rCRS allele evidence across the pedigree. It reports candidate
+variants, maternal transmission patterns and sample QC, with standard/rotated
+Mutect2 calls and a coordinate-preserving SNV self-reference second pass in BAM
+mode. Independent QC and cohort calibration remain required for qualified
+child-only endpoints. It is disabled by default; use `mtdna_all` to run it
+independently of nuclear calling.
 
 ---
 

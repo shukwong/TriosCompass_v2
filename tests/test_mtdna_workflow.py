@@ -14,6 +14,7 @@ class MtdnaWorkflowTests(unittest.TestCase):
     dryrun = workflow_tests.WorkflowConfigurationTests.dryrun
     prepare_profile_runtime = workflow_tests.WorkflowConfigurationTests.prepare_profile_runtime
     configure_container_only = workflow_tests.WorkflowConfigurationTests.configure_container_only
+    set_fastq_manifest = workflow_tests.WorkflowConfigurationTests.set_fastq_manifest
 
     def enable_mtdna(self, background=True):
         # Spaces exercise Snakemake shell quoting for every imported evidence path.
@@ -108,6 +109,89 @@ class MtdnaWorkflowTests(unittest.TestCase):
         self.assertIn("rule mtdna_family:", output)
         self.assertIn("rule mtdna_cohort:", output)
         self.assertNotIn("Creating conda environment", output)
+
+    def enable_bam_mtdna(self, **calling):
+        self.config["mtdna"] = {"enable": True, "mode": "bam", "calling": calling}
+
+    def test_bam_target_builds_calling_and_generated_family_evidence_only(self):
+        self.enable_bam_mtdna(threads=8)
+        _, output = self.dryrun(targets=("mtdna_all",))
+        for rule in ("mtdna_call_sample", "mtdna_prepare_family", "mtdna_family", "mtdna_cohort", "mtdna_all"):
+            self.assertIn("rule " + rule + ":", output)
+        for rule in ("gatkhc_pb", "deepvariant_pb", "dnm_vcf_summary", "multiqc"):
+            self.assertNotIn("rule " + rule + ":", output)
+        for sample in ("dad", "mom", "kid"):
+            self.assertIn("--bam " + str(self.work / (sample + ".bam")), output)
+            self.assertIn("output/mtdna/calling/" + sample, output)
+        self.assertIn("--counts output/mtdna/evidence/FAM1.counts.tsv", output)
+        self.assertIn("--sample-qc output/mtdna/evidence/FAM1.sample_qc.tsv", output)
+        self.assertIn("output/mtdna/evidence/FAM1.diagnostics.json", output)
+        self.assertIn('"threads": 2', output)
+        self.assertNotIn('"threads": 8', output)
+        self.assertIn("mem_mb=6000", output)
+        self.assertIn("runtime=240", output)
+
+    def test_bam_mode_honors_effective_read_group_replaced_bams(self):
+        self.enable_bam_mtdna()
+        self.config["bam_input"] = {"reset_RG": True}
+        _, output = self.dryrun(targets=("mtdna_all",))
+        self.assertIn("rule replace_rg:", output)
+        for sample in ("dad", "mom", "kid"):
+            self.assertIn("--bam output/fixed-rg/" + sample + ".bam", output)
+
+    def test_bam_mode_accepts_fastq_produced_effective_bams(self):
+        self.enable_bam_mtdna()
+        self.set_fastq_manifest()
+        _, output = self.dryrun(targets=("mtdna_all",))
+        self.assertIn("rule fq2bam:", output)
+        self.assertIn("rule mtdna_call_sample:", output)
+        self.assertNotIn("rule deepvariant_pb:", output)
+        self.assertNotIn("rule gatkhc_pb:", output)
+
+    def test_bam_mode_rejects_ambiguous_imported_evidence_and_invalid_mode(self):
+        self.enable_bam_mtdna()
+        for key, value, message in (("counts", "imported.tsv", "must be omitted in bam mode"),
+                                    ("sample_qc", "imported.tsv", "must be omitted in bam mode"),
+                                    ("mode", "cram", "mtdna.mode must be evidence or bam")):
+            with self.subTest(key=key):
+                self.config["mtdna"] = {"enable": True, "mode": "bam", key: value}
+                result, output = self.dryrun(targets=("mtdna_all",), expect_success=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, output)
+
+    def test_bam_calling_configuration_fails_closed_on_invalid_values(self):
+        for value, message in (
+            ([], "calling must be a configuration mapping"),
+            ({"unknown": 1}, "Unknown mtdna.calling options"),
+            ({"contig": "chr1"}, "contig must be chrM or MT"),
+            ({"threads": True}, "threads must be an integer"),
+            ({"shift": 16569}, "shift must be 8000"),
+            ({"java_heap_mb": 256}, "java_heap_mb must be at least 512"),
+            ({"min_mapq": -1}, "min_mapq must be an integer"),
+            ({"min_baseq": 94}, "quality thresholds are out of range"),
+            ({"self_reference": "false"}, "self_reference must be true or false"),
+            ({"discovery_vaf": float("nan")}, "discovery_vaf must be a finite fraction"),
+            ({"java_heap_mb": 6000}, "java_heap_mb must be less than"),
+            ({"commands": {"python": ["python"]}}, "commands must map supported"),
+            ({"commands": {"gatk": "gatk"}}, "commands.gatk must be a nonempty argv list"),
+        ):
+            with self.subTest(value=value):
+                self.config["mtdna"] = {"enable": True, "mode": "bam", "calling": value}
+                result, output = self.dryrun(targets=("mtdna_all",), expect_success=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, output)
+
+    def test_bam_container_mode_requires_in_image_native_commands(self):
+        self.enable_bam_mtdna()
+        args = self.configure_container_only()
+        self.config["containers"]["mtdna"] = "/images/mtdna.sif"
+        _, output = self.dryrun(targets=("mtdna_all",), extra_args=args)
+        self.assertIn("rule mtdna_call_sample:", output)
+        self.assertIn("rule mtdna_prepare_family:", output)
+        self.config["mtdna"]["calling"] = {"commands": {"gatk": ["apptainer", "exec", "/images/gatk.sif", "gatk"]}}
+        result, output = self.dryrun(targets=("mtdna_all",), extra_args=args, expect_success=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires native default tool commands", output)
 
 
 if __name__ == "__main__":

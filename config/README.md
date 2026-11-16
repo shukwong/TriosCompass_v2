@@ -403,18 +403,31 @@ recipe installs that same pinned release through pip. The container packages
 that verified environment; workflow execution requires no pip/Conda installation.
 
 
-## Mitochondrial trio evidence analysis
+## Mitochondrial trio analysis
 
-Enable the initial mtDNA evidence module with `mtdna.enable: true`, a `counts`
-TSV and a `sample_qc` TSV. An optional `background` TSV supplies reviewed,
-family-excluded site/allele error models; missing background keeps results under
-review. `mtdna.thresholds` overrides the scientific defaults, while `mem_mb` and
-`runtime_minutes` set rule resources. Paths resolve from the run directory.
+Set `mtdna.enable: true` and choose `mtdna.mode`:
 
-See [MTDNA.md](../MTDNA.md) for the complete table contract, thresholds, limitations
-and runnable commands. `mtdna_all` builds only mtDNA outputs; `all` includes enabled
-mtDNA outputs alongside nuclear analysis. MultiQC consumes the module's custom
-JSON when enabled. Strict container mode requires an explicit `containers.mtdna`
-image with Python 3.11 and SciPy 1.11.4; legacy Conda execution uses
-`workflow/envs/mtdna.yaml`. No BAM calling, contamination estimation or error-model
-fitting is implied by enabling this initial evidence-analysis stage.
+- `evidence` (default): supply `counts` and `sample_qc` TSV files. This preserves
+  the original imported-evidence interface.
+- `bam`: process the existing effective BAM/CRAM inputs, including read-group
+  replacement or FASTQ-produced BAMs. Omit imported `counts`/`sample_qc` paths.
+  The module extracts paired mitochondrial reads, runs standard/rotated Mutect2
+  calls and a coordinate-preserving SNV self-reference second pass, then generates
+  family candidate counts and original-depth QC estimates.
+
+An optional `background` TSV supplies independently reviewed, family-excluded
+site/allele error models. Missing background and unperformed external sample QC
+remain unknown and prevent qualified child-only endpoints. `mtdna.thresholds`
+controls analysis thresholds. `mtdna.calling` controls BAM-mode tools/read filters,
+threads and self-reference behavior; its discovery VAF is separate from the
+analysis/reporting tiers. `mem_mb` and `runtime_minutes` default to 6000/240 in BAM
+mode and 2000/60 in evidence mode. Paths resolve from the run directory.
+
+See [MTDNA.md](../MTDNA.md) for table contracts, calling parameters, limitations and
+commands. `mtdna_all` builds mtDNA outputs; the normal `all` target includes them
+alongside nuclear analysis. MultiQC consumes the custom JSON when enabled.
+Strict container mode requires `containers.mtdna` with Python/SciPy/pysam plus
+BWA, samtools, bcftools and GATK for BAM mode; legacy Conda uses the pinned
+`workflow/envs/mtdna.yaml`. Strict mode rejects external/nested container command
+prefixes. Cohort model fitting, calibrated contamination/NUMT/identity assessments,
+indel-aware self-reference and biological truth-set accuracy remain separate work.
