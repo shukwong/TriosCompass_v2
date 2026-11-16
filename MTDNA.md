@@ -32,7 +32,9 @@ The per-sample stage:
    whose two mates map to the mitochondrial contig. Mitochondrial reads with
    nuclear mates are retained separately for NUMT review. Incomplete or ambiguous
    pairs are counted in extraction diagnostics rather than supplied as invented
-   mates.
+   mates. Pair grouping uses a disk-backed lexicographic name sort with a
+   128 MiB sort buffer; it does not retain the entire sample in memory. Temporary
+   BAMs stay within the sample output directory and are removed after extraction.
 2. Aligns paired reads against rCRS and an 8,000-base rotated reference, calls
    with Mutect2 mitochondrial mode, and applies FilterMutectCalls. Standard and
    rotated calls are restricted to the non-control and control regions

@@ -175,6 +175,66 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(result['counts']['emitted_pairs'], 0)
         self.assertEqual(Path(result['paths']['r1']).read_text(), '')
 
+    def test_disk_grouping_keeps_exact_names_and_read_group_ambiguity_separate(self):
+        records = []
+        for index, name in enumerate(('read1', 'read01', 'read2')):
+            start = 10 + index * 10
+            records.extend([self.read(name, start, mate_start=start + 100),
+                            self.read(name, start + 100, mate_start=start, first=False)])
+        # Multiple duplicate first ends invalidate only rg1's shared QNAME.
+        records.extend([self.read('shared', 300, mate_start=400) for _ in range(3)])
+        records.extend([self.read('shared', 400, mate_start=300, first=False),
+                        self.read('shared', 310, mate_start=410, group='rg2'),
+                        self.read('shared', 410, mate_start=310, group='rg2', first=False,
+                                  reverse=True, sequence='CGGTT'),
+                        self.read('orphan', 500, mate_start=600, group='rg1'),
+                        self.read('orphan', 600, mate_start=500, group='rg2', first=False),
+                        self.read('missing', 700, mate_start=800),
+                        self.read('missing', 800, mate_start=700, first=False),
+                        self.read('invalid', 900, mate_start=1000, extra_flags=128),
+                        self.read('invalid', 1000, mate_start=900, first=False)])
+        for record in records:
+            if record.query_name == 'shared' and record.get_tag('RG') == 'rg2' and record.is_read2:
+                record.query_qualities = [10, 20, 30, 40, 50]
+            if record.query_name == 'missing' and record.is_read2:
+                record.query_qualities = None
+        with mock.patch.object(reads.pysam, 'sort', wraps=pysam.sort) as sort:
+            result = self.prepare(records)
+        self.assertEqual(result['counts'], dict(chrM_records=len(records), excluded_flag_records=0,
+                         nuclear_mate_records=0, unpaired_records=0, unmapped_mate_records=0,
+                         pair_candidate_records=len(records), ambiguous_pairs=2, orphan_pairs=2,
+                         missing_sequence_quality_pairs=1, emitted_pairs=4))
+        with open(result['paths']['read_names']) as stream:
+            names = list(csv.DictReader(stream, delimiter='\t'))
+        self.assertEqual([(row['original_read_name'], row['original_read_group']) for row in names],
+                         [('read01', 'rg1'), ('read1', 'rg1'), ('read2', 'rg1'), ('shared', 'rg2')])
+        first = Path(result['paths']['r1']).read_text().splitlines()
+        second = Path(result['paths']['r2']).read_text().splitlines()
+        self.assertEqual(first[::4], second[::4])
+        self.assertEqual(first[::4], ['@' + row['read_name'] for row in names])
+        self.assertEqual(second[-3], 'AACCG')
+        self.assertEqual(second[-1], ''.join(chr(q + 33) for q in (50, 40, 30, 20, 10)))
+        arguments = sort.call_args.args
+        self.assertIn('-N', arguments)
+        self.assertEqual(arguments[arguments.index('-@') + 1], '0')
+        self.assertEqual(arguments[arguments.index('-m') + 1], '128M')
+        self.assertEqual(Path(arguments[arguments.index('-T') + 1]).parent.parent, self.root / 'out')
+        self.assertEqual(result['pair_grouping']['sort_memory_bytes'], 128 * 1024 * 1024)
+        self.assertEqual(result['pair_grouping']['sort_threads'], 1)
+        self.assertEqual(result['pair_grouping']['sort_order'], 'queryname:lexicographical')
+        self.assertFalse(list((self.root / 'out').glob('.mtdna-reads-*')))
+
+    def test_sort_failure_cleans_temporary_files_and_preserves_input(self):
+        bam = self.bam([self.read('pair', 100, mate_start=200),
+                        self.read('pair', 200, mate_start=100, first=False)])
+        before = bam.read_bytes()
+        with mock.patch.object(reads.pysam, 'sort', side_effect=RuntimeError('sort failed')):
+            with self.assertRaisesRegex(RuntimeError, 'sort failed'):
+                reads.prepare_reads(bam, self.reference, 'S', self.root / 'out',
+                                    windows_per_autosome=1, window_size=40)
+        self.assertEqual(bam.read_bytes(), before)
+        self.assertEqual(list((self.root / 'out').iterdir()), [])
+
     def test_coverage_filters_are_identical_and_zero_positions_are_included(self):
         records = [self.read('mt-good', 0), self.read('mt-lowmapq', 5, mapq=19),
                    self.read('mt-lowbaseq', 10, quality=29), self.read('mt-duplicate', 15, extra_flags=1024),

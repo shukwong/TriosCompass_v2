@@ -9,6 +9,7 @@ Extraction retains low original MAPQ reads for subsequent chrM realignment.
 import argparse
 import csv
 import hashlib
+from itertools import groupby
 import json
 import math
 import os
@@ -249,11 +250,16 @@ def prepare_reads(bam, reference, sample, output_dir, contig="chrM", min_mapq=20
         counters = dict(chrM_records=0, excluded_flag_records=0, nuclear_mate_records=0,
                         unpaired_records=0, unmapped_mate_records=0, pair_candidate_records=0,
                         ambiguous_pairs=0, orphan_pairs=0, missing_sequence_quality_pairs=0, emitted_pairs=0)
-        pairs = {}
-        ambiguous = set()
+        # Spool candidate alignments to disk rather than retaining every mtDNA
+        # pair as Python/pysam objects. Only one exact QNAME group is held after
+        # the bounded-memory sort; read groups remain separate within that name.
+        sort_memory = "128M"
         with tempfile.TemporaryDirectory(prefix=".mtdna-reads-", dir=output_dir) as temporary:
             work = Path(temporary)
-            with pysam.AlignmentFile(str(work / "nuclear_mates.bam"), "wb", header=alignments.header) as nuclear:
+            candidate_bam = work / "pair_candidates.bam"
+            sorted_bam = work / "pair_candidates.name.bam"
+            with pysam.AlignmentFile(str(work / "nuclear_mates.bam"), "wb", header=alignments.header) as nuclear, \
+                    pysam.AlignmentFile(str(candidate_bam), "wb", header=alignments.header) as candidates:
                 for read in alignments.fetch(contig):
                     counters["chrM_records"] += 1
                     if not usable_read(read):
@@ -274,49 +280,68 @@ def prepare_reads(bam, reference, sample, output_dir, contig="chrM", min_mapq=20
                     counters["pair_candidate_records"] += 1
                     if not read.query_name:
                         raise ValueError("A retained chrM read lacks a query name")
-                    key = (read.get_tag("RG"), read.query_name)
-                    if key in ambiguous:
-                        continue
-                    if read.is_read1 == read.is_read2:
-                        ambiguous.add(key)
-                        pairs.pop(key, None)
-                        continue
-                    index = 0 if read.is_read1 else 1
-                    pair = pairs.setdefault(key, [None, None])
-                    if pair[index] is not None:
-                        ambiguous.add(key)
-                        pairs.pop(key, None)
-                    else:
-                        pair[index] = read
-            counters["ambiguous_pairs"] = len(ambiguous)
-            with (work / "reads_1.fastq").open("w") as first, (work / "reads_2.fastq").open("w") as second, (work / "read_names.tsv").open("w", newline="") as names:
+                    candidates.write(read)
+            # Natural (-n) sort can interleave distinct names such as read1 and
+            # read01. Lexicographic (-N) sorting keeps exact QNAMEs contiguous.
+            # -@ 0 adds no worker threads; sort spill files stay under work.
+            pysam.sort("-N", "-@", "0", "-m", sort_memory, "-T", str(work / "sort"),
+                       "-o", str(sorted_bam), str(candidate_bam))
+            candidate_bam.unlink()
+            with pysam.AlignmentFile(str(sorted_bam), "rb") as named, \
+                    (work / "reads_1.fastq").open("w") as first, \
+                    (work / "reads_2.fastq").open("w") as second, \
+                    (work / "read_names.tsv").open("w", newline="") as names:
                 writer = csv.writer(names, delimiter="\t", lineterminator="\n")
                 writer.writerow(("read_name", "original_read_name", "original_read_group"))
-                for (group, query_name), pair in sorted(pairs.items()):
-                    if any(read is None for read in pair):
-                        counters["orphan_pairs"] += 1
-                        continue
-                    if any(read.query_sequence is None or read.query_qualities is None for read in pair):
-                        counters["missing_sequence_quality_pairs"] += 1
-                        continue
-                    # Reciprocal mate coordinates prevent accidental pairing of unrelated
-                    # primary records that happen to reuse a query name in one RG.
-                    if any(read.next_reference_start != mate.reference_start for read, mate in (pair, pair[::-1])):
-                        counters["ambiguous_pairs"] += 1
-                        continue
-                    counters["emitted_pairs"] += 1
-                    name = f'mt{counters["emitted_pairs"]:09d}'
-                    for read, stream in zip(pair, (first, second)):
-                        bases = read.get_forward_sequence()
-                        qualities = read.get_forward_qualities()
-                        stream.write("@" + name + "\n" + bases + "\n+\n" + "".join(chr(q + 33) for q in qualities) + "\n")
-                    writer.writerow((name, query_name, group))
+                for query_name, records in groupby(named, key=lambda read: read.query_name):
+                    pairs = {}
+                    ambiguous = set()
+                    for read in records:
+                        group = read.get_tag("RG")
+                        if group in ambiguous:
+                            continue
+                        if read.is_read1 == read.is_read2:
+                            ambiguous.add(group)
+                            pairs.pop(group, None)
+                            continue
+                        index = 0 if read.is_read1 else 1
+                        pair = pairs.setdefault(group, [None, None])
+                        if pair[index] is not None:
+                            ambiguous.add(group)
+                            pairs.pop(group, None)
+                        else:
+                            pair[index] = read
+                    counters["ambiguous_pairs"] += len(ambiguous)
+                    for group, pair in sorted(pairs.items()):
+                        if any(read is None for read in pair):
+                            counters["orphan_pairs"] += 1
+                            continue
+                        if any(read.query_sequence is None or read.query_qualities is None for read in pair):
+                            counters["missing_sequence_quality_pairs"] += 1
+                            continue
+                        # Reciprocal mate coordinates prevent accidental pairing of unrelated
+                        # primary records that happen to reuse a query name in one RG.
+                        if any(read.next_reference_start != mate.reference_start for read, mate in (pair, pair[::-1])):
+                            counters["ambiguous_pairs"] += 1
+                            continue
+                        counters["emitted_pairs"] += 1
+                        name = f'mt{counters["emitted_pairs"]:09d}'
+                        for read, stream in zip(pair, (first, second)):
+                            bases = read.get_forward_sequence()
+                            qualities = read.get_forward_qualities()
+                            stream.write("@" + name + "\n" + bases + "\n+\n" + "".join(chr(q + 33) for q in qualities) + "\n")
+                        writer.writerow((name, query_name, group))
             pysam.index(str(work / "nuclear_mates.bam"))
             manifest = dict(schema_version=1, sample=sample, contig=contig,
                             input_bam=str(bam.absolute()), input_reference=str(reference.absolute()),
                             reference_length=len(sequence), reference_md5=reference_md5,
                             extraction_filters=dict(excluded_flags=EXCLUDED_FLAGS, original_min_mapq=0,
                                                     complete_pairs_with_both_mates_on_mt=True),
+                            pair_grouping=dict(method="disk-backed exact-QNAME grouping, then read group",
+                                               sort_order="queryname:lexicographical", sort_memory_limit=sort_memory,
+                                               sort_memory_bytes=128 * 1024 * 1024, sort_threads=1,
+                                               sort_additional_threads=0, temporary_directory="inside output_dir",
+                                               pysam_version=pysam.__version__, samtools_version=pysam.__samtools_version__),
                             counts=counters, qc=metrics,
                             paths={key: str((output_dir / name).absolute()) for key, name in dict(
                                 r1="reads_1.fastq", r2="reads_2.fastq", read_names="read_names.tsv",
