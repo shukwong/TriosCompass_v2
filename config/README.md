@@ -401,3 +401,20 @@ The IGV environment pins Python 3.11, pysam 0.23.3, and igv-reports 1.17.0.
 The 1.17.0 package was unavailable in the configured Conda channels, so the
 recipe installs that same pinned release through pip. The container packages
 that verified environment; workflow execution requires no pip/Conda installation.
+
+
+## Mitochondrial trio evidence analysis
+
+Enable the initial mtDNA evidence module with `mtdna.enable: true`, a `counts`
+TSV and a `sample_qc` TSV. An optional `background` TSV supplies reviewed,
+family-excluded site/allele error models; missing background keeps results under
+review. `mtdna.thresholds` overrides the scientific defaults, while `mem_mb` and
+`runtime_minutes` set rule resources. Paths resolve from the run directory.
+
+See [MTDNA.md](../MTDNA.md) for the complete table contract, thresholds, limitations
+and runnable commands. `mtdna_all` builds only mtDNA outputs; `all` includes enabled
+mtDNA outputs alongside nuclear analysis. MultiQC consumes the module's custom
+JSON when enabled. Strict container mode requires an explicit `containers.mtdna`
+image with Python 3.11 and SciPy 1.11.4; legacy Conda execution uses
+`workflow/envs/mtdna.yaml`. No BAM calling, contamination estimation or error-model
+fitting is implied by enabling this initial evidence-analysis stage.

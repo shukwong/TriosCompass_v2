@@ -6,6 +6,12 @@
 
 A Snakemake workflow for DNM (de novo mutation) calling.
 
+The optional [mtDNA trio evidence module](MTDNA.md) compares prepared rCRS
+allele counts across the pedigree and reports child-only candidates, maternal
+transmission patterns and sample QC. It is disabled by default; its initial
+implementation consumes force-counts and QC inputs rather than calling from
+BAM/CRAM. Use the `mtdna_all` target to run it independently of nuclear calling.
+
 ---
 
 - [Snakemake workflow: TriosCompass](#snakemake-workflow-trioscompass)

@@ -55,6 +55,14 @@ if config.get("rufus", {}).get("enable", False):
 if config.get("igv_reports", {}).get("enable", False):
     include: "rules/igv_reports.smk"
 
+_mtdna_config = config.get("mtdna", {})
+if not isinstance(_mtdna_config, dict):
+    raise ValueError("mtdna must be a configuration mapping")
+if not isinstance(_mtdna_config.get("enable", False), bool):
+    raise ValueError("mtdna.enable must be true or false")
+if _mtdna_config.get("enable", False):
+    include: "rules/mtdna.smk"
+
 if config["multiqc"]["enable"]:
     include: "rules/multiqc.smk"
 
