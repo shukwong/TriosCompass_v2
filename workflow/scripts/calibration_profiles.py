@@ -237,12 +237,21 @@ def _cutoff_changes(profile, baseline):
     return shared + per_caller
 
 
+def validate_score_options(min_tp_retention, min_labels_per_class):
+    if not _number(min_tp_retention) or not 0 <= min_tp_retention <= 1:
+        raise ValueError("min_tp_retention must be a fraction in [0, 1]")
+    if type(min_labels_per_class) is not int or min_labels_per_class < 1:
+        raise ValueError("min_labels_per_class must be a positive integer")
+
+
 def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_families=(),
-                     min_tp_retention=0.95, min_labels_per_class=5, full_pool=False, baselines=None):
+                     min_tp_retention=0.95, min_labels_per_class=5, full_pool=False, baselines=None, auto_search=False):
     """Audit baseline parity before comparing profiles; never rank on held-out families.
 
     For a full-pool replay, also compare every archived allele's multiplicity.
     For a regional replay, verify membership on the reviewed allele keys only.
+    Replays can be precomputed or supplied by a callback (unit, profile, full_pool).
+    Automatic search screens reviewed sites before replaying the winner genome-wide.
     """
     families = {row["family_id"] for row in rows}
     # Legacy calls key by family string. A manifest can contain the same family
@@ -254,7 +263,7 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
     reviewed_keys = {key: set() for key in identities}
     for row in rows:
         reviewed_keys[_family_run(row)].add(_allele(row))
-    if set(identities) - set(replays) or set(identities) - set(archives):
+    if (not callable(replays) and set(identities) - set(replays)) or set(identities) - set(archives):
         raise ValueError("Every reviewed family and run must have replayed and archived callsets")
     if manifest:
         if set(identities) != set(baselines):
@@ -269,26 +278,26 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
     heldout = set(heldout_families)
     if not rows or not heldout <= families or heldout == families:
         raise ValueError("Review rows and at least one tuning family are required; held-out families must be reviewed")
-    if not _number(min_tp_retention) or not 0 <= min_tp_retention <= 1:
-        raise ValueError("min_tp_retention must be a fraction in [0, 1]")
-    if type(min_labels_per_class) is not int or min_labels_per_class < 1:
-        raise ValueError("min_labels_per_class must be a positive integer")
+    validate_score_options(min_tp_retention, min_labels_per_class)
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     recommended = out / "recommended.yaml"
     if recommended.exists():
         recommended.unlink()
+
+    def read_calls(unit, name, genome_wide):
+        source = replays(unit, name, genome_wide) if callable(replays) else replays[unit][name]
+        result = dict(source)
+        for stage in STAGES:
+            result[stage] = Counter(key for key, _ in _records(source[stage]))
+        return result
+
     calls = {}
     audited = {}
     differences = []
     audit_rows = []
     for unit, identity in sorted(identities.items()):
-        calls[unit] = {}
-        for name in profiles:
-            result = dict(replays[unit][name])
-            for stage in STAGES:
-                result[stage] = Counter(key for key, _ in _records(result[stage]))
-            calls[unit][name] = result
+        calls[unit] = {"baseline": read_calls(unit, "baseline", full_pool)}
         archived = {stage: Counter(key for key, _ in _records(archives[unit][stage])) for stage in STAGES}
         audited[unit] = archived
         for stage in STAGES:
@@ -328,21 +337,43 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
 
     tuning = [row for row in rows if row["family_id"] not in heldout]
     validation = [row for row in rows if row["family_id"] in heldout]
+    tuning_units = sorted({_family_run(row) for row in tuning})
+    for unit in tuning_units:
+        for name in profiles:
+            if name != "baseline":
+                calls[unit][name] = read_calls(unit, name, full_pool and not auto_search)
     scores = {name: _score(tuning, calls, name) for name in profiles}
     eligible_profiles = [name for name, score in scores.items()
                          if score["TP_fraction"] is not None and score["FP"] and score["TP_fraction"] >= min_tp_retention]
     tuning_baselines = {"baseline": profiles["baseline"]}
     if manifest:
-        tuning_baselines = {row["run_id"]: baselines[_family_run(row)] for row in tuning}
+        tuning_baselines = {row["run_id"]: baselines[_family_run(row)] for row in tuning
+                            if not auto_search or _eligible(row)}
 
     def changes_from_baseline(name):
         if name == "baseline":
             return 0
         return sum(_cutoff_changes(profiles[name], baseline) for baseline in tuning_baselines.values())
 
-    chosen = min(eligible_profiles, key=lambda name: (scores[name]["FP_retained"],
-                 changes_from_baseline(name), -scores[name]["TP_retained"], name),
-                 default=None)
+    def rank(name):
+        # In search mode, choose a sensitivity gain at equal FP count before
+        # breaking ties by the number of cutoff changes.
+        changes = changes_from_baseline(name)
+        tp = -scores[name]["TP_retained"]
+        fp = scores[name]["FP_retained"]
+        return (fp, tp, changes, name) if auto_search else (fp, changes, tp, name)
+
+    chosen = min(eligible_profiles, key=rank, default=None)
+    if chosen and chosen != "baseline":
+        if auto_search and full_pool:
+            for unit in tuning_units:
+                genome = read_calls(unit, chosen, True)
+                regional = calls[unit][chosen]
+                if any(genome[stage][key] != regional[stage][key] for stage in STAGES for key in reviewed_keys[unit]):
+                    raise ValueError(f"Regional and full-pool replay disagree on reviewed alleles in {unit!r}")
+                calls[unit][chosen] = genome
+        for unit in sorted({_family_run(row) for row in validation}):
+            calls[unit][chosen] = read_calls(unit, chosen, full_pool)
     validation_names = list(dict.fromkeys(name for name in ("baseline", chosen) if name is not None))
     reason = "validated_improvement"
     if not chosen:
@@ -384,10 +415,11 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
             for unit in sorted({_family_run(row) for row in partition}):
                 result = calls[unit][name]["consensus"]
                 baseline = calls[unit]["baseline"]["consensus"]
+                genome_wide = full_pool and (not auto_search or name in validation_names)
                 workload.append(dict(**identities[unit], profile=name, split=split,
                                      reviewed_consensus=sum(key in result for key in reviewed_keys[unit]),
-                                     full_pool_consensus=sum(result.values()) if full_pool else None,
-                                     full_pool_change=sum(result.values()) - sum(baseline.values()) if full_pool else None))
+                                     full_pool_consensus=sum(result.values()) if genome_wide else None,
+                                     full_pool_change=sum(result.values()) - sum(baseline.values()) if genome_wide else None))
     for filename, data in (("profile_summary.tsv", summary), ("decisions.tsv", decisions), ("workload.tsv", workload)):
         _write_tsv(out / filename, list(data[0]), data)
     report = dict(status=reason, tuning_choice=chosen, recommended_profile=chosen if reason == "validated_improvement" else None,
@@ -395,6 +427,8 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
                   tuning_families=sorted(families - heldout), heldout_families=sorted(heldout),
                   baseline_audit_scope="full_pool" if full_pool else "reviewed_alleles",
                   baseline_disagreements=0, profiles=profiles)
+    if auto_search:
+        report["search_file"] = "search.json"
     if manifest:
         report["profiles"] = {name: profile for name, profile in profiles.items() if name != "baseline"}
         report["baselines_by_run"] = {run: baseline for (run, fam), baseline in sorted(baselines.items())}

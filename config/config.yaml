@@ -62,7 +62,7 @@ call_dnm:
     max_dp: 250
     min_PL: 20
 # Optional calibration using IGV reviews and archived family callsets.
-# See SMALL_VARIANT_CALIBRATION.md for label columns and comparison profiles.
+# See SMALL_VARIANT_CALIBRATION.md for review files, automatic cutoff search and held-out families.
 calibration:
   enable: false
 phasing:

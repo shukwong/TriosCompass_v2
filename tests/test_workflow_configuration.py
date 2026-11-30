@@ -108,6 +108,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
         _, output = self.dryrun(targets=("calibrate_small_variants",))
         self.assertIn("rule calibrate_small_variants:", output)
         self.assertIn("--reviews", output)
+        self.assertNotIn("--auto-search", output)
         self.assertNotIn("rule call_dnm_dv:", output)
         self.assertNotIn("rule gatkhc_pb:", output)
         # Even if a producer has new parameters, a co-located complete archive
@@ -147,9 +148,13 @@ class WorkflowConfigurationTests(unittest.TestCase):
             reviews.append(str(review))
         manifest = runs / "runs.tsv"
         manifest.write_text("run_id\tconfig\nfirst\tfirst/dataset.yaml\nsecond\tsecond/dataset.yaml\n")
-        self.config["calibration"] = {"enable": True, "run_manifest": str(manifest), "reviews": reviews}
+        self.config["calibration"] = {"enable": True, "run_manifest": str(manifest), "reviews": reviews,
+                                      "auto_search": True, "heldout_families": ["FAM2"]}
         _, output = self.dryrun(targets=("calibrate_small_variants",))
         self.assertIn("--run-manifest", output)
+        self.assertIn("--auto-search", output)
+        self.assertIn("--heldout-family FAM2", output)
+        self.assertNotIn("--profiles", output)
         self.assertIn(str(runs / "second" / "out" / "glnexus" / "FAM2.dv_combined.vcf.gz"), output)
         self.assertIn(str(runs / "first" / "dataset.yaml"), output)
         self.assertNotIn("--settings-json", output)
@@ -162,6 +167,19 @@ class WorkflowConfigurationTests(unittest.TestCase):
         result, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("inside the calibration output directory", output)
+
+    def test_calibration_rejects_invalid_search_settings(self):
+        for options, message in (
+            ({"auto_search": "true"}, "calibration.auto_search must be true or false"),
+            ({"auto_search": True, "profiles": "profiles.yaml", "heldout_families": ["FAM2"]},
+             "Set only one of calibration.auto_search and calibration.profiles"),
+            ({"auto_search": True}, "calibration.auto_search requires calibration.heldout_families"),
+        ):
+            with self.subTest(options=options):
+                self.config["calibration"] = {"enable": True, "reviews": "reviews.tsv", **options}
+                result, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, output)
 
     def test_calibration_sites_get_their_own_jigv_report(self):
         review = self.work / "FAM1.review.vcf"

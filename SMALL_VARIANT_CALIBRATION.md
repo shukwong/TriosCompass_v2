@@ -1,6 +1,6 @@
 # Calibrating small de novo variant filters
 
-Use IGV reviews of de novo SNVs and indels to compare dataset-specific `call_dnm` settings. The calibration command reads completed family callsets and replays the production slivar filters and DV/HC merge. It runs on CPUs. Its inputs are the run’s effective YAML, reference FASTA and index, callable BED, family PEDs, and the VCFs listed below. Run commands from the original workflow working directory if the dataset YAML uses relative paths.
+Use IGV reviews of de novo SNVs and indels to compare dataset-specific `call_dnm` settings. Use automatic search to learn cutoffs from pooled TP and FP reviews, or supply named profiles for a comparison. The calibration command reads completed family callsets and replays the production slivar filters and DV/HC merge. It runs on CPUs. Its inputs are the run’s effective YAML, reference FASTA and index, callable BED, family PEDs, and the VCFs listed below. Run commands from the original workflow working directory if the dataset YAML uses relative paths.
 
 ## Supply de novo reviews
 
@@ -57,9 +57,26 @@ lower_hc_depth:
 | `profile_summary.tsv`, `decisions.tsv`, `workload.tsv` | TP/FP counts and retention by split and variant type, individual allele gains/losses and reasons, and candidates per family. Whole-pool workload columns are populated only with `--full-pool`. |
 | `run.json`, `selection.json`, conditional `recommended.yaml` | Inputs and resolved profiles, selection decision, and a `call_dnm` configuration overlay if the validation criteria pass. Apply the overlay explicitly to the dataset configuration for a subsequent workflow run. |
 
-Choose the TP retention floor and reserve whole families before comparing profiles. The default floor is 0.95. Selection minimizes retained reviewed FPs among profiles meeting that floor on tuning families, preferring fewer changes to the baseline on ties. Only the chosen profile and baseline are reported for held-out families. A recommendation requires independent held-out families, adequate TPs and FPs in each split (default five per class, configurable with `--min-labels-per-class`), the held-out TP floor, and an improvement over baseline on the held-out reviews. A single-family run gives an exploratory comparison.
+Choose the TP retention floor and reserve whole families before comparing profiles. The default floor is 0.95. Selection minimizes retained reviewed FPs among profiles meeting that floor on tuning families. Manual profile comparisons prefer fewer changes to the baseline on ties. Only the chosen profile and baseline are reported for held-out families. A recommendation requires independent held-out families, adequate TPs and FPs in each split (default five per class, configurable with `--min-labels-per-class`), the held-out TP floor, and an improvement over baseline on the held-out reviews. A single-family run gives an exploratory comparison.
 
 Retention fractions describe the submitted lists. Handpicked TP/FP lists do not estimate cohort precision or genome-wide sensitivity. Use representative reviews or sampling weights for estimating cohort precision, and an independent truth set with defined callable regions for genome-wide sensitivity. [Small-variant benchmarking guidance](https://www.nature.com/articles/s41587-019-0054-x)
+
+## Learn cutoffs from your pooled reviews
+
+Supply the run manifest and review TSVs described below. Choose one or more PED family IDs for validation before inspecting the cutoff results. Use the remaining families for tuning. All runs of a family belong to the same split. This command learns cutoffs directly from the TSVs.
+
+```bash
+python "$repo/workflow/scripts/calibrate_small_variants.py" \
+  --run-manifest runs.tsv --tp TP.tsv --fp FP.tsv \
+  --auto-search --heldout-family FAM12 --heldout-family FAM13 \
+  --min-tp-retention 0.95 --outdir pooled-auto-calibration
+```
+
+The search uses reviewed TP and FP measurements from tuning families to propose up to 16 complete cutoff profiles. It considers the shared child allele balance (`AB`) and parental alternate fraction (`max_err`), plus each caller’s child and parent GQ, PL, and minimum and maximum AD-derived depths. It samples up to seven distinct metric ranks per class and considers combinations that change up to four fields from the most common tuning-run baseline. A TP missing from either caller still counts in TP retention.
+
+Each archive must reproduce its saved filter decisions. The script then replays the candidates at the reviewed tuning sites using the production filters. Among profiles meeting the requested TP floor, it selects the one retaining the fewest FPs, then the most TPs, then the fewest changes to the tuning baselines. On the held-out families it evaluates the baseline and this single choice. The default minimum for a recommendation is five distinct TPs and five distinct FPs **in each split**. The selected cutoffs must also meet the held-out TP floor and improve on the archived baseline by removing FPs or, at equal FP count, recovering more TPs.
+
+Inspect `search.json` for the tuning families, search settings and proposed cutoffs, `profile_summary.tsv` for TP/FP counts by split, and `selection.json` for the outcome. A successful validation writes an explicit `call_dnm` overlay in `recommended.yaml`. Review that file before applying it to your dataset. With `--full-pool`, calibration also audits genome-wide baseline decisions and measures whole-genome workload for the baseline and tuning winner. Other automatic candidates are evaluated at reviewed tuning sites.
 
 ## Pool trios from different run directories
 
@@ -91,7 +108,7 @@ batch_B	FAM12	child12	chr1	105	A	C	TP
 
 Supply the externally reviewed allele even when neither DV nor HC emitted it. The evidence table keeps the TP in its original run, records missing caller fields as `.`, and counts it as missed in the reviewed TP denominator. The same allele observed in another trio cannot supply its evidence.
 
-The baseline is replayed and audited separately for each run and family. Named candidate profiles must resolve to one set of absolute cutoffs across the pooled runs. If their baseline values differ, specify the fields that differ in the candidate YAML. Omitting `--profiles` still produces the per-run baseline audits. Output tables identify the run on individual decisions, evidence, archive audits and workload. The profile summary pools run-level observations. Repeated measurements of the same family/child/allele count once toward the minimum distinct labels needed for a recommendation. Keep family, child and contig naming consistent for repeated trios. Holding out a family holds out all its runs. Opposing TP and FP labels for the same biological allele across runs require adjudication before selection.
+The baseline is replayed and audited separately for each run and family. Named candidate profiles must resolve to one set of absolute cutoffs across the pooled runs. If their baseline values differ, specify the fields that differ in the candidate YAML. Omitting both `--profiles` and `--auto-search` runs the per-run baseline audits alone. Output tables identify the run on individual decisions, evidence, archive audits and workload. The profile summary pools run-level observations. Repeated measurements of the same family/child/allele count once toward the minimum distinct labels needed for a recommendation. Keep family, child and contig naming consistent for repeated trios. Holding out a family holds out all its runs. Opposing TP and FP labels for the same biological allele across runs require adjudication before selection.
 
 ## Prepare additional IGV reviews
 
@@ -117,7 +134,7 @@ In container-only mode, set `containers.calibration` to an image containing Pyth
 calibration:
   enable: true
   reviews: reviews.tsv           # alternatively set tp and/or fp
-  profiles: profiles.yaml       # optional; omit for a baseline audit
+  auto_search: true             # alternatively, supply profiles: profiles.yaml
   heldout_families: [FAM12, FAM13]
   min_tp_retention: 0.95
   full_pool: false
@@ -129,6 +146,12 @@ calibration:
 Two synthetic trio archives use different directories, callable intervals and baseline allele-balance thresholds. For the second trio, `bcftools mpileup` and `bcftools call` detected a heterozygous SNP from synthetic reads. The child had 20 reference and 20 alternate reads, and each parent had 40 reference reads and no alternate reads. The second trio’s archived DV and HC callsets lacked the allele. The first trio’s archives included the identical allele, which tests that the lookup uses the correct run and family.
 
 The external TP stayed in the second trio’s evidence table with missing DV/HC metrics. Both the baseline and stricter profile retained one of two pooled TPs. Raising the child allele-balance threshold to 0.38 removed the single reviewed FP. All six per-run DV, HC and consensus baseline audits matched. [Reproducible CLI test](tests/test_calibration_manifest.py)
+
+## Automatic search validation test
+
+In a three-trio synthetic test, families A and B contributed six reviewed TPs and six FPs for tuning. The search learned a child allele-balance cutoff of 0.40625 that retained all six TPs and removed all six FPs. On held-out family C it retained five of six TPs and removed all five FPs. The sixth TP appeared only in an external caller. The test used a TP retention floor of 0.80, and all nine archive comparisons matched.
+
+Changing only family C’s allele depths and review labels left all three proposed profiles and the tuning winner identical. The same winner then retained zero of six held-out TPs, so calibration withheld the recommendation. The threshold in this test comes from synthetic reads and labels. [Reproducible CLI test](tests/test_calibration_auto_search.py)
 
 ## GIAB 80× pilot
 

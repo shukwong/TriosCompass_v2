@@ -1,0 +1,122 @@
+"""Validate learned thresholds through the public CLI and production filter replay."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from test_calibration_manifest import CLI, TOOLS, call_external_tp, make_run, read_tsv
+
+
+@unittest.skipUnless(TOOLS, "requires bcftools, slivar, pysam, and PyYAML")
+class AutomaticSearchTests(unittest.TestCase):
+    def test_only_tuning_trios_determine_candidates_and_winner(self):
+        import yaml
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Each run has its own baseline. Two trios provide six tuning labels per class.
+            (root / "ref.fa").write_text(">chr1\n" + "A" * 60 + "\n")
+            (root / "ref.fa.fai").write_text("chr1\t60\t6\t60\t61\n")
+            manifest_lines = ["run_id\tconfig"]
+            tuning = []
+            for family, ab in (("A", 0.20), ("B", 0.25)):
+                folder = root / family
+                calls = [(pos, 16, 16) for pos in range(5, 8)] + [(pos, 22, 10) for pos in range(12, 15)]
+                config = make_run(folder, family, ab, calls, calls)
+                (folder / "config.yaml").write_text(json.dumps(config))
+                (folder / "callable.bed").write_text("chr1\t0\t60\n")
+                manifest_lines.append(f"run_{family}\t{family}/config.yaml")
+                tuning.extend((family, pos, "TP" if pos < 12 else "FP") for pos, _, _ in calls)
+
+            # Neither archived caller reports this confirmed, synthetic TP in the held-out trio.
+            external = call_external_tp(root, root / "ref.fa", "C")
+            hit = subprocess.check_output(["bcftools", "query", "-f", "%CHROM\t%POS\t%REF\t%ALT\n", str(external)],
+                                          text=True).strip()
+            self.assertEqual(hit, "chr1\t3\tA\tG")
+            outcomes = []
+            for perturbed in (False, True):
+                archive = "perturbed" if perturbed else "original"
+                # The second run changes only C's labels and AD. Depth, GQ and PL are constant.
+                balance = (17, 15) if perturbed else (16, 16)
+                weak = (23, 9) if perturbed else (22, 10)
+                calls = [(pos, *balance) for pos in range(5, 10)] + [(pos, *weak) for pos in range(12, 17)]
+                # Build in a fresh directory so both validation inputs remain independently inspectable.
+                folder = root / f"C-{archive}"
+                config = make_run(folder, "C", 0.26, calls, calls)
+                (folder / "config.yaml").write_text(json.dumps(config))
+                (folder / "callable.bed").write_text("chr1\t0\t60\n")
+                manifest = root / f"{archive}.tsv"
+                manifest.write_text("\n".join([*manifest_lines, f"run_C\t{folder.name}/config.yaml"]) + "\n")
+                approved = range(12, 17) if perturbed else range(5, 10)
+                reviews = tuning + [("C", pos, "TP" if pos in approved else "FP") for pos, _, _ in calls]
+                reviews.append(("C", 3, "TP"))
+                header = "run_id\tfamily_id\tchild_id\tchrom\tpos_1based\tref\talt\n"
+                for label in ("TP", "FP"):
+                    body = "".join(f"run_{fam}\t{fam}\t{fam}_child\tchr1\t{pos}\tA\tG\n"
+                                   for fam, pos, truth in reviews if truth == label)
+                    (folder / f"{label}.tsv").write_text(header + body)
+                out = root / f"results-{archive}"
+                cmd = [sys.executable, str(CLI), "--run-manifest", str(manifest), "--tp", str(folder / "TP.tsv"),
+                       "--fp", str(folder / "FP.tsv"), "--auto-search", "--heldout-family", "C",
+                       "--min-tp-retention", "0.80", "--full-pool", "--outdir", str(out)]
+                result = subprocess.run(cmd, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr[-6000:])
+                search = json.loads((out / "search.json").read_text())
+                selection = json.loads((out / "selection.json").read_text())
+                chosen = selection["tuning_choice"]
+                self.assertEqual(set(search["tuning_families"]), {"A", "B"})
+                self.assertIn(chosen, search["candidate_profiles"])
+                candidate = selection["profiles"][chosen]
+                self.assertGreaterEqual(candidate["AB"], 10 / 32)
+                self.assertLess(candidate["AB"], 0.5)
+                outcomes.append((search["candidate_profiles"], chosen))
+                summary = {(row["split"], row["profile"]): row for row in read_tsv(out / "profile_summary.tsv")
+                           if row["variant_type"] == "all"}
+                self.assertEqual({name for split, name in summary if split == "heldout"}, {"baseline", chosen})
+                for split, name, counts in (("tuning", "baseline", (6, 6, 6, 6)),
+                                            ("tuning", chosen, (6, 6, 6, 0)),
+                                            ("heldout", "baseline", (6, 5, 5, 5))):
+                    row = summary[split, name]
+                    self.assertEqual(tuple(int(row[k]) for k in ("TP", "TP_retained", "FP", "FP_retained")), counts)
+                validation = summary["heldout", chosen]
+                self.assertEqual((int(validation["TP"]), int(validation["TP_retained"])), (6, 0 if perturbed else 5))
+                audit = read_tsv(out / "baseline_audit.tsv")
+                self.assertEqual(len(audit), 9)
+                self.assertTrue(all(r["mismatched_keys"] == "0" and r["scope"] == "full_pool" for r in audit))
+                ext = next(r for r in read_tsv(out / "reviewed_evidence.tsv")
+                           if r["run_id"] == "run_C" and r["pos_1based"] == "3")
+                self.assertEqual([ext[k] for k in ("label", "dv_present", "hc_present", "baseline_consensus")],
+                                 ["TP", "0", "0", "0"])
+                if perturbed:
+                    self.assertEqual(selection["status"], "heldout_tp_retention_below_floor")
+                    self.assertIsNone(selection["recommended_profile"])
+                    self.assertFalse((out / "recommended.yaml").exists())
+                else:
+                    self.assertEqual((int(validation["FP"]), int(validation["FP_retained"])), (5, 0))
+                    self.assertEqual(selection["recommended_profile"], chosen)
+                    self.assertEqual(yaml.safe_load((out / "recommended.yaml").read_text())["call_dnm"], candidate)
+            self.assertEqual(outcomes[0], outcomes[1])
+
+    def test_requires_independent_families_and_one_search_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ref.fa").write_text(">chr1\n" + "A" * 60 + "\n")
+            (root / "ref.fa.fai").write_text("chr1\t60\t6\t60\t61\n")
+            family_run = root / "A"
+            config = make_run(family_run, "A", 0.25, [(5, 16, 16)], [(5, 16, 16)])
+            (family_run / "config.yaml").write_text(json.dumps(config))
+            (family_run / "callable.bed").write_text("chr1\t0\t60\n")
+            (root / "runs.tsv").write_text("run_id\tconfig\nrun_A\tA/config.yaml\n")
+            (root / "TP.tsv").write_text("family_id\tchild_id\tchrom\tpos_1based\tref\talt\n"
+                                         "A\tA_child\tchr1\t5\tA\tG\n")
+            cmd = [sys.executable, str(CLI), "--run-manifest", "runs.tsv", "--tp", "TP.tsv",
+                   "--outdir", "results", "--auto-search"]
+            for extra, message in (([], "--heldout-family"), (["--heldout-family", "A"], "tuning"),
+                                   (["--profiles", "profiles.yaml"], "not allowed")):
+                with self.subTest(extra=extra):
+                    result = subprocess.run([*cmd, *extra], cwd=root, text=True, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertFalse((root / "results/recommended.yaml").exists())

@@ -7,7 +7,8 @@ import tempfile
 
 from calibration_evidence import assembly_id, extract_family, normalize_reviews, read_review_rows
 from calibration_manifest import archive_files, family_inputs, read_manifest, read_yaml, route_reviews
-from calibration_profiles import compare_profiles, replay_family, resolve_profiles
+from calibration_profiles import compare_profiles, replay_family, resolve_profiles, validate_score_options
+from calibration_search import learn_profiles
 
 
 def open_output(path):
@@ -47,6 +48,10 @@ def reference_build(config, requested):
 
 
 def calibrate(args):
+    validate_score_options(args.min_tp_retention, args.min_labels_per_class)
+    heldout = set(args.heldout_family)
+    if args.auto_search and not heldout:
+        raise ValueError("--auto-search requires at least one --heldout-family for independent validation")
     sources = [(path, label) for paths, label in (
         (args.reviews, None), (args.tp, "TP"), (args.fp, "FP")) for path in paths]
     if not sources or (args.reviews and (args.tp or args.fp)):
@@ -100,9 +105,11 @@ def calibrate(args):
             provenance[run].update(config=cfg["config_path"], workdir=cfg["workdir"])
 
     all_families = {family for _, family, _, _ in units}
-    unknown = set(args.heldout_family) - all_families
+    unknown = heldout - all_families
     if unknown:
         raise ValueError(f"Held-out families have no review rows: {sorted(unknown)}")
+    if heldout == all_families:
+        raise ValueError("Reserve at least one reviewed family for tuning")
     lock = open_output(args.outdir)
     metadata = {
         "working_directory": str(Path.cwd()), "review_inputs": sources, "families": sorted(all_families),
@@ -114,14 +121,15 @@ def calibrate(args):
         metadata.update(run_manifest=str(args.run_manifest.absolute()), runs=provenance)
     else:
         metadata.update(provenance[None])
+    if args.auto_search:
+        metadata["search_file"] = "search.json"
     (args.outdir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
-    rows, replays, archives, baselines = [], {}, {}, {}
+    rows, replay_inputs, archives, baselines = [], {}, {}, {}
     with tempfile.TemporaryDirectory(dir=args.outdir, prefix=".replay-") as temporary:
         for i, (run, family, reviews, files) in enumerate(units):
             unit = (run, family) if args.run_manifest else family
             archives[unit] = files["archive"]
-            profiles = profiles_by_run[run]
-            baselines[unit] = profiles["baseline"]
+            baselines[unit] = profiles_by_run[run]["baseline"]
             reference = configs[run]["ref"]["sequence"]
             interval = configs[run]["call_dnm"]["interval"]
             work = Path(temporary) / str(i)
@@ -136,18 +144,36 @@ def calibrate(args):
             with regions.open("w") as stream:
                 for chrom, pos in positions:
                     stream.write(f"{chrom}\t{pos - 1}\t{pos}\n")
-            replays[unit] = {}
-            for index, (name, profile) in enumerate(profiles.items()):
-                replays[unit][name] = replay_family(
-                    profile, dv_vcf=files["dv_vcf"], hc_vcf=files["hc_vcf"],
-                    ped=files["ped"], interval=interval, workdir=work / f"profile-{index}",
-                    regions=None if args.full_pool else regions, review_regions=regions,
-                )
+            replay_inputs[unit] = dict(dv_vcf=files["dv_vcf"], hc_vcf=files["hc_vcf"], ped=files["ped"],
+                                       interval=interval, review_regions=regions)
+
+        profiles = dict(first_profiles)
+        if args.auto_search:
+            tuning = [row for row in rows if row["family_id"] not in heldout]
+            tuning_runs = {row.get("run_id") for row in tuning}
+            candidates, details = learn_profiles(
+                tuning, {run: profiles_by_run[run]["baseline"] for run in tuning_runs},
+                min_tp_retention=args.min_tp_retention,
+            )
+            profiles.update(candidates)
+            search = dict(details, tuning_families=sorted(all_families - heldout), candidate_profiles=candidates)
+            (args.outdir / "search.json").write_text(json.dumps(search, indent=2, allow_nan=False) + "\n")
+
+        profile_index = {name: index for index, name in enumerate(profiles)}
+
+        def replay(unit, name, full_pool):
+            inputs = replay_inputs[unit]
+            review_bed = inputs["review_regions"]
+            profile = baselines[unit] if name == "baseline" else profiles[name]
+            scope = "genome" if full_pool else "sites"
+            return replay_family(profile, **inputs, regions=None if full_pool else review_bed,
+                                 workdir=review_bed.parent / scope / str(profile_index[name]))
+
         compare_profiles(
-            rows, first_profiles, replays, archives, output_dir=args.outdir,
+            rows, profiles, replay, archives, output_dir=args.outdir,
             baselines=baselines if args.run_manifest else None,
-            heldout_families=args.heldout_family, min_tp_retention=args.min_tp_retention,
-            min_labels_per_class=args.min_labels_per_class, full_pool=args.full_pool,
+            heldout_families=heldout, min_tp_retention=args.min_tp_retention,
+            min_labels_per_class=args.min_labels_per_class, full_pool=args.full_pool, auto_search=args.auto_search,
         )
     lock.unlink()
 
@@ -158,7 +184,10 @@ def main():
     parser.add_argument("--reviews", action="append", default=[], help="Combined TSV with a label column")
     parser.add_argument("--tp", action="append", default=[], help="IGV-reviewed true de novo alleles (TSV)")
     parser.add_argument("--fp", action="append", default=[], help="IGV-reviewed false de novo alleles (TSV)")
-    parser.add_argument("--profiles", help="YAML mapping profile names to partial call_dnm settings")
+    candidates = parser.add_mutually_exclusive_group()
+    candidates.add_argument("--profiles", help="YAML mapping profile names to partial call_dnm settings")
+    candidates.add_argument("--auto-search", action="store_true",
+                            help="Learn candidate cutoffs from tuning TP/FP reviews and validate on --heldout-family")
     parser.add_argument("--heldout-family", action="append", default=[], help="Repeat for each validation family")
     parser.add_argument("--min-tp-retention", type=float, default=0.95)
     parser.add_argument("--min-labels-per-class", type=int, default=5)

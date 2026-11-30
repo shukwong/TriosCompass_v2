@@ -835,7 +835,7 @@ The format of this output is [as described](#b-phase-dnms), and most of users ma
 
 ##### Calibrating small-variant cutoffs
 
-Use IGV-reviewed TP and FP lists to retrieve both callers' trio metrics and compare dataset-specific `call_dnm` settings. A run manifest can pool reviews from trios stored in separate archives. Calibration checks each run’s baseline against its own saved calls before comparing common cutoffs. [Calibration instructions and GIAB pilot](SMALL_VARIANT_CALIBRATION.md)
+Use IGV-reviewed TP and FP lists to retrieve both callers' trio metrics and compare dataset-specific `call_dnm` settings. A run manifest can pool reviews from trios stored in separate archives. Use `--auto-search` to learn cutoffs from the tuning families and validate the selected profile on reserved trios. Each run’s archived calls supply its baseline. [Calibration instructions and GIAB pilot](SMALL_VARIANT_CALIBRATION.md)
 
 ##### JIGV visulization
 [JIGV](https://github.com/brentp/jigv) snapshots have generated for each DNM, available as *{output}/call_JIGV/{fam}.JIGV.html* .

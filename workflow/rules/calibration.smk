@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 _cal_helpers = [workflow.source_path("../scripts/" + name) for name in (
-    "calibration_evidence.py", "calibration_manifest.py", "calibration_profiles.py", "dnm_filter.py")]
+    "calibration_evidence.py", "calibration_manifest.py", "calibration_profiles.py", "calibration_search.py", "dnm_filter.py")]
 sys.path.insert(0, os.path.dirname(_cal_helpers[0]))
 from calibration_evidence import read_review_rows
 from calibration_manifest import archive_files, family_inputs, read_manifest, route_reviews
@@ -39,8 +39,17 @@ if _cal.get("profiles"):
     _cal_files.append(_cal["profiles"])
     _cal_args.extend(["--profiles", _cal["profiles"]])
 _cal_heldout = _cal.get("heldout_families", [])
-if not isinstance(_cal_heldout, list) or not all(isinstance(f, str) for f in _cal_heldout):
+if not isinstance(_cal_heldout, list) or not all(isinstance(f, str) and f.strip() for f in _cal_heldout):
     raise ValueError("calibration.heldout_families must be a list of family IDs")
+_cal_auto_search = _cal.get("auto_search", False)
+if not isinstance(_cal_auto_search, bool):
+    raise ValueError("calibration.auto_search must be true or false")
+if _cal_auto_search:
+    if _cal.get("profiles"):
+        raise ValueError("Set only one of calibration.auto_search and calibration.profiles")
+    if not _cal_heldout:
+        raise ValueError("calibration.auto_search requires calibration.heldout_families")
+    _cal_args.append("--auto-search")
 if not isinstance(_cal.get("full_pool", False), bool):
     raise ValueError("calibration.full_pool must be true or false")
 for _family in _cal_heldout:
