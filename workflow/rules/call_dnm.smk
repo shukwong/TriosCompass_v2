@@ -1,4 +1,8 @@
-### fix DP (for strelka) and AD
+import sys
+
+sys.path.insert(0, os.path.dirname(workflow.source_path("../scripts/dnm_filter.py")))
+from dnm_filter import dnm_expression
+
 rule call_dnm_dv: 
     input: 
         vcf = output_dir +"/glnexus/{fam}.dv_combined.vcf.gz",
@@ -10,15 +14,8 @@ rule call_dnm_dv:
         gz = output_dir +"/slivar/DV_{fam}.dnm.vcf.gz"
     benchmark:
         output_dir +"/benchmark/slivar/DV_{fam}.tsv"
-    params: 
-        # params: min_gq=20, min_parent_gq=20, min_dp=20, max_dp=250
-        min_00_gq=config["call_dnm"]["dv"]["min_00_gq"], 
-        min_01_gq=config["call_dnm"]["dv"]["min_01_gq"], 
-        min_dp=config["call_dnm"]["dv"]["min_dp"],
-        max_dp=config["call_dnm"]["dv"]["max_dp"],
-        max_err=config["call_dnm"]["max_err"],
-        min_PL=config["call_dnm"]["dv"]["min_PL"],
-        AB=config["call_dnm"]["AB"],
+    params:
+        expression=dnm_expression(config["call_dnm"], "dv")
     conda: "../envs/slivar.yaml"
     container: tc_container("slivar")
     shell: """
@@ -28,62 +25,12 @@ rule call_dnm_dv:
             --ped  {input.ped} \
             --pass-only \
             --out-vcf {output.vcf} \
-            --trio "denovo:( \
-                ( \
-                    (variant.CHROM == 'chrX' && kid.sex=='male') && \
-                    ((kid.GQ >= {params.min_01_gq} && kid.hom_alt) || \
-                     (kid.PL[0]>={params.min_PL} && kid.PL[1]>={params.min_PL} && kid.PL[2]==0)) \
-                    && kid.AB > 0.98  \
-                ) || \
-                ( \
-                    (!(variant.CHROM == 'chrX' && kid.sex=='male')) && \
-                    ((kid.GQ >= {params.min_01_gq} && kid.het) || \
-                     (kid.PL[0]>={params.min_PL} && kid.PL[2]>={params.min_PL} && kid.PL[1]==0)) \
-                    && kid.AB > {params.AB} && kid.AB < 1-{params.AB} \
-                ) \
-                ) &&  (kid.AD[0]+kid.AD[1]) >= {params.min_dp}/(1+(variant.CHROM == 'chrX' && kid.sex == 'male' ? 1 : 0)) && \
-                (kid.AD[0]+kid.AD[1]) < {params.max_dp}/(1+(variant.CHROM == 'chrX' && kid.sex == 'male' ? 1 : 0)) && \
-                ((mom.GQ >= {params.min_00_gq} && mom.hom_ref) || \
-                 (mom.PL[0]==0 && mom.PL[1]>={params.min_PL} && mom.PL[2]>={params.min_PL})) && \
-                ((dad.GQ >= {params.min_00_gq} && dad.hom_ref) || \
-                 (dad.PL[0]==0 && dad.PL[1]>={params.min_PL} && dad.PL[2]>={params.min_PL})) \
-                    && (mom.AD[1]/(mom.AD[0]+mom.AD[1])) < {params.max_err} \
-                    && (dad.AD[1]/(dad.AD[0]+dad.AD[1])) < {params.max_err} \
-                    && (mom.AD[0]+mom.AD[1]) >= {params.min_dp} && (mom.AD[0]+mom.AD[1]) < {params.max_dp} && (dad.AD[0]+dad.AD[1]) >= {params.min_dp}/(1+(variant.CHROM == 'chrX' ? 1 : 0)) && (dad.AD[0]+dad.AD[1]) < {params.max_dp}/(1+(variant.CHROM == 'chrX' ? 1 : 0)) "
+            --trio {params.expression:q}
         bgzip -c {output.vcf} > {output.tmp}
         tabix {output.tmp}
         bcftools view -R {input.interval} {output.tmp} -O z -o {output.gz}
         tabix {output.gz}
     """
-
-    #     shell: """
-        
-    #     slivar expr  \
-    #         --vcf {input.vcf} \
-    #         --ped  {input.ped} \
-    #         --pass-only \
-    #         --out-vcf {output.vcf} \
-    #         --trio "denovo:( \
-    #             ( \
-    #                 (variant.CHROM == 'chrX' && kid.sex=='male') && \
-    #                 kid.hom_alt && kid.AB > 0.98  \
-    #             ) || \
-    #             ( \
-    #                 (!(variant.CHROM == 'chrX' && kid.sex=='male')) && \
-    #                 kid.het && kid.AB > 0.25 && kid.AB < 0.75 \
-    #             ) \
-    #             ) &&  (kid.AD[0]+kid.AD[1]) >= {params.min_dp}/(1+(variant.CHROM == 'chrX' && kid.sex == 'male' ? 1 : 0)) && \
-    #             (kid.AD[0]+kid.AD[1]) < {params.max_dp}/(1+(variant.CHROM == 'chrX' && kid.sex == 'male' ? 1 : 0)) && \
-    #             mom.hom_ref && dad.hom_ref \
-    #                 &&  (mom.AD[1]/(mom.AD[0]+mom.AD[1])) < {params.max_err} \
-    #                 &&  (dad.AD[1]/(dad.AD[0]+dad.AD[1])) < {params.max_err} \
-    #                 && kid.GQ >= {params.min_01_gq} && mom.GQ >= {params.min_00_gq} && dad.GQ >= {params.min_00_gq} \
-    #                 && (mom.AD[0]+mom.AD[1]) >= {params.min_dp} && (mom.AD[0]+mom.AD[1]) < {params.max_dp} && (dad.AD[0]+dad.AD[1]) >= {params.min_dp}/(1+(variant.CHROM == 'chrX' ? 1 : 0)) && (dad.AD[0]+dad.AD[1]) < {params.max_dp}/(1+(variant.CHROM == 'chrX' ? 1 : 0)) "
-    #     bgzip -c {output.vcf} > {output.tmp}
-    #     tabix {output.tmp}
-    #     bcftools view -R {input.interval} {output.tmp} -O z -o {output.gz}
-    #     tabix {output.gz}
-    # """
 
 ### Call dnm from gatk
 use rule  call_dnm_dv as call_dnm_gatk with:
@@ -95,14 +42,8 @@ use rule  call_dnm_dv as call_dnm_gatk with:
        vcf= output_dir +"/slivar/GATK_{fam}.dnm.vcf",
        tmp = temp(output_dir +"/slivar/GATK_{fam}.tmp.vcf.gz"),
        gz = output_dir +"/slivar/GATK_{fam}.dnm.vcf.gz"
-    params: 
-        min_00_gq=config["call_dnm"]["hc"]["min_00_gq"], 
-        min_01_gq=config["call_dnm"]["hc"]["min_01_gq"], 
-        min_dp=config["call_dnm"]["hc"]["min_dp"],
-        max_dp=config["call_dnm"]["hc"]["max_dp"],
-        max_err=config["call_dnm"]["max_err"],
-        min_PL=config["call_dnm"]["hc"]["min_PL"],
-        AB=config["call_dnm"]["AB"],
+    params:
+        expression=dnm_expression(config["call_dnm"], "hc")
     benchmark:
         output_dir +"/benchmark/slivar/GATK_{fam}.tsv"
 

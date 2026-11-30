@@ -87,8 +87,45 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.assertIn("rule deepvariant_pb:", output)
         self.assertIn("rule dnm_vcf_summary:", output)
         self.assertIn("bcftools filter -i 'QD", output)
-        for name in ("run_rufus", "telomerecat", "bam2bam", "igv_reports_dnsv"):
+        for name in ("run_rufus", "telomerecat", "bam2bam", "igv_reports_dnsv", "calibrate_small_variants"):
             self.assertNotIn("rule " + name + ":", output)
+
+    def test_calibrate_an_archived_run_without_scheduling_callers(self):
+        archived = self.work / "archived"
+        for name in ("glnexus/FAM1.dv_combined.vcf.gz", "gatk_cgp/FAM1.cgp_norm.vcf.gz",
+                     "gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf.gz", "slivar/DV_FAM1.dnm.vcf.gz",
+                     "slivar/GATK_FAM1.dnm.vcf.gz", "GATK_DV/D_and_G.FAM1.dnm.vcf.gz"):
+            path = archived / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.touch()
+            if name.startswith(("glnexus/", "gatk_cgp/")):
+                Path(str(path) + ".tbi").touch()
+        review = self.work / "reviewed sites.tsv"
+        review.write_text("family_id\tchild_id\tchrom\tpos_1based\tref\talt\tlabel\n"
+                          "FAM1\tkid\tchr1\t105\tA\tC\tuncertain\n")
+        self.config["calibration"] = {"enable": True, "reviews": str(review),
+                                      "source_dir": str(archived), "reference_build": "toy"}
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        self.assertIn("rule calibrate_small_variants:", output)
+        self.assertIn("--reviews", output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+        self.assertNotIn("rule gatkhc_pb:", output)
+        # Even if a producer has new parameters, a co-located complete archive
+        # must not be re-created as part of the calibration audit.
+        self.config["output_dir"] = str(archived)
+        del self.config["calibration"]["source_dir"]
+        _, output = self.dryrun(targets=("calibrate_small_variants",), extra_args=("--forcerun", "call_dnm_dv", "--"))
+        self.assertIn("rule calibrate_small_variants:", output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+
+    def test_calibration_sites_get_their_own_jigv_report(self):
+        review = self.work / "FAM1.review.vcf"
+        review.touch()
+        self.config["JIGV"] = {"enable": True, "review_sites_template": str(self.work / "{fam}.review.vcf")}
+        _, output = self.dryrun(targets=("output/calibration_JIGV/FAM1.html",))
+        self.assertIn("rule call_calibration_JIGV:", output)
+        self.assertIn(str(review), output)
+        self.assertNotIn("rule merge_DV_GATK:", output)
 
     def test_default_target_remains_all_without_multiqc(self):
         _, output = self.dryrun()

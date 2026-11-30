@@ -833,6 +833,10 @@ The output of parental origins of DNMs is a tab-delimited test file, availalbe a
 
 The format of this output is [as described](#b-phase-dnms), and most of users may just focus on first two columns of the file.
 
+##### Calibrating small-variant cutoffs
+
+Use IGV-reviewed TP and FP lists to retrieve both callers' trio metrics and compare dataset-specific `call_dnm` settings. Calibration audits the current filters against the archived calls before comparing alternatives. [Calibration instructions and GIAB pilot](SMALL_VARIANT_CALIBRATION.md)
+
 ##### JIGV visulization
 [JIGV](https://github.com/brentp/jigv) snapshots have generated for each DNM, available as *{output}/call_JIGV/{fam}.JIGV.html* .
 

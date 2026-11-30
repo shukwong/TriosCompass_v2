@@ -1,0 +1,352 @@
+"""Replay production DNM filters and compare profiles on family-separated reviews."""
+
+import csv
+import gzip
+import hashlib
+import json
+import math
+import re
+import subprocess
+import tempfile
+from collections import Counter
+from pathlib import Path
+
+from dnm_filter import dnm_expression, dnm_predicates
+
+
+CALLERS = ("dv", "hc")
+STAGES = (*CALLERS, "consensus")
+CALLER_CUTOFFS = ("min_00_gq", "min_01_gq", "min_PL", "min_dp", "max_dp")
+
+
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def resolve_profiles(baseline, overrides):
+    """Validate partial overrides and produce complete, executable cutoff dictionaries."""
+    allowed = {"AB", "max_err", *CALLERS}
+    if set(baseline) - allowed - {"interval"}:
+        raise ValueError("Unsupported baseline call_dnm keys")
+    profiles = {}
+    for name, change in [("baseline", {})] + list(overrides.items()):
+        if name in profiles or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+            raise ValueError(f"Invalid or reserved profile name {name!r}")
+        if not isinstance(change, dict) or set(change) - allowed:
+            raise ValueError(f"Unsupported override for {name}")
+        profile = {}
+        for field, upper in (("AB", 0.5), ("max_err", 1)):
+            value = change.get(field, baseline[field])
+            if not _number(value) or not 0 <= value <= upper:
+                raise ValueError(f"{name}.{field} must be in [0, {upper}]")
+            profile[field] = value
+        for caller in CALLERS:
+            partial = change.get(caller, {})
+            if not isinstance(partial, dict):
+                raise ValueError(f"{name}.{caller} must be a mapping")
+            fields = dict(baseline[caller], **partial)
+            if set(fields) != set(CALLER_CUTOFFS):
+                raise ValueError(f"Invalid cutoff keys for {name}.{caller}")
+            for field, value in fields.items():
+                if not _number(value) or value < 0:
+                    raise ValueError(f"Invalid numeric cutoff {name}.{caller}.{field}")
+            if fields["min_dp"] >= fields["max_dp"]:
+                raise ValueError(f"{name}.{caller}.min_dp must be less than max_dp")
+            profile[caller] = fields
+        profiles[name] = profile
+    return profiles
+
+
+def _run(tool, *args):
+    if isinstance(tool, (str, Path)):
+        tool = [tool]
+    subprocess.run([str(arg) for arg in [*tool, *args]], check=True)
+
+
+def _records(path):
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt") as stream:
+        for line in stream:
+            if not line.startswith("#"):
+                fields = line.rstrip("\n").split("\t", 8)
+                yield (fields[0], int(fields[1]), fields[3], fields[4]), fields[7]
+
+
+def _review_input(bcftools, original, regions, dest):
+    # Query split records by normalized POS. The callable BED below uses production overlap semantics.
+    _run(bcftools, "view", "--regions-overlap", "0", "-R", regions, "-Oz", "-o", dest, original)
+
+
+def _diagnostics(slivar, source, ped, predicates, path):
+    """Evaluate each named gate in the Slivar engine on review sites only."""
+    flags = ["--trio", "tc_cal_evaluated:true"]
+    for name, expr in predicates.items():
+        flags.extend(["--trio", f"tc_cal_{name}:!({expr})"])
+    _run(slivar, "expr", "--vcf", source, "--ped", ped, "--out-vcf", path, *flags)
+    reasons = {}
+    for key, info in _records(path):
+        tags = {tag.partition("=")[0] for tag in info.split(";")}
+        if "tc_cal_evaluated" in tags:
+            reasons[key] = [name for name in predicates if "tc_cal_" + name in tags]
+    return reasons
+
+
+def replay_family(profile, *, dv_vcf, hc_vcf, ped, interval, workdir, regions=None,
+                  review_regions=None, slivar=("slivar",), bcftools=("bcftools",)):
+    """Return indexed per-stage callsets plus diagnostic gates for the reviewed sites.
+
+    regions restricts the actual replay to normalized allele positions. Omitting
+    it evaluates the full candidate pool. review_regions limits diagnostic output.
+    """
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    outputs = {}
+    with tempfile.TemporaryDirectory(prefix="replay-", dir=workdir) as tmp:
+        tmp = Path(tmp)
+        for caller, original in zip(CALLERS, (dv_vcf, hc_vcf)):
+            source = original
+            if regions is not None:
+                source = tmp / f"{caller}.subset.vcf.gz"
+                _review_input(bcftools, original, regions, source)
+            raw = tmp / f"{caller}.slivar.vcf"
+            _run(slivar, "expr", "--vcf", source, "--ped", ped, "--pass-only", "--out-vcf", raw,
+                 "--trio", dnm_expression(profile, caller))
+            compressed = tmp / f"{caller}.all_intervals.vcf.gz"
+            _run(bcftools, "view", "-Oz", "-o", compressed, raw)
+            _run(bcftools, "index", "-t", compressed)
+            result = tmp / f"{caller}.vcf.gz"
+            _run(bcftools, "view", "-R", interval, "-Oz", "-o", result, compressed)
+            _run(bcftools, "index", "-t", result)
+            reviewed = review_regions if review_regions is not None else regions
+            reasons = {}
+            if reviewed is not None:
+                diagnostic_input = source
+                if reviewed != regions:
+                    diagnostic_input = tmp / f"{caller}.diagnostic_input.vcf.gz"
+                    _review_input(bcftools, original, reviewed, diagnostic_input)
+                reasons = _diagnostics(slivar, diagnostic_input, ped, dnm_predicates(profile, caller),
+                                       tmp / f"{caller}.diagnostics.vcf")
+            outputs[f"{caller}_reasons"] = reasons
+        merged = tmp / "merged.bcf"
+        _run(bcftools, "merge", "--force-samples", "-m", "none", "-Ob", "-o", merged,
+             tmp / "dv.vcf.gz", tmp / "hc.vcf.gz")
+        both = tmp / "consensus.vcf.gz"
+        _run(bcftools, "filter", "-i", "N_MISSING == 0", "-Oz", "-o", both, merged)
+        _run(bcftools, "index", "-t", both)
+        for stage in STAGES:
+            path = workdir / f"{stage}.vcf.gz"
+            for suffix in ("", ".tbi"):
+                (tmp / (path.name + suffix)).replace(str(path) + suffix)
+            outputs[stage] = path
+    return outputs
+
+
+
+def _write_tsv(path, columns, rows):
+    with open(path, "w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _allele(row):
+    return (row["chrom"], int(row["pos_1based"]), row["ref"], row["alt"])
+
+
+def _decisions(result, row):
+    key = _allele(row)
+    return {stage: int(key in result[stage]) for stage in STAGES}
+
+
+def _reasons(row, caller, result, passes):
+    if passes:
+        return "pass"
+    if str(row.get(caller + "_present")) == "0":
+        if caller == "hc" and str(row.get("hc_raw_present")) == "1":
+            return "hc_site_filter"
+        return "allele_absent"
+    failures = list(result.get(caller + "_reasons", {}).get(_allele(row), ()))
+    if str(row.get("callable")) == "0":
+        failures.append("outside_callable_interval")
+    return ",".join(failures) or "no_passing_trio_record"
+
+
+def _decision_row(row, name, result, split):
+    decision = _decisions(result, row)
+    output = {field: row[field] for field in ("family_id", "child_id", "chrom", "pos_1based", "ref", "alt", "label")}
+    output.update(profile=name, split=split, **decision)
+    for caller in CALLERS:
+        output[caller + "_reason"] = _reasons(row, caller, result, decision[caller])
+    if decision["consensus"]:
+        output["consensus_reason"] = "pass"
+    elif all(decision[caller] for caller in CALLERS):
+        output["consensus_reason"] = "merge_incomplete_genotype_or_allele_mismatch"
+    else:
+        output["consensus_reason"] = ",".join(c for c in CALLERS if not decision[c]) + "_failed"
+    return output
+
+
+def _eligible(row):
+    return row["label"] in ("TP", "FP") and row.get("evidence_status") != "ambiguous"
+
+
+def _variant_type(row):
+    if len(row["ref"]) == len(row["alt"]) == 1:
+        return "SNV"
+    if len(row["ref"]) != len(row["alt"]):
+        return "indel"
+    return "other"
+
+
+def _score(rows, calls, name):
+    counts = {"TP": 0, "FP": 0, "TP_retained": 0, "FP_retained": 0}
+    for row in rows:
+        if _eligible(row):
+            label = row["label"]
+            counts[label] += 1
+            counts[label + "_retained"] += _allele(row) in calls[row["family_id"]][name]["consensus"]
+    for label in ("TP", "FP"):
+        denominator = counts[label]
+        counts[label + "_fraction"] = counts[label + "_retained"] / denominator if denominator else None
+    return counts
+
+
+def _cutoff_changes(profile, baseline):
+    shared = sum(profile[key] != baseline[key] for key in ("AB", "max_err"))
+    per_caller = sum(profile[caller][key] != baseline[caller][key]
+                     for caller in CALLERS for key in CALLER_CUTOFFS)
+    return shared + per_caller
+
+
+def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_families=(),
+                     min_tp_retention=0.95, min_labels_per_class=5, full_pool=False):
+    """Audit baseline parity before comparing profiles; never rank on held-out families.
+
+    For a full-pool replay, also compare every archived allele's multiplicity.
+    For a regional replay, verify membership on the reviewed allele keys only.
+    """
+    families = {row["family_id"] for row in rows}
+    heldout = set(heldout_families)
+    if not rows or not families.issubset(replays) or not heldout <= families or heldout == families:
+        raise ValueError("Review rows and at least one tuning family are required; held-out families must be reviewed")
+    if not _number(min_tp_retention) or not 0 <= min_tp_retention <= 1:
+        raise ValueError("min_tp_retention must be a fraction in [0, 1]")
+    if type(min_labels_per_class) is not int or min_labels_per_class < 1:
+        raise ValueError("min_labels_per_class must be a positive integer")
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    recommended = out / "recommended.yaml"
+    if recommended.exists():
+        recommended.unlink()
+    calls = {}
+    audited = {}
+    differences = []
+    audit_rows = []
+    for family in sorted(families):
+        calls[family] = {}
+        for name in profiles:
+            result = dict(replays[family][name])
+            for stage in STAGES:
+                result[stage] = Counter(key for key, _ in _records(result[stage]))
+            calls[family][name] = result
+        archived = {stage: Counter(key for key, _ in _records(archives[family][stage])) for stage in STAGES}
+        audited[family] = archived
+        reviewed_keys = {_allele(row) for row in rows if row["family_id"] == family}
+        for stage in STAGES:
+            replayed = calls[family]["baseline"][stage]
+            keys = (archived[stage].keys() | replayed.keys()) if full_pool else reviewed_keys
+            digests = [hashlib.sha256(), hashlib.sha256()]
+            totals = [0, 0]
+            mismatch_count = 0
+            for key in sorted(keys):
+                for i, count in enumerate((archived[stage][key], replayed[key])):
+                    if count:
+                        digests[i].update(("\t".join(map(str, (*key, count))) + "\n").encode())
+                        totals[i] += count
+                if replayed[key] != archived[stage][key]:
+                    mismatch_count += 1
+                    differences.append(dict(zip(("chrom", "pos_1based", "ref", "alt"), key), family_id=family,
+                                            stage=stage, archive_count=archived[stage][key], replay_count=replayed[key]))
+            audit_rows.append(dict(family_id=family, stage=stage, scope="full_pool" if full_pool else "reviewed_alleles",
+                                   archived_count=totals[0], replay_count=totals[1], mismatched_keys=mismatch_count,
+                                   archived_sha256=digests[0].hexdigest(), replay_sha256=digests[1].hexdigest()))
+    _write_tsv(out / "baseline_audit.tsv", list(audit_rows[0]), audit_rows)
+    _write_tsv(out / "baseline_disagreements.tsv",
+               ["family_id", "stage", "chrom", "pos_1based", "ref", "alt", "archive_count", "replay_count"], differences)
+    evidence = []
+    for row in rows:
+        family = row["family_id"]
+        base = _decision_row(row, "baseline", calls[family]["baseline"], "")
+        added = {f"baseline_{stage}": base[stage] for stage in STAGES}
+        added.update({f"archived_{stage}": int(_allele(row) in audited[family][stage]) for stage in STAGES})
+        added.update({f"baseline_{stage}_reason": base[stage + "_reason"] for stage in STAGES})
+        evidence.append(dict(row, **added))
+    columns = dict.fromkeys(field for row in evidence for field in row)
+    _write_tsv(out / "reviewed_evidence.tsv", list(columns), evidence)
+    if differences:
+        raise ValueError(f"Baseline replay differs from the archive in {len(differences)} stage/allele counts; see baseline_disagreements.tsv")
+
+    tuning = [row for row in rows if row["family_id"] not in heldout]
+    validation = [row for row in rows if row["family_id"] in heldout]
+    scores = {name: _score(tuning, calls, name) for name in profiles}
+    eligible_profiles = [name for name, score in scores.items()
+                         if score["TP_fraction"] is not None and score["FP"] and score["TP_fraction"] >= min_tp_retention]
+    chosen = min(eligible_profiles, key=lambda name: (scores[name]["FP_retained"],
+                 _cutoff_changes(profiles[name], profiles["baseline"]), -scores[name]["TP_retained"], name),
+                 default=None)
+    validation_names = list(dict.fromkeys(name for name in ("baseline", chosen) if name is not None))
+    reason = "validated_improvement"
+    if not chosen:
+        reason = "no_evaluable_profile_meets_training_floor"
+    elif chosen == "baseline":
+        reason = "baseline_preferred_on_tuning_families"
+    elif not validation:
+        reason = "no_heldout_families"
+    else:
+        check = _score(validation, calls, chosen)
+        base = _score(validation, calls, "baseline")
+        if min(check["TP"], check["FP"], scores[chosen]["TP"], scores[chosen]["FP"]) < min_labels_per_class:
+            reason = "insufficient_labels_for_validation"
+        elif check["TP_fraction"] < min_tp_retention:
+            reason = "heldout_tp_retention_below_floor"
+        elif not (check["FP_retained"] < base["FP_retained"] or (
+                check["FP_retained"] == base["FP_retained"] and check["TP_retained"] > base["TP_retained"])):
+            reason = "no_heldout_improvement"
+
+    decisions, summary, workload = [], [], []
+    for split, partition, names in (("tuning", tuning, profiles), ("heldout", validation, validation_names)):
+        if not partition:
+            continue
+        for name in names:
+            for row in partition:
+                family = row["family_id"]
+                entry = _decision_row(row, name, calls[family][name], split)
+                base = _decisions(calls[family]["baseline"], row)
+                entry["change"] = ("gained" if entry["consensus"] else "lost") if entry["consensus"] != base["consensus"] else "unchanged"
+                decisions.append(entry)
+            for category in ("all", "SNV", "indel", "other"):
+                subset = [row for row in partition if category == "all" or _variant_type(row) == category]
+                stats = _score(subset, calls, name)
+                summary.append(dict(profile=name, split=split, variant_type=category,
+                                    excluded_reviews=sum(not _eligible(r) for r in subset), **stats))
+            for family in sorted({r["family_id"] for r in partition}):
+                keys = {_allele(row) for row in partition if row["family_id"] == family}
+                result = calls[family][name]["consensus"]
+                baseline = calls[family]["baseline"]["consensus"]
+                workload.append(dict(family_id=family, profile=name, split=split,
+                                     reviewed_consensus=sum(key in result for key in keys),
+                                     full_pool_consensus=sum(result.values()) if full_pool else None,
+                                     full_pool_change=sum(result.values()) - sum(baseline.values()) if full_pool else None))
+    for filename, data in (("profile_summary.tsv", summary), ("decisions.tsv", decisions), ("workload.tsv", workload)):
+        _write_tsv(out / filename, list(data[0]), data)
+    report = dict(status=reason, tuning_choice=chosen, recommended_profile=chosen if reason == "validated_improvement" else None,
+                  min_tp_retention=min_tp_retention, min_labels_per_class=min_labels_per_class,
+                  tuning_families=sorted(families - heldout), heldout_families=sorted(heldout),
+                  baseline_audit_scope="full_pool" if full_pool else "reviewed_alleles",
+                  baseline_disagreements=0, profiles=profiles)
+    if reason == "validated_improvement":
+        import yaml
+        with open(recommended, "w") as stream:
+            yaml.safe_dump({"call_dnm": profiles[chosen]}, stream, sort_keys=False)
+    (out / "selection.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    return report

@@ -1,0 +1,9 @@
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.11
+  - pyyaml
+  - pysam
+  - bcftools=1.17
+  - slivar=0.2.8

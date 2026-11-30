@@ -1,0 +1,107 @@
+# Calibrating small de novo variant filters
+
+Use IGV reviews of de novo SNVs and indels to compare dataset-specific `call_dnm` settings. The calibration command reads completed family callsets and replays the production slivar filters and DV/HC merge. It runs on CPUs. Its inputs are the run’s effective YAML, reference FASTA and index, callable BED, family PEDs, and the VCFs listed below. Run commands from the original workflow working directory if the dataset YAML uses relative paths.
+
+## Supply de novo reviews
+
+Give each alternate allele one row per family and child. A combined tab-separated file has this header.
+
+```text
+family_id	child_id	reference_build	chrom	pos_1based	ref	alt	label
+```
+
+Use `TP` when trio review supports a de novo allele. `FP` includes inherited child variants and read artifacts. Use `uncertain` when the reads leave the inheritance or allele unclear. The standalone command also accepts separate TP and FP TSVs with the same identity columns and an optional label column. Optional fields include `reason`, `reviewer`, `screenshot`, `sampling_group`, and `sampling_fraction`. A shared reference build can be supplied once with `--reference-build`.
+
+Import verifies REF against the run FASTA, left-aligns and normalizes each sequence-defined alternate allele, and matches family, child, chromosome, position, REF, and ALT. Use the PED sample IDs and VCF contig names. Identical reviews collapse into one allele row. Conflicting labels, ambiguous source records, uncertain reviews, and unreviewed sites remain visible and are excluded from profile selection. Invalid coordinates or mismatched builds stop the run. An allele absent from both callsets stays in the evidence table, so a reviewed TP missed by both still counts in the TP denominator.
+
+## Run against an archived dataset
+
+Use the [calibration environment](workflow/envs/calibration.yaml) or supply Python with PyYAML, bcftools 1.17 and slivar 0.2.8 on PATH. The review-sampling utility also uses pysam. The commands below assume `repo` points to the TriosCompass_v2 checkout. Each run writes into a new or empty directory.
+
+```bash
+# Recover the evidence and audit the existing cutoffs.
+python "$repo/workflow/scripts/calibrate_small_variants.py" \
+  --config dataset.yaml --reviews reviews.tsv --outdir calibration-baseline
+
+# Compare named settings on tuning families and evaluate the choice on reserved families.
+python "$repo/workflow/scripts/calibrate_small_variants.py" \
+  --config dataset.yaml --tp true.tsv --fp false.tsv --profiles profiles.yaml \
+  --heldout-family FAM12 --heldout-family FAM13 --min-tp-retention 0.95 \
+  --full-pool --outdir calibration-comparison
+```
+
+A profiles file maps each name to a partial change to the dataset’s existing thresholds. For example, this file compares two hypotheses. These values are illustrative.
+
+```yaml
+stricter_child_balance:
+  AB: 0.35
+lower_hc_depth:
+  hc:
+    min_dp: 25
+```
+
+`AB` is the shared minimum child heterozygote allele balance. `max_err` is the upper parental alternate fraction. Each caller also has `min_00_gq`, `min_01_gq`, `min_dp`, `max_dp`, and `min_PL`. Profile replay uses the production GQ-or-PL rule, strict allele-fraction bounds, sex-specific chrX handling, callable intervals and merge. Thresholds use AD-derived depth. For example, `max_err: 0.02` rejects one alternate read among 40 parental reads and accepts one among 80. The upstream HC site hard filter stays fixed during comparison. [Production logic](workflow/rules/call_dnm.smk)
+
+### Sources and outputs
+
+| Archived family files under `output_dir` | Use |
+| --- | --- |
+| `glnexus/{fam}.dv_combined.vcf.gz` and `gatk_cgp/{fam}.cgp_norm.vcf.gz` | Indexed, normalized DV and HC records entering slivar |
+| `gatk_genotype_gvcf_pb/{fam}.genotype_gvcf.g.vcf.gz` | Recover pre-hard-filter HC evidence when the allele is absent from normalized HC. Normalization precedes exact matching so shifted indels can be found. |
+| `slivar/DV_{fam}.dnm.vcf.gz`, `slivar/GATK_{fam}.dnm.vcf.gz`, `GATK_DV/D_and_G.{fam}.dnm.vcf.gz` | Archived decisions against which the baseline replay is checked |
+
+| Calibration output | What to inspect |
+| --- | --- |
+| `reviewed_evidence.tsv` | One row per reviewed allele. For each caller and each PED-assigned trio member, GT, GQ, PL, DP, AD, AD-derived depth and alternate fraction. Includes caller presence, HC site annotations, callable status, and archived/replayed decisions and reasons. A dot denotes missing data. |
+| `baseline_audit.tsv`, `baseline_disagreements.tsv` | Per-stage baseline parity and any mismatches. A mismatch stops comparison. Default scope is the exact reviewed alleles. `--full-pool` checks genome-wide allele multiplicities and measures workload. |
+| `profile_summary.tsv`, `decisions.tsv`, `workload.tsv` | TP/FP counts and retention by split and variant type, individual allele gains/losses and reasons, and candidates per family. Whole-pool workload columns are populated only with `--full-pool`. |
+| `run.json`, `selection.json`, conditional `recommended.yaml` | Inputs and resolved profiles, selection decision, and a `call_dnm` configuration overlay if the validation criteria pass. Apply the overlay explicitly to the dataset configuration for a subsequent workflow run. |
+
+Choose the TP retention floor and reserve whole families before comparing profiles. The default floor is 0.95. Selection minimizes retained reviewed FPs among profiles meeting that floor on tuning families, preferring fewer changes to the baseline on ties. Only the chosen profile and baseline are reported for held-out families. A recommendation requires independent held-out families, adequate TPs and FPs in each split (default five per class, configurable with `--min-labels-per-class`), the held-out TP floor, and an improvement over baseline on the held-out reviews. A single-family run gives an exploratory comparison.
+
+Retention fractions describe the submitted lists. Handpicked TP/FP lists do not estimate cohort precision or genome-wide sensitivity. Use representative reviews or sampling weights for estimating cohort precision, and an independent truth set with defined callable regions for genome-wide sensitivity. [Small-variant benchmarking guidance](https://www.nature.com/articles/s41587-019-0054-x)
+
+## Prepare additional IGV reviews
+
+Default JIGV screenshots cover variants that survived both callers. To test a looser cutoff, sample candidates on both sides of the existing thresholds. Choose a discovery profile that relaxes the cutoff of interest, e.g. a YAML file containing `AB: 0.20`. It is a single partial `call_dnm` mapping. Use it to generate the review set before adjudicating labels.
+
+```bash
+python "$repo/workflow/scripts/prepare_calibration_review.py" \
+  --config dataset.yaml --family FAM01 --discovery-profile relaxed.yaml \
+  --per-group 20 --seed 7 --outdir review/FAM01
+```
+
+This replays the discovery profile on all family candidates. The output includes a trio sites VCF and an editable `review.tsv`. The review sheet and VCF omit sampling groups and filter decisions. A separate `sampling.tsv` records counts and inclusion probabilities by baseline consensus, caller-only, and near-miss groups, stratified by variant class. A near miss failed the baseline and passed the chosen discovery settings in one or both callers. Retain the manifest for interpreting the sample. An allele absent from a raw caller remains ineligible for two-caller consensus regardless of DNM cutoffs.
+
+For JIGV set `JIGV.enable: true` and `JIGV.review_sites_template: "review/{fam}/{fam}.review.vcf"` in the workflow YAML. Request the family’s `{output_dir}/calibration_JIGV/FAM01.html` target. After review, pass the completed sheet to the calibration command.
+
+## Snakemake entry point
+
+To include calibration in the main workflow, add the settings below to the dataset YAML, then request `calibrate_small_variants` or run `all`. The workflow reads the families named in the review files and writes `{output_dir}/calibration/`. For an existing run, request the named calibration target. It checks for completed archived inputs and keeps the original decisions out of the build graph. Set `source_dir` explicitly to require a complete archive. For a new workflow run, omitting `source_dir` allows Snakemake to build the prerequisite callsets. The standalone CLI also works when only archived VCFs and PEDs are available.
+
+In container-only mode, set `containers.calibration` to an image containing Python, PyYAML, bcftools and slivar. For the GIAB 80× deployment, the archived slivar image passed a one-site Snakemake container-only check. The whole-genome audit used the original slivar 0.2.8 and merge tool bcftools 1.17.
+
+```yaml
+calibration:
+  enable: true
+  reviews: reviews.tsv           # alternatively set tp and/or fp
+  profiles: profiles.yaml       # optional; omit for a baseline audit
+  heldout_families: [FAM12, FAM13]
+  min_tp_retention: 0.95
+  full_pool: false
+  # source_dir: /path/to/existing/output   # defaults to output_dir
+```
+
+## GIAB 80× pilot
+
+The completed GIAB 80× run supplied 18 technical probes, including the ten sites from the earlier IGV example set, caller disagreements, a hard-filtered HC allele, and chrX. Comparison with the source VCFs matched all 540 trio GT, GQ, PL, DP and AD cells (510 populated, 30 expected missing), all 432 derived allele-depth and fraction cells, and all 54 stage decisions on these probes. For example, at `chr1:9380376 G>C`, the child's ref/alt counts were 25/16 in DV and 22/6 in HC. DV passed. HC failed child allele balance and depth as well as paternal genotype quality and alternate fraction.
+
+Genome-wide CPU replay of the original 80× thresholds gave the following exact matches, including allele multiplicity.
+
+| Stage | Archived | Replayed | Differing alleles |
+| --- | ---: | ---: | ---: |
+| DeepVariant after DNM filtering | 2,558 | 2,558 | 0 |
+| HaplotypeCaller after DNM filtering | 2,428 | 2,428 | 0 |
+| Two-caller consensus | 1,560 | 1,560 | 0 |
+
+As a functional check, raising `AB` from 0.30 to 0.42 reduced the consensus passes among the 18 probes from ten to five. All 18 probes were labeled uncertain. The pilot establishes extraction and replay fidelity and supplies no adjudicated basis for adopting a new cutoff.
