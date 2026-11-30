@@ -128,8 +128,13 @@ def replay_family(profile, *, dv_vcf, hc_vcf, ped, interval, workdir, regions=No
                                        tmp / f"{caller}.diagnostics.vcf")
             outputs[f"{caller}_reasons"] = reasons
         merged = tmp / "merged.bcf"
-        _run(bcftools, "merge", "--force-samples", "-m", "none", "-Ob", "-o", merged,
-             tmp / "dv.vcf.gz", tmp / "hc.vcf.gz")
+        inputs = [tmp / f"{caller}.vcf.gz" for caller in CALLERS]
+        # A missing caller excludes every allele from the two-caller consensus.
+        # Header-only merge preserves the six samples and avoids an empty-input
+        # crash in some bcftools builds.
+        header_only = any(next(_records(path), None) is None for path in inputs)
+        _run(bcftools, "merge", *(["--print-header"] if header_only else []),
+             "--force-samples", "-m", "none", "-Ob", "-o", merged, *inputs)
         both = tmp / "consensus.vcf.gz"
         _run(bcftools, "filter", "-i", "N_MISSING == 0", "-Oz", "-o", both, merged)
         _run(bcftools, "index", "-t", both)
@@ -153,6 +158,10 @@ def _allele(row):
     return (row["chrom"], int(row["pos_1based"]), row["ref"], row["alt"])
 
 
+def _family_run(row):
+    return (row["run_id"], row["family_id"]) if "run_id" in row else row["family_id"]
+
+
 def _decisions(result, row):
     key = _allele(row)
     return {stage: int(key in result[stage]) for stage in STAGES}
@@ -173,7 +182,8 @@ def _reasons(row, caller, result, passes):
 
 def _decision_row(row, name, result, split):
     decision = _decisions(result, row)
-    output = {field: row[field] for field in ("family_id", "child_id", "chrom", "pos_1based", "ref", "alt", "label")}
+    fields = ("run_id", "family_id", "child_id", "chrom", "pos_1based", "ref", "alt", "label")
+    output = {field: row[field] for field in fields if field in row}
     output.update(profile=name, split=split, **decision)
     for caller in CALLERS:
         output[caller + "_reason"] = _reasons(row, caller, result, decision[caller])
@@ -198,13 +208,22 @@ def _variant_type(row):
     return "other"
 
 
+def _biological_allele(row):
+    return (row["family_id"], row["child_id"], *_allele(row))
+
+
+def _unique_label_counts(rows):
+    return {label: len({_biological_allele(row) for row in rows if row["label"] == label and _eligible(row)})
+            for label in ("TP", "FP")}
+
+
 def _score(rows, calls, name):
     counts = {"TP": 0, "FP": 0, "TP_retained": 0, "FP_retained": 0}
     for row in rows:
         if _eligible(row):
             label = row["label"]
             counts[label] += 1
-            counts[label + "_retained"] += _allele(row) in calls[row["family_id"]][name]["consensus"]
+            counts[label + "_retained"] += _allele(row) in calls[_family_run(row)][name]["consensus"]
     for label in ("TP", "FP"):
         denominator = counts[label]
         counts[label + "_fraction"] = counts[label + "_retained"] / denominator if denominator else None
@@ -219,15 +238,36 @@ def _cutoff_changes(profile, baseline):
 
 
 def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_families=(),
-                     min_tp_retention=0.95, min_labels_per_class=5, full_pool=False):
+                     min_tp_retention=0.95, min_labels_per_class=5, full_pool=False, baselines=None):
     """Audit baseline parity before comparing profiles; never rank on held-out families.
 
     For a full-pool replay, also compare every archived allele's multiplicity.
     For a regional replay, verify membership on the reviewed allele keys only.
     """
     families = {row["family_id"] for row in rows}
+    # Legacy calls key by family string. A manifest can contain the same family
+    # in multiple archived runs, each with its own files and baseline decisions.
+    manifest = baselines is not None
+    if any(("run_id" in row) != manifest for row in rows):
+        raise ValueError("Manifest reviews require a run_id and per-run baselines")
+    identities = {_family_run(row): {k: row[k] for k in ("run_id", "family_id") if k in row} for row in rows}
+    reviewed_keys = {key: set() for key in identities}
+    for row in rows:
+        reviewed_keys[_family_run(row)].add(_allele(row))
+    if set(identities) - set(replays) or set(identities) - set(archives):
+        raise ValueError("Every reviewed family and run must have replayed and archived callsets")
+    if manifest:
+        if set(identities) != set(baselines):
+            raise ValueError("Every reviewed family and run must have its own baseline")
+        labels = {}
+        for row in rows:
+            if row["label"] in ("TP", "FP"):
+                allele = _biological_allele(row)
+                previous = labels.setdefault(allele, row["label"])
+                if previous != row["label"]:
+                    raise ValueError(f"Conflicting TP and FP labels across runs for {allele}; adjudicate the reviews")
     heldout = set(heldout_families)
-    if not rows or not families.issubset(replays) or not heldout <= families or heldout == families:
+    if not rows or not heldout <= families or heldout == families:
         raise ValueError("Review rows and at least one tuning family are required; held-out families must be reviewed")
     if not _number(min_tp_retention) or not 0 <= min_tp_retention <= 1:
         raise ValueError("min_tp_retention must be a fraction in [0, 1]")
@@ -242,19 +282,18 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
     audited = {}
     differences = []
     audit_rows = []
-    for family in sorted(families):
-        calls[family] = {}
+    for unit, identity in sorted(identities.items()):
+        calls[unit] = {}
         for name in profiles:
-            result = dict(replays[family][name])
+            result = dict(replays[unit][name])
             for stage in STAGES:
                 result[stage] = Counter(key for key, _ in _records(result[stage]))
-            calls[family][name] = result
-        archived = {stage: Counter(key for key, _ in _records(archives[family][stage])) for stage in STAGES}
-        audited[family] = archived
-        reviewed_keys = {_allele(row) for row in rows if row["family_id"] == family}
+            calls[unit][name] = result
+        archived = {stage: Counter(key for key, _ in _records(archives[unit][stage])) for stage in STAGES}
+        audited[unit] = archived
         for stage in STAGES:
-            replayed = calls[family]["baseline"][stage]
-            keys = (archived[stage].keys() | replayed.keys()) if full_pool else reviewed_keys
+            replayed = calls[unit]["baseline"][stage]
+            keys = (archived[stage].keys() | replayed.keys()) if full_pool else reviewed_keys[unit]
             digests = [hashlib.sha256(), hashlib.sha256()]
             totals = [0, 0]
             mismatch_count = 0
@@ -265,20 +304,21 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
                         totals[i] += count
                 if replayed[key] != archived[stage][key]:
                     mismatch_count += 1
-                    differences.append(dict(zip(("chrom", "pos_1based", "ref", "alt"), key), family_id=family,
+                    differences.append(dict(zip(("chrom", "pos_1based", "ref", "alt"), key), **identity,
                                             stage=stage, archive_count=archived[stage][key], replay_count=replayed[key]))
-            audit_rows.append(dict(family_id=family, stage=stage, scope="full_pool" if full_pool else "reviewed_alleles",
+            audit_rows.append(dict(**identity, stage=stage, scope="full_pool" if full_pool else "reviewed_alleles",
                                    archived_count=totals[0], replay_count=totals[1], mismatched_keys=mismatch_count,
                                    archived_sha256=digests[0].hexdigest(), replay_sha256=digests[1].hexdigest()))
     _write_tsv(out / "baseline_audit.tsv", list(audit_rows[0]), audit_rows)
     _write_tsv(out / "baseline_disagreements.tsv",
-               ["family_id", "stage", "chrom", "pos_1based", "ref", "alt", "archive_count", "replay_count"], differences)
+               [*next(iter(identities.values())), "stage", "chrom", "pos_1based", "ref", "alt", "archive_count", "replay_count"],
+               differences)
     evidence = []
     for row in rows:
-        family = row["family_id"]
-        base = _decision_row(row, "baseline", calls[family]["baseline"], "")
+        unit = _family_run(row)
+        base = _decision_row(row, "baseline", calls[unit]["baseline"], "")
         added = {f"baseline_{stage}": base[stage] for stage in STAGES}
-        added.update({f"archived_{stage}": int(_allele(row) in audited[family][stage]) for stage in STAGES})
+        added.update({f"archived_{stage}": int(_allele(row) in audited[unit][stage]) for stage in STAGES})
         added.update({f"baseline_{stage}_reason": base[stage + "_reason"] for stage in STAGES})
         evidence.append(dict(row, **added))
     columns = dict.fromkeys(field for row in evidence for field in row)
@@ -291,8 +331,17 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
     scores = {name: _score(tuning, calls, name) for name in profiles}
     eligible_profiles = [name for name, score in scores.items()
                          if score["TP_fraction"] is not None and score["FP"] and score["TP_fraction"] >= min_tp_retention]
+    tuning_baselines = {"baseline": profiles["baseline"]}
+    if manifest:
+        tuning_baselines = {row["run_id"]: baselines[_family_run(row)] for row in tuning}
+
+    def changes_from_baseline(name):
+        if name == "baseline":
+            return 0
+        return sum(_cutoff_changes(profiles[name], baseline) for baseline in tuning_baselines.values())
+
     chosen = min(eligible_profiles, key=lambda name: (scores[name]["FP_retained"],
-                 _cutoff_changes(profiles[name], profiles["baseline"]), -scores[name]["TP_retained"], name),
+                 changes_from_baseline(name), -scores[name]["TP_retained"], name),
                  default=None)
     validation_names = list(dict.fromkeys(name for name in ("baseline", chosen) if name is not None))
     reason = "validated_improvement"
@@ -305,7 +354,8 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
     else:
         check = _score(validation, calls, chosen)
         base = _score(validation, calls, "baseline")
-        if min(check["TP"], check["FP"], scores[chosen]["TP"], scores[chosen]["FP"]) < min_labels_per_class:
+        unique_counts = [n for group in (tuning, validation) for n in _unique_label_counts(group).values()]
+        if min(unique_counts) < min_labels_per_class:
             reason = "insufficient_labels_for_validation"
         elif check["TP_fraction"] < min_tp_retention:
             reason = "heldout_tp_retention_below_floor"
@@ -319,22 +369,23 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
             continue
         for name in names:
             for row in partition:
-                family = row["family_id"]
-                entry = _decision_row(row, name, calls[family][name], split)
-                base = _decisions(calls[family]["baseline"], row)
+                unit = _family_run(row)
+                entry = _decision_row(row, name, calls[unit][name], split)
+                base = _decisions(calls[unit]["baseline"], row)
                 entry["change"] = ("gained" if entry["consensus"] else "lost") if entry["consensus"] != base["consensus"] else "unchanged"
                 decisions.append(entry)
             for category in ("all", "SNV", "indel", "other"):
                 subset = [row for row in partition if category == "all" or _variant_type(row) == category]
                 stats = _score(subset, calls, name)
+                if manifest:
+                    stats.update({f"unique_{label}": count for label, count in _unique_label_counts(subset).items()})
                 summary.append(dict(profile=name, split=split, variant_type=category,
                                     excluded_reviews=sum(not _eligible(r) for r in subset), **stats))
-            for family in sorted({r["family_id"] for r in partition}):
-                keys = {_allele(row) for row in partition if row["family_id"] == family}
-                result = calls[family][name]["consensus"]
-                baseline = calls[family]["baseline"]["consensus"]
-                workload.append(dict(family_id=family, profile=name, split=split,
-                                     reviewed_consensus=sum(key in result for key in keys),
+            for unit in sorted({_family_run(row) for row in partition}):
+                result = calls[unit][name]["consensus"]
+                baseline = calls[unit]["baseline"]["consensus"]
+                workload.append(dict(**identities[unit], profile=name, split=split,
+                                     reviewed_consensus=sum(key in result for key in reviewed_keys[unit]),
                                      full_pool_consensus=sum(result.values()) if full_pool else None,
                                      full_pool_change=sum(result.values()) - sum(baseline.values()) if full_pool else None))
     for filename, data in (("profile_summary.tsv", summary), ("decisions.tsv", decisions), ("workload.tsv", workload)):
@@ -344,6 +395,10 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
                   tuning_families=sorted(families - heldout), heldout_families=sorted(heldout),
                   baseline_audit_scope="full_pool" if full_pool else "reviewed_alleles",
                   baseline_disagreements=0, profiles=profiles)
+    if manifest:
+        report["profiles"] = {name: profile for name, profile in profiles.items() if name != "baseline"}
+        report["baselines_by_run"] = {run: baseline for (run, fam), baseline in sorted(baselines.items())}
+        report["review_unit"] = "run, family, child, normalized allele"
     if reason == "validated_improvement":
         import yaml
         with open(recommended, "w") as stream:

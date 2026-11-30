@@ -5,35 +5,9 @@ import json
 from pathlib import Path
 import tempfile
 
-import yaml
-
-from calibration_evidence import assembly_id, extract_family, read_reviews
+from calibration_evidence import assembly_id, extract_family, normalize_reviews, read_review_rows
+from calibration_manifest import archive_files, family_inputs, read_manifest, read_yaml, route_reviews
 from calibration_profiles import compare_profiles, replay_family, resolve_profiles
-
-
-def read_yaml(path):
-    with open(path, encoding="utf-8") as stream:
-        document = yaml.safe_load(stream)
-    if not isinstance(document, dict):
-        raise ValueError(f"Expected a YAML mapping in {path}")
-    return document
-
-
-def family_inputs(config, family):
-    if not family or family in (".", "..") or Path(family).name != family:
-        raise ValueError(f"Invalid family identifier {family!r}")
-    source = Path(config["output_dir"])
-    return {
-        "ped": Path(config["ped_dir"]) / f"{family}.ped",
-        "dv_vcf": source / "glnexus" / f"{family}.dv_combined.vcf.gz",
-        "hc_vcf": source / "gatk_cgp" / f"{family}.cgp_norm.vcf.gz",
-        "raw_hc_vcf": source / "gatk_genotype_gvcf_pb" / f"{family}.genotype_gvcf.g.vcf.gz",
-        "archive": {
-            "dv": source / "slivar" / f"DV_{family}.dnm.vcf.gz",
-            "hc": source / "slivar" / f"GATK_{family}.dnm.vcf.gz",
-            "consensus": source / "GATK_DV" / f"D_and_G.{family}.dnm.vcf.gz",
-        },
-    }
 
 
 def open_output(path):
@@ -47,70 +21,110 @@ def open_output(path):
     return lock
 
 
-def configure_run(parser):
+def configure_run(parser, *, allow_manifest=False):
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--config", help="Effective dataset YAML used for the archived run")
     source.add_argument("--settings-json", help=argparse.SUPPRESS)
+    if allow_manifest:
+        source.add_argument("--run-manifest", type=Path, help="TSV of run_id, config and optional workdir")
     parser.add_argument("--reference-build", help="Build name used in review files (defaults to ref.build)")
     parser.add_argument("--outdir", type=Path, required=True, help="New or empty output directory")
 
 
 def run_config(args):
     config = read_yaml(args.config) if args.config else json.loads(args.settings_json)
-    build = args.reference_build or config["ref"].get("build")
+    return config, reference_build(config, args.reference_build)
+
+
+def reference_build(config, requested):
+    build = requested or config["ref"].get("build")
     if not build or not isinstance(build, str):
         raise ValueError("Specify the reference assembly with --reference-build")
     dataset_build = config["ref"].get("build")
     if dataset_build and assembly_id(dataset_build) != assembly_id(build):
         raise ValueError(f"Review build {build!r} differs from configured reference {dataset_build!r}")
-    return config, build
+    return build
 
 
 def calibrate(args):
-    config, build = run_config(args)
-    sources = [(p, label) for p, label in (
-        (args.reviews, None), (args.tp, "TP"), (args.fp, "FP")) if p]
+    sources = [(path, label) for paths, label in (
+        (args.reviews, None), (args.tp, "TP"), (args.fp, "FP")) for path in paths]
     if not sources or (args.reviews and (args.tp or args.fp)):
         raise ValueError("Use --reviews, or use --tp and/or --fp for fixed-label lists")
-    profiles = resolve_profiles(config["call_dnm"], read_yaml(args.profiles) if args.profiles else {})
-    reference = config["ref"]["sequence"]
-    interval = config["call_dnm"]["interval"]
-    reviews = read_reviews(sources, reference, build)
-    families = defaultdict(list)
-    for row in reviews:
-        families[row["family_id"]].append(row)
-    if not families:
-        raise ValueError("No review alleles found")
-    unknown = set(args.heldout_family) - set(families)
+    raw_rows = read_review_rows(sources)
+    if args.run_manifest:
+        configs = read_manifest(args.run_manifest)
+        by_run = route_reviews(configs, raw_rows)
+    else:
+        config, _ = run_config(args)
+        configs = {None: config}
+        by_run = {None: raw_rows}
+        if len({row["run_id"] for row in raw_rows if row.get("run_id")}) > 1:
+            raise ValueError("Reviews with multiple run IDs require --run-manifest")
+
+    overrides = read_yaml(args.profiles) if args.profiles else {}
+    builds = {run: reference_build(configs[run], args.reference_build) for run in by_run}
+    if len({assembly_id(build) for build in builds.values()}) > 1:
+        raise ValueError(f"Cannot pool different reference builds: {builds}")
+    profiles_by_run = {run: resolve_profiles(configs[run]["call_dnm"], overrides) for run in by_run}
+    first_profiles = next(iter(profiles_by_run.values()))
+    for name in overrides:
+        for run, profiles in profiles_by_run.items():
+            if profiles[name] != first_profiles[name]:
+                raise ValueError(f"Profile {name!r} resolves to different cutoffs across runs (including {run!r}). "
+                                 "Specify the differing cutoff values explicitly to define one pooled profile.")
+
+    units = []
+    provenance = {}
+    for run, raw in by_run.items():
+        cfg = configs[run]
+        reference = cfg["ref"]["sequence"]
+        families = defaultdict(list)
+        for row in normalize_reviews(raw, reference, builds[run]):
+            if args.run_manifest:
+                row["run_id"] = run
+            families[row["family_id"]].append(row)
+        for family, reviews in families.items():
+            files = family_inputs(cfg, family)
+            missing = [str(path) for path in archive_files(files) if not path.is_file()]
+            if missing:
+                raise ValueError(f"Incomplete calibration archive for {family!r} in {cfg['output_dir']}: "
+                                 + ", ".join(missing))
+            units.append((run, family, reviews, files))
+        provenance[run] = {
+            "reference_build": builds[run], "reference": str(reference), "interval": str(cfg["call_dnm"]["interval"]),
+            "dataset_output": str(cfg["output_dir"]), "ped_dir": str(cfg["ped_dir"]),
+            "families": sorted(families), "profiles": profiles_by_run[run],
+        }
+        if args.run_manifest:
+            provenance[run].update(config=cfg["config_path"], workdir=cfg["workdir"])
+
+    all_families = {family for _, family, _, _ in units}
+    unknown = set(args.heldout_family) - all_families
     if unknown:
         raise ValueError(f"Held-out families have no review rows: {sorted(unknown)}")
-    inputs = {family: family_inputs(config, family) for family in families}
-    for files in inputs.values():
-        required = [files[key] for key in ("ped", "dv_vcf", "hc_vcf", "raw_hc_vcf")]
-        required.extend(files["archive"].values())
-        missing = [str(path) for path in required if not path.is_file()]
-        for path in (files["dv_vcf"], files["hc_vcf"]):
-            if not any(Path(str(path) + ext).is_file() for ext in (".tbi", ".csi")):
-                missing.append(f"{path} (.tbi or .csi index)")
-        if missing:
-            raise ValueError("Incomplete calibration archive. Missing " + ", ".join(missing))
     lock = open_output(args.outdir)
     metadata = {
-        "working_directory": str(Path.cwd()),
-        "reference_build": build, "reference": str(reference), "interval": str(interval),
-        "dataset_output": str(config["output_dir"]), "ped_dir": str(config["ped_dir"]),
-        "review_inputs": sources, "profiles": profiles, "families": sorted(families),
+        "working_directory": str(Path.cwd()), "review_inputs": sources, "families": sorted(all_families),
         "heldout_families": args.heldout_family, "min_tp_retention": args.min_tp_retention,
         "min_labels_per_class": args.min_labels_per_class,
         "scope": "full_candidate_pool" if args.full_pool else "reviewed_sites",
     }
+    if args.run_manifest:
+        metadata.update(run_manifest=str(args.run_manifest.absolute()), runs=provenance)
+    else:
+        metadata.update(provenance[None])
     (args.outdir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
-    rows, replays, archives = [], {}, {}
+    rows, replays, archives, baselines = [], {}, {}, {}
     with tempfile.TemporaryDirectory(dir=args.outdir, prefix=".replay-") as temporary:
-        for family, reviews in families.items():
-            files = inputs[family]
-            archives[family] = files["archive"]
-            work = Path(temporary) / family
+        for i, (run, family, reviews, files) in enumerate(units):
+            unit = (run, family) if args.run_manifest else family
+            archives[unit] = files["archive"]
+            profiles = profiles_by_run[run]
+            baselines[unit] = profiles["baseline"]
+            reference = configs[run]["ref"]["sequence"]
+            interval = configs[run]["call_dnm"]["interval"]
+            work = Path(temporary) / str(i)
             work.mkdir()
             evidence = extract_family(
                 reviews, files["ped"], reference, files["dv_vcf"], files["hc_vcf"],
@@ -122,15 +136,16 @@ def calibrate(args):
             with regions.open("w") as stream:
                 for chrom, pos in positions:
                     stream.write(f"{chrom}\t{pos - 1}\t{pos}\n")
-            replays[family] = {}
+            replays[unit] = {}
             for index, (name, profile) in enumerate(profiles.items()):
-                replays[family][name] = replay_family(
+                replays[unit][name] = replay_family(
                     profile, dv_vcf=files["dv_vcf"], hc_vcf=files["hc_vcf"],
                     ped=files["ped"], interval=interval, workdir=work / f"profile-{index}",
                     regions=None if args.full_pool else regions, review_regions=regions,
                 )
         compare_profiles(
-            rows, profiles, replays, archives, output_dir=args.outdir,
+            rows, first_profiles, replays, archives, output_dir=args.outdir,
+            baselines=baselines if args.run_manifest else None,
             heldout_families=args.heldout_family, min_tp_retention=args.min_tp_retention,
             min_labels_per_class=args.min_labels_per_class, full_pool=args.full_pool,
         )
@@ -139,10 +154,10 @@ def calibrate(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    configure_run(parser)
-    parser.add_argument("--reviews", help="Combined TSV with a label column")
-    parser.add_argument("--tp", help="IGV-reviewed true de novo alleles (TSV)")
-    parser.add_argument("--fp", help="IGV-reviewed false de novo alleles (TSV)")
+    configure_run(parser, allow_manifest=True)
+    parser.add_argument("--reviews", action="append", default=[], help="Combined TSV with a label column")
+    parser.add_argument("--tp", action="append", default=[], help="IGV-reviewed true de novo alleles (TSV)")
+    parser.add_argument("--fp", action="append", default=[], help="IGV-reviewed false de novo alleles (TSV)")
     parser.add_argument("--profiles", help="YAML mapping profile names to partial call_dnm settings")
     parser.add_argument("--heldout-family", action="append", default=[], help="Repeat for each validation family")
     parser.add_argument("--min-tp-retention", type=float, default=0.95)

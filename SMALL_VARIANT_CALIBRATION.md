@@ -61,6 +61,38 @@ Choose the TP retention floor and reserve whole families before comparing profil
 
 Retention fractions describe the submitted lists. Handpicked TP/FP lists do not estimate cohort precision or genome-wide sensitivity. Use representative reviews or sampling weights for estimating cohort precision, and an independent truth set with defined callable regions for genome-wide sensitivity. [Small-variant benchmarking guidance](https://www.nature.com/articles/s41587-019-0054-x)
 
+## Pool trios from different run directories
+
+Create a tab-separated manifest with one row per archived run. `config` points to the effective dataset YAML used to produce that archive. This example places the manifest beside two run directories.
+
+```text
+run_id	config	workdir
+batch_A	batch_A/config/dataset.yaml	batch_A
+batch_B	batch_B/config/dataset.yaml	batch_B
+```
+
+Relative `config` and `workdir` paths are resolved from the manifest’s directory. Each config’s relative output directory, pedigree directory, reference FASTA and interval paths are resolved from its `workdir`. If you omit `workdir`, the config’s own directory is used. The runs must use the same reference assembly. Each run keeps its own files, callable intervals and baseline thresholds.
+
+Pass the manifest with your review files. Both a combined review TSV and separate TP/FP lists are supported. You can repeat a review option to read several files without concatenating them.
+
+```bash
+python "$repo/workflow/scripts/calibrate_small_variants.py" \
+  --run-manifest runs.tsv \
+  --tp batch_A/true.tsv --tp batch_B/true.tsv --fp review/false.tsv \
+  --profiles profiles.yaml --heldout-family FAM12 --outdir pooled-calibration
+```
+
+When a family occurs in only one archive, its `family_id` identifies the run. If the same family was sequenced in multiple runs, add a `run_id` column to its review rows. Use the run ID from the manifest and the family and child IDs from that run’s PED. For example, a row for a reviewed TP found by another caller could read as follows (illustrative coordinates).
+
+```text
+run_id	family_id	child_id	chrom	pos_1based	ref	alt	label
+batch_B	FAM12	child12	chr1	105	A	C	TP
+```
+
+Supply the externally reviewed allele even when neither DV nor HC emitted it. The evidence table keeps the TP in its original run, records missing caller fields as `.`, and counts it as missed in the reviewed TP denominator. The same allele observed in another trio cannot supply its evidence.
+
+The baseline is replayed and audited separately for each run and family. Named candidate profiles must resolve to one set of absolute cutoffs across the pooled runs. If their baseline values differ, specify the fields that differ in the candidate YAML. Omitting `--profiles` still produces the per-run baseline audits. Output tables identify the run on individual decisions, evidence, archive audits and workload. The profile summary pools run-level observations. Repeated measurements of the same family/child/allele count once toward the minimum distinct labels needed for a recommendation. Keep family, child and contig naming consistent for repeated trios. Holding out a family holds out all its runs. Opposing TP and FP labels for the same biological allele across runs require adjudication before selection.
+
 ## Prepare additional IGV reviews
 
 Default JIGV screenshots cover variants that survived both callers. To test a looser cutoff, sample candidates on both sides of the existing thresholds. Choose a discovery profile that relaxes the cutoff of interest, e.g. a YAML file containing `AB: 0.20`. It is a single partial `call_dnm` mapping. Use it to generate the review set before adjudicating labels.
@@ -77,7 +109,7 @@ For JIGV set `JIGV.enable: true` and `JIGV.review_sites_template: "review/{fam}/
 
 ## Snakemake entry point
 
-To include calibration in the main workflow, add the settings below to the dataset YAML, then request `calibrate_small_variants` or run `all`. The workflow reads the families named in the review files and writes `{output_dir}/calibration/`. For an existing run, request the named calibration target. It checks for completed archived inputs and keeps the original decisions out of the build graph. Set `source_dir` explicitly to require a complete archive. For a new workflow run, omitting `source_dir` allows Snakemake to build the prerequisite callsets. The standalone CLI also works when only archived VCFs and PEDs are available.
+To include calibration in the main workflow, add the settings below to the dataset YAML, then request `calibrate_small_variants` or run `all`. The workflow reads the families named in the review files and writes `{output_dir}/calibration/`. For an existing run, request the named calibration target. It checks for completed archived inputs and keeps the original decisions out of the build graph. Set `source_dir` explicitly to require a complete archive. For a new workflow run, omitting `source_dir` allows Snakemake to build the prerequisite callsets. For a pooled analysis, set `calibration.run_manifest: runs.tsv` in the controlling workflow config and omit `source_dir`. The named target reads the contributing families and pedigrees from the archived runs. `reviews`, `tp`, and `fp` each accept a path or a list of paths. The standalone CLI also works when only archived VCFs and PEDs are available.
 
 In container-only mode, set `containers.calibration` to an image containing Python, PyYAML, bcftools and slivar. For the GIAB 80× deployment, the archived slivar image passed a one-site Snakemake container-only check. The whole-genome audit used the original slivar 0.2.8 and merge tool bcftools 1.17.
 
@@ -91,6 +123,12 @@ calibration:
   full_pool: false
   # source_dir: /path/to/existing/output   # defaults to output_dir
 ```
+
+## Pooled external-caller test
+
+Two synthetic trio archives use different directories, callable intervals and baseline allele-balance thresholds. For the second trio, `bcftools mpileup` and `bcftools call` detected a heterozygous SNP from synthetic reads. The child had 20 reference and 20 alternate reads, and each parent had 40 reference reads and no alternate reads. The second trio’s archived DV and HC callsets lacked the allele. The first trio’s archives included the identical allele, which tests that the lookup uses the correct run and family.
+
+The external TP stayed in the second trio’s evidence table with missing DV/HC metrics. Both the baseline and stricter profile retained one of two pooled TPs. Raising the child allele-balance threshold to 0.38 removed the single reviewed FP. All six per-run DV, HC and consensus baseline audits matched. [Reproducible CLI test](tests/test_calibration_manifest.py)
 
 ## GIAB 80× pilot
 

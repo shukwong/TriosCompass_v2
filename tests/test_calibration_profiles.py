@@ -75,6 +75,44 @@ class ProfileTests(unittest.TestCase):
             diff = list(csv.DictReader(stream, delimiter="\t"))
         self.assertEqual([(r["family_id"], r["stage"], r["pos_1based"]) for r in diff], [("A", "hc", "2")])
 
+    def test_manifest_keeps_run_decisions_and_holds_out_all_family_replicates(self):
+        profiles = resolve_profiles(BASE, {"more": {"AB": 0.35}})
+        rows, replays, archives, baselines = [], {}, {}, {}
+        for i, (run, family) in enumerate((("a", "F"), ("b", "F"), ("c", "H"), ("d", "H"))):
+            unit = (run, family)
+            baselines[unit] = dict(profiles["baseline"], AB=0.25 + i * 0.01)
+            replays[unit] = {}
+            # Technical replicate b misses the reviewed TP at baseline.
+            for name, positions in (("baseline", [2] if run == "b" else [1, 2]), ("more", [1])):
+                vcf = self.root / f"{run}-{name}.vcf"
+                vcf.write_text("".join(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\t.\n" for pos in positions))
+                replays[unit][name] = dict.fromkeys(("dv", "hc", "consensus"), vcf)
+            archives[unit] = replays[unit]["baseline"].copy()
+            for pos, label in enumerate(("TP", "FP"), 1):
+                rows.append(dict(run_id=run, family_id=family, child_id=family+"C", chrom="chr1",
+                                 pos_1based=pos, ref="A", alt="G", label=label))
+        out = self.root / "pooled"
+        kwargs = dict(output_dir=out, heldout_families=["H"], baselines=baselines)
+        report = compare_profiles(rows, profiles, replays, archives, min_labels_per_class=2, **kwargs)
+        self.assertEqual(report["status"], "insufficient_labels_for_validation")
+        self.assertEqual(report["baselines_by_run"], {run: value for (run, family), value in baselines.items()})
+        with (out / "profile_summary.tsv").open() as stream:
+            summary = list(csv.DictReader(stream, delimiter="\t"))
+        base = next(r for r in summary if (r["split"], r["profile"], r["variant_type"]) == ("tuning", "baseline", "all"))
+        self.assertEqual([base[k] for k in ("TP", "TP_retained", "unique_TP", "FP", "unique_FP")], ["2", "1", "1", "2", "1"])
+        with (out / "decisions.tsv").open() as stream:
+            decisions = list(csv.DictReader(stream, delimiter="\t"))
+        self.assertEqual({r["run_id"] for r in decisions if r["split"] == "heldout"}, {"c", "d"})
+        self.assertEqual([(r["run_id"], r["pos_1based"]) for r in decisions if r["change"] == "gained"], [("b", "1")])
+        for filename in ("baseline_audit.tsv", "reviewed_evidence.tsv", "workload.tsv"):
+            with (out / filename).open() as stream:
+                self.assertEqual({r["run_id"] for r in csv.DictReader(stream, delimiter="\t")}, set("abcd"))
+        report = compare_profiles(rows, profiles, replays, archives, min_labels_per_class=1, **kwargs)
+        self.assertEqual(report["recommended_profile"], "more")
+        rows[2]["label"] = "FP"  # run b conflicts with run a for the same biological allele
+        with self.assertRaisesRegex(ValueError, "Conflicting TP and FP"):
+            compare_profiles(rows, profiles, replays, archives, min_labels_per_class=1, **kwargs)
+
     @unittest.skipUnless(shutil.which("slivar") and shutil.which("bcftools"), "integration requires slivar and bcftools")
     def test_production_replay_boundaries_pl_rescue_male_x_and_callable_bed(self):
         p = self.root
@@ -109,6 +147,16 @@ class ProfileTests(unittest.TestCase):
         for pos, reason in ((2, "child_allele_balance"), (3, "father_alternate_fraction"),
                             (4, "child_depth"), (5, "child_genotype_quality")):
             self.assertIn(reason, result["dv_reasons"][("chr1", pos, "A", "G")])
+
+        # A review list supplied by another caller can have no sites in either
+        # pre-slivar input. The empty consensus still carries the merged samples.
+        (p / "external.bed").write_text("chr1\t20\t21\n")
+        result = replay_family(BASE, dv_vcf=source, hc_vcf=source, ped=p/"family.ped", interval=p/"callable.bed",
+                               workdir=p/"external", regions=p/"external.bed")
+        self.assertEqual(list(_records(result["consensus"])), [])
+        samples = subprocess.check_output(["bcftools", "query", "-l", str(result["consensus"])], text=True)
+        self.assertEqual(samples.splitlines(), ["D", "M", "C", "2:D", "2:M", "2:C"])
+
 
 
 if __name__ == "__main__":

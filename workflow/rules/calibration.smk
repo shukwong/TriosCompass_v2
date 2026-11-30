@@ -1,27 +1,48 @@
 """Optional cohort calibration using archived or workflow-produced family callsets."""
-import csv
 import json
+import sys
+from pathlib import Path
+
+_cal_helpers = [workflow.source_path("../scripts/" + name) for name in (
+    "calibration_evidence.py", "calibration_manifest.py", "calibration_profiles.py", "dnm_filter.py")]
+sys.path.insert(0, os.path.dirname(_cal_helpers[0]))
+from calibration_evidence import read_review_rows
+from calibration_manifest import archive_files, family_inputs, read_manifest, route_reviews
 
 _cal = config["calibration"]
-_cal_source = _cal.get("source_dir", output_dir)
 _cal_dir = output_dir + "/calibration"
-_cal_reviews = _cal.get("reviews")
-_cal_tp = _cal.get("tp")
-_cal_fp = _cal.get("fp")
-if bool(_cal_reviews) == bool(_cal_tp or _cal_fp):
+_cal_manifest = _cal.get("run_manifest")
+if "run_manifest" in _cal and (not isinstance(_cal_manifest, str) or not _cal_manifest.strip()):
+    raise ValueError("calibration.run_manifest must be a TSV path")
+if _cal_manifest and "source_dir" in _cal:
+    raise ValueError("Set only one of calibration.run_manifest and calibration.source_dir")
+if bool(_cal.get("reviews")) == bool(_cal.get("tp") or _cal.get("fp")):
     raise ValueError("Specify calibration.reviews or calibration.tp and/or calibration.fp")
-_cal_inputs = [(flag, value) for flag, value in (
-    ("--reviews", _cal_reviews), ("--tp", _cal_tp), ("--fp", _cal_fp), ("--profiles", _cal.get("profiles"))
-) if value]
-for _flag, _value in _cal_inputs:
-    if not isinstance(_value, str) or not _value.strip():
-        raise ValueError("Calibration review and profile inputs must be file paths")
+
+_cal_labels = []
+_cal_args = []
+for _key, _label in (("reviews", None), ("tp", "TP"), ("fp", "FP")):
+    _paths = _cal.get(_key)
+    if _paths is None or _paths == "":
+        continue
+    if isinstance(_paths, str):
+        _paths = [_paths]
+    if not isinstance(_paths, list) or not all(isinstance(p, str) and p.strip() for p in _paths):
+        raise ValueError("Calibration review inputs must be TSV paths or lists of paths")
+    for _path in _paths:
+        _cal_labels.append((_path, _label))
+        _cal_args.extend(["--" + _key, _path])
+_cal_files = [p for p, _ in _cal_labels]
+if _cal.get("profiles"):
+    if not isinstance(_cal["profiles"], str) or not _cal["profiles"].strip():
+        raise ValueError("calibration.profiles must be a YAML path")
+    _cal_files.append(_cal["profiles"])
+    _cal_args.extend(["--profiles", _cal["profiles"]])
 _cal_heldout = _cal.get("heldout_families", [])
 if not isinstance(_cal_heldout, list) or not all(isinstance(f, str) for f in _cal_heldout):
     raise ValueError("calibration.heldout_families must be a list of family IDs")
 if not isinstance(_cal.get("full_pool", False), bool):
     raise ValueError("calibration.full_pool must be true or false")
-_cal_args = [token for pair in _cal_inputs for token in pair]
 for _family in _cal_heldout:
     _cal_args.extend(["--heldout-family", _family])
 if _cal.get("reference_build"):
@@ -30,65 +51,66 @@ if _cal.get("full_pool"):
     _cal_args.append("--full-pool")
 _cal_args.extend(["--min-tp-retention", str(_cal.get("min_tp_retention", 0.95)),
                   "--min-labels-per-class", str(_cal.get("min_labels_per_class", 5))])
-_cal_settings = {key: config[key] for key in ("ped_dir", "ref", "call_dnm")}
-_cal_settings["output_dir"] = _cal_source
 
-# The curated review lists identify which families need archived calls.
-def calibration_family_inputs():
-    families_reviewed = set()
-    for flag, filename in _cal_inputs:
-        if flag == "--profiles":
-            continue
-        with open(filename, encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(stream, delimiter="\t")
-            if "family_id" not in (reader.fieldnames or []):
-                raise ValueError(f"Missing family_id in {filename}")
-            families_reviewed.update(row["family_id"].strip() for row in reader)
-    unknown = families_reviewed - set(fam_ids)
-    if unknown:
-        raise ValueError(f"Review families absent from configured pedigrees: {sorted(unknown)}")
-    peds, calls = [], []
-    for fam in sorted(families_reviewed):
-        peds.append(os.path.join(config["ped_dir"], fam + ".ped"))
-        for template in ("glnexus/{fam}.dv_combined.vcf.gz", "gatk_cgp/{fam}.cgp_norm.vcf.gz",
-                         "gatk_genotype_gvcf_pb/{fam}.genotype_gvcf.g.vcf.gz", "slivar/DV_{fam}.dnm.vcf.gz",
-                         "slivar/GATK_{fam}.dnm.vcf.gz", "GATK_DV/D_and_G.{fam}.dnm.vcf.gz"):
-            path = os.path.join(_cal_source, template.format(fam=fam))
-            calls.append(path)
-            if template.startswith(("glnexus/", "gatk_cgp/")):
-                index = next((path + ext for ext in (".tbi", ".csi") if os.path.isfile(path + ext)), path + ".tbi")
-                calls.append(index)
-    return peds, calls
+_cal_rows = read_review_rows(_cal_labels)
+if _cal_manifest:
+    _cal_runs = read_manifest(_cal_manifest)
+    _cal_grouped = route_reviews(_cal_runs, _cal_rows)
+    _cal_files.extend([_cal_manifest, *[run["config_path"] for run in _cal_runs.values()]])
+    _cal_source_args = ["--run-manifest", _cal_manifest]
+else:
+    _cal_settings = {key: config[key] for key in ("ped_dir", "ref", "call_dnm")}
+    _cal_settings["output_dir"] = _cal.get("source_dir", output_dir)
+    _cal_unknown = {r["family_id"] for r in _cal_rows} - set(fam_ids)
+    if _cal_unknown:
+        raise ValueError(f"Review families absent from configured pedigrees: {sorted(_cal_unknown)}")
+    _cal_runs = {None: _cal_settings}
+    _cal_grouped = {None: _cal_rows}
+    _cal_source_args = ["--settings-json", json.dumps(_cal_settings, allow_nan=False)]
 
+_cal_source_stats = []
+for _run_id, _rows in _cal_grouped.items():
+    _run = _cal_runs[_run_id]
+    _ref = _run["ref"]["sequence"]
+    _cal_files.extend([_ref, _ref + ".fai", _run["call_dnm"]["interval"]])
+    for _fam in sorted({row["family_id"] for row in _rows}):
+        _inputs = family_inputs(_run, _fam)
+        _cal_files.append(str(_inputs["ped"]))
+        _vcfs = [p for p in archive_files(_inputs) if p != _inputs["ped"]]
+        _missing = [p for p in _vcfs if not p.is_file()]
+        _has_vcfs = all(p.is_file() for p in _vcfs if p.name.endswith(".vcf.gz"))
+        if _missing and (_cal_manifest or "source_dir" in _cal or _has_vcfs):
+            raise ValueError("Incomplete calibration archive. Missing " + ", ".join(map(str, _missing)))
+        # Co-located saved calls are the comparison standard. Track changes as params
+        # so a changed calling rule cannot regenerate them in the calibration DAG.
+        if not _missing and Path(_run["output_dir"]).resolve() == Path(output_dir).resolve():
+            for _path in _vcfs:
+                _stat = _path.stat()
+                _cal_source_stats.append((str(_path), _stat.st_size, _stat.st_mtime_ns))
+        else:
+            _cal_files.extend(map(str, _vcfs))
 
-_cal_peds, _cal_calls = calibration_family_inputs()
-_cal_same_output = os.path.realpath(_cal_source) == os.path.realpath(output_dir)
-_cal_missing_calls = [p for p in _cal_calls if not os.path.isfile(p)]
-_cal_all_vcfs_exist = all(os.path.isfile(p) for p in _cal_calls if p.endswith(".vcf.gz"))
-if ("source_dir" in _cal or _cal_all_vcfs_exist) and _cal_missing_calls:
-    raise ValueError("Incomplete calibration archive. Missing " + ", ".join(_cal_missing_calls))
-# In an existing run the saved decisions are the comparison standard. Do not
-# let Snakemake regenerate them (e.g. because the production rule code changed).
-# Track their paths, sizes and modification times as params for cache invalidation.
-_cal_freeze_archive = _cal_same_output and not _cal_missing_calls
-_cal_source_stats = [(p, os.stat(p).st_size, os.stat(p).st_mtime_ns) for p in _cal_calls] if _cal_freeze_archive else []
+# Snakemake can replace a directory output on rerun. Never put a review,
+# manifest, reference, or contributing archive inside that output directory.
+_cal_destination = Path(_cal_dir).resolve()
+_cal_protected = _cal_files + [p for p, _, _ in _cal_source_stats]
+for _run in _cal_runs.values():
+    _cal_protected.extend([_run["output_dir"], _run["ped_dir"], _run["ref"]["sequence"], _run["call_dnm"]["interval"]])
+for _path in _cal_protected:
+    if (Path(os.path.abspath(_path)).is_relative_to(Path(os.path.abspath(_cal_dir))) or
+            Path(_path).resolve().is_relative_to(_cal_destination)):
+        raise ValueError(f"Calibration input {_path} is inside the calibration output directory {_cal_dir}")
 
 
 rule calibrate_small_variants:
     input:
-        labels=[p for _, p in _cal_inputs],
-        pedigrees=_cal_peds,
-        family_files=[] if _cal_freeze_archive else _cal_calls,
-        reference=genome,
-        fai=genome_fai,
-        interval=config["call_dnm"]["interval"],
+        sources=list(dict.fromkeys(_cal_files)),
         driver=workflow.source_path("../scripts/calibrate_small_variants.py"),
-        helpers=[workflow.source_path("../scripts/" + name) for name in
-                 ("calibration_evidence.py", "calibration_profiles.py", "dnm_filter.py")]
+        helpers=_cal_helpers
     output:
         results=directory(_cal_dir)
     params:
-        settings_json=lambda w: json.dumps(_cal_settings, allow_nan=False),
+        source_args=lambda w: _cal_source_args,
         args=_cal_args,
         archive_stats=lambda w: _cal_source_stats
     resources:
@@ -101,7 +123,7 @@ rule calibrate_small_variants:
     log:
         output_dir + "/logs/calibration.log"
     shell:
-        "python {input.driver:q} --settings-json {params.settings_json:q} "
+        "python {input.driver:q} {params.source_args:q} "
         "--outdir {output.results:q} {params.args:q} > {log:q} 2>&1"
 
 optional_output.append(_cal_dir)

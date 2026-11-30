@@ -50,9 +50,8 @@ def _sites_vcf(path, records, contigs):
             out.write(f"{chrom}\t{pos}\t{ident}\t{ref}\t{alt}\t.\tPASS\t.\n")
 
 
-def read_reviews(sources, reference, reference_build):
-    """Read (TSV path, fixed label or None) pairs and return one row per reviewed allele."""
-    contigs = _contigs(reference)
+def read_review_rows(sources):
+    """Parse (TSV path, fixed label or None) pairs before selecting the run FASTA."""
     originals = []
     for path, fixed_label in sources:
         with open(path, newline="", encoding="utf-8-sig") as source:
@@ -75,26 +74,43 @@ def read_reviews(sources, reference, reference_build):
                 if label not in LABELS or (row_label and row_label != label):
                     raise ValueError(f"{where}: invalid or inconsistent review label")
                 row["label"] = LABELS[label]
-                build = row.get("reference_build") or reference_build
-                if not build or not reference_build or assembly_id(build) != assembly_id(reference_build):
-                    raise ValueError(f"{where}: expected reference build {reference_build!r}, got {build!r}")
                 if not row["family_id"] or not row["child_id"]:
                     raise ValueError(f"{where}: family_id and child_id are required")
-                row["ref"], row["alt"] = row["ref"].upper(), row["alt"].upper()
-                if (not all(re.fullmatch("[ACGTN]+", row[field]) for field in ("ref", "alt"))
-                        or row["ref"] == row["alt"]):
-                    raise ValueError(f"{where}: expected one sequence-defined alternate allele different from REF")
-                try:
-                    key = allele_key(row)
-                except ValueError:
-                    raise ValueError(f"{where}: invalid pos_1based") from None
-                chrom, pos, ref, alt = key
-                if chrom not in contigs or pos < 1 or pos + len(ref) - 1 > contigs[chrom]:
-                    raise ValueError(f"{where}: allele outside reference contigs: {key}")
-                row.update(reference_build=build, source_row=where)
+                row["source_row"] = where
                 originals.append(row)
     if not originals:
         raise ValueError("The review inputs contain no alleles")
+    return originals
+
+
+def read_reviews(sources, reference, reference_build):
+    """Return one row per normalized allele in a single run."""
+    return normalize_reviews(read_review_rows(sources), reference, reference_build)
+
+
+def normalize_reviews(rows, reference, reference_build):
+    """Validate, normalize and collapse the review rows belonging to one run."""
+    contigs = _contigs(reference)
+    originals = []
+    for original in rows:
+        row = dict(original)
+        where = row["source_row"]
+        build = row.get("reference_build") or reference_build
+        if not build or not reference_build or assembly_id(build) != assembly_id(reference_build):
+            raise ValueError(f"{where}: expected reference build {reference_build!r}, got {build!r}")
+        row["ref"], row["alt"] = row["ref"].upper(), row["alt"].upper()
+        if (not all(re.fullmatch("[ACGTN]+", row[field]) for field in ("ref", "alt"))
+                or row["ref"] == row["alt"]):
+            raise ValueError(f"{where}: expected one sequence-defined alternate allele different from REF")
+        try:
+            key = allele_key(row)
+        except ValueError:
+            raise ValueError(f"{where}: invalid pos_1based") from None
+        chrom, pos, ref, alt = key
+        if chrom not in contigs or pos < 1 or pos + len(ref) - 1 > contigs[chrom]:
+            raise ValueError(f"{where}: allele outside reference contigs: {key}")
+        row["reference_build"] = build
+        originals.append(row)
     with tempfile.TemporaryDirectory(prefix="tc-review-") as tmp:
         sites = Path(tmp) / "review.vcf"
         _sites_vcf(sites, ((allele_key(r), i) for i, r in enumerate(originals)), contigs)
