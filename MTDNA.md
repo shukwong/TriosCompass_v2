@@ -106,6 +106,58 @@ are argument lists, not shell strings. Strict container mode requires the native
 commands `["bwa"]`, `["samtools"]`, `["bcftools"]` and `["gatk"]` inside that image;
 nested container launch prefixes are rejected.
 
+## Read and coverage QC reports
+
+BAM mode now runs `mtdna_sample_read_qc` after each completed sample call. It
+reads the final standard and shifted alignments and combines their owned rCRS
+regions exactly once. It does not repeat alignment or calling. The
+`mtdna_qc_report` rule produces a standalone HTML report, a flat TSV, provenance,
+and a second MultiQC custom-content table. These outputs are included in
+`mtdna_all` and the normal MultiQC input list.
+
+The report distinguishes original-alignment read coverage from final usable
+fragment coverage. It includes mean, median, minimum and percentile depth,
+coverage breadth at 100/500/1,000/3,000 fragments, depth variation, control-region
+and circular-junction coverage ratios, mtCN, extraction retention, duplicate and
+nuclear-mate fractions, mapping/base-quality summaries, soft clipping, template
+length and overlapping-mate disagreements. Per-allele TSVs retain strand counts,
+VAF, strand-bias statistics, REF/ALT quality and read-position summaries,
+clipping and read-orientation counts. Sequence-indel evidence remains exploratory.
+
+Coverage breadth and nominal binomial sampling power do **not** establish a
+validated detection limit or callable genome. The nominal support calculations
+assume independent fragments, a fixed true VAF and no sequencing/mapping error;
+they do not model caller filtering, strand balance, NUMTs or contamination.
+Unperformed contamination, identity, NUMT, background, recurrence and replicate
+assessments remain `UNKNOWN`. No new technical pass/fail thresholds are assigned.
+Existing family eligibility and its reasons are shown separately and are not
+changed by these reports. In particular, mtCN above 500 can reflect cell-line
+origin and does not alone establish a technical sequencing failure.
+
+Evidence mode produces the same report layout using its family summaries; final
+alignment metrics and coverage tracks remain unavailable. Explicitly reviewed
+contamination/identity statuses supplied through imported evidence are retained.
+Raw counts and technical QC never manufacture those independent assessments.
+
+To add QC to saved calls without rerunning the caller:
+
+```bash
+python workflow/scripts/mtdna_qc.py \
+  --manifest /path/to/calling/SAMPLE/call.json --output-prefix qc/SAMPLE
+python workflow/scripts/mtdna_qc_report.py \
+  --qc-jsons qc/SAMPLE.json --output-prefix qc/report
+```
+
+For a family report, also pass `--family-summaries FAMILY.summary.json` to the
+report helper. A sample-only report is valid for a mixture benchmark and does not
+require an invented pedigree. Optionally pass `--benchmark-json benchmark.json`
+to display a completed SMaHT per-sample benchmark, including explicit truth
+exclusions, selection tiers and exact normalized-allele metrics. A failed or
+truth-inspection-only receipt is labelled as an unavailable read benchmark.
+The helper preserves nominal mixture VAF limitations and does not claim
+trio-classification accuracy. The per-sample QC helper refuses existing output
+files; use a new output prefix for another run.
+
 ## Prepare imported evidence
 
 Use rCRS coordinates (16,569 bases; GRCh38 chrM or b37 MT) and one consistent,
@@ -321,7 +373,13 @@ Under `{output_dir}/mtdna/`:
 | `families/{family}.qc.tsv` | Per-family sample QC and mtCN |
 | `families/{family}.summary.json` | Machine-readable family summary and settings |
 | `mtdna.cohort.tsv` | One row per family/sample with QC and family candidate/review counts |
-| `mtdna_mqc.json` | MultiQC custom-content table |
+| `mtdna_mqc.json` | Family-evidence MultiQC custom-content table |
+| `qc/samples/{sample}.json` (BAM mode) | Measured read/fragment QC, definitions, unknown external assessments and provenance |
+| `qc/samples/{sample}.coverage.tsv` (BAM mode) | Per-rCRS-base read and fragment depth, reference mask and owning alignment |
+| `qc/samples/{sample}.variants.tsv` (BAM mode) | Candidate-level fragment support and read-bias measurements |
+| `qc/mtdna_qc.html` / `.tsv` | Standalone coverage/read QC report and flat sample metrics |
+| `qc/mtdna_qc_mqc.json` | Additional MultiQC table with measured QC and unavailable assessments |
+| `qc/mtdna_qc.provenance.json` | Report inputs and output hashes |
 
 Logs are written to `{output_dir}/logs/mtdna/`. The candidate union is an
 ascertained set, not a callable genome: no genome-wide callable-site denominator,

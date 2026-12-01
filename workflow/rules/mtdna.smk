@@ -163,6 +163,36 @@ if _mtdna_mode == "bam":
             """
 
 
+    rule mtdna_sample_read_qc:
+        input:
+            call_dir=output_dir + "/mtdna/calling/{subj}",
+            helper=workflow.source_path("../scripts/mtdna_qc.py"),
+            reads=workflow.source_path("../scripts/mtdna_reads.py"),
+            pileup=workflow.source_path("../scripts/mtdna_pileup.py")
+        output:
+            json=output_dir + "/mtdna/qc/samples/{subj}.json",
+            coverage=output_dir + "/mtdna/qc/samples/{subj}.coverage.tsv",
+            variants=output_dir + "/mtdna/qc/samples/{subj}.variants.tsv"
+        params:
+            manifest=lambda w: output_dir + "/mtdna/calling/" + w.subj + "/call.json",
+            prefix=output_dir + "/mtdna/qc/samples/{subj}"
+        threads: 1
+        resources:
+            mem_mb=_mtdna_config.get("mem_mb", _mtdna_default_mem),
+            runtime=_mtdna_config.get("runtime_minutes", _mtdna_default_runtime)
+        log:
+            output_dir + "/logs/mtdna/qc/{subj}.log"
+        conda:
+            "../envs/mtdna.yaml"
+        container:
+            _mtdna_image
+        shell:
+            """
+            python {input.helper:q} --manifest {params.manifest:q} \
+                --output-prefix {params.prefix:q} > {log:q} 2>&1
+            """
+
+
 rule mtdna_family:
     input:
         counts=_mtdna_evidence_prefix + ".counts.tsv" if _mtdna_mode == "bam" else _mtdna_config["counts"],
@@ -229,9 +259,44 @@ rule mtdna_cohort:
         """
 
 
+_mtdna_qc_prefix = output_dir + "/mtdna/qc/mtdna_qc"
+
+rule mtdna_qc_report:
+    input:
+        qc=expand(output_dir + "/mtdna/qc/samples/{subj}.json", subj=sorted(final_subjs)) if _mtdna_mode == "bam" else [],
+        coverage=expand(output_dir + "/mtdna/qc/samples/{subj}.coverage.tsv", subj=sorted(final_subjs)) if _mtdna_mode == "bam" else [],
+        variants=expand(output_dir + "/mtdna/qc/samples/{subj}.variants.tsv", subj=sorted(final_subjs)) if _mtdna_mode == "bam" else [],
+        summaries=expand(output_dir + "/mtdna/families/{fam}.summary.json", fam=fam_ids),
+        helper=workflow.source_path("../scripts/mtdna_qc_report.py")
+    output:
+        html=report(_mtdna_qc_prefix + ".html", caption="../report/mtdna.rst", category="Mitochondrial DNA", subcategory="Read and coverage QC"),
+        table=_mtdna_qc_prefix + ".tsv",
+        multiqc=_mtdna_qc_prefix + "_mqc.json",
+        provenance=_mtdna_qc_prefix + ".provenance.json"
+    params:
+        prefix=_mtdna_qc_prefix,
+        qc_args=["--qc-jsons"] + expand(output_dir + "/mtdna/qc/samples/{subj}.json", subj=sorted(final_subjs)) if _mtdna_mode == "bam" else []
+    threads: 1
+    resources:
+        mem_mb=1000,
+        runtime=15
+    log:
+        output_dir + "/logs/mtdna/qc/report.log"
+    conda:
+        "../envs/mtdna.yaml"
+    container:
+        _mtdna_image
+    shell:
+        """
+        python {input.helper:q} {params.qc_args:q} --family-summaries {input.summaries:q} \
+            --output-prefix {params.prefix:q} > {log:q} 2>&1
+        """
+
+
 _mtdna_outputs = expand(output_dir + "/mtdna/families/{fam}.{suffix}",
                        fam=fam_ids, suffix=["variants.tsv", "vcf", "summary.json", "qc.tsv"])
 _mtdna_outputs += [_mtdna_cohort_prefix + ".cohort.tsv", _mtdna_cohort_prefix + "_mqc.json"]
+_mtdna_outputs += [_mtdna_qc_prefix + suffix for suffix in (".html", ".tsv", "_mqc.json", ".provenance.json")]
 if _mtdna_mode == "bam":
     _mtdna_outputs += expand(output_dir + "/mtdna/calling/{subj}", subj=sorted(final_subjs))
     _mtdna_outputs += expand(output_dir + "/mtdna/evidence/{fam}.{suffix}",
@@ -242,4 +307,4 @@ rule mtdna_all:
         _mtdna_outputs
 
 optional_output.extend(_mtdna_outputs)
-qc_output.append(_mtdna_cohort_prefix + "_mqc.json")
+qc_output.extend([_mtdna_cohort_prefix + "_mqc.json", _mtdna_qc_prefix + "_mqc.json"])

@@ -1,0 +1,148 @@
+"""QC reporting preserves unavailable evidence, identities and measured values."""
+import csv
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'workflow/scripts/mtdna_qc_report.py'
+spec = importlib.util.spec_from_file_location('mtdna_qc_report', SCRIPT)
+REPORT = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(REPORT)
+
+
+class QcReportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='mtdna-report-')
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def qc(self, sample='mixture', **metrics):
+        path = self.root / ('sample' + str(len(list(self.root.glob('sample*.json')))) + '.json')
+        path.write_text(json.dumps(dict(schema_version=1, status='complete', sample=sample,
+            metrics=dict(final_fragment_mean_depth=1000, final_fragment_median_depth=1000,
+                         original_read_mean_depth=1800, **metrics),
+            external_assessments={'contamination': 'UNKNOWN'}, limitations=[])))
+        return path
+
+    def family(self, sample='mixture', family='FAM', **values):
+        path = self.root / ('family' + str(len(list(self.root.glob('family*.json')))) + '.json')
+        row = dict(sample=sample, mt_mean_depth=1800, autosomal_median_depth=50, mtcn=72,
+                   qc_pass=False, qc_reasons='identity_status_unknown', contamination_status='UNKNOWN', identity_status='UNKNOWN')
+        row.update(values)
+        path.write_text(json.dumps(dict(family=family, sample_qc=[row])))
+        return path
+
+    def test_standalone_mixture_keeps_zero_distinct_from_unknown(self):
+        qc = self.qc(duplicate_fraction=0, breadth_ge_500=1)
+        prefix = self.root / 'report' / 'mixture'
+        result = REPORT.build_report([qc], [], prefix)
+        self.assertEqual(result['status'], 'complete')
+        data = json.loads(Path(str(prefix) + '_mqc.json').read_text())['data']['mixture']
+        self.assertEqual(data['duplicate_fraction'], 0)
+        self.assertIsNone(data['contamination_mt'])
+        self.assertEqual(data['family_eligibility'], 'NOT_ASSESSED')
+        self.assertEqual(data['empirical_callability_status'], 'UNKNOWN')
+        with Path(str(prefix) + '.tsv').open() as stream:
+            row = next(csv.DictReader(stream, delimiter='\t'))
+        self.assertEqual(row['duplicate_fraction'], '0')
+        self.assertEqual(row['contamination_mt'], 'NA')
+        self.assertEqual(row['breadth_ge_500'], '1')
+        self.assertIn('100%', Path(str(prefix) + '.html').read_text())
+        for item in result['outputs'].values():
+            self.assertEqual(hashlib.sha256(Path(item['path']).read_bytes()).hexdigest(), item['sha256'])
+
+    def test_imported_evidence_never_invents_fragment_metrics(self):
+        family = self.family(contamination_mt=0.001, contamination_status='PASS', identity_status='PASS', qc_pass=True, qc_reasons='')
+        rows, _, _ = REPORT.read_inputs([], [family])
+        row = rows['FAM:mixture']
+        self.assertEqual(row['original_read_mean_depth'], 1800)
+        self.assertIsNone(row['final_fragment_mean_depth'])
+        self.assertEqual(row['measurement_status'], 'NOT_MEASURED')
+        self.assertEqual(row['family_eligibility'], 'QUALIFIED')
+        self.assertEqual(row['contamination_status'], 'PASS')
+        self.assertEqual(row['numt_status'], 'UNKNOWN')
+
+    def test_biological_eligibility_does_not_change_measured_qc(self):
+        qc = self.qc(mtcn=800)
+        family = self.family(mtcn=800, qc_reasons='mtcn_out_of_range')
+        rows, _, _ = REPORT.read_inputs([qc], [family])
+        row = rows['FAM:mixture']
+        self.assertEqual(row['mtcn'], 800)
+        self.assertEqual(row['measurement_status'], 'METRICS_COMPUTED')
+        self.assertEqual(row['family_eligibility'], 'NOT_QUALIFIED')
+        self.assertEqual(row['final_fragment_mean_depth'], 1000)
+
+    def test_duplicate_samples_and_family_rows_are_rejected(self):
+        a, b = self.qc(), self.qc()
+        with self.assertRaisesRegex(ValueError, 'duplicate sample'):
+            REPORT.read_inputs([a, b], [])
+        family = self.family()
+        with self.assertRaisesRegex(ValueError, 'Duplicate family/sample'):
+            REPORT.read_inputs([], [family, family])
+
+    def test_repeated_sample_across_families_has_distinct_rows(self):
+        qc = self.qc()
+        a, b = self.family(family='A'), self.family(family='B')
+        rows, _, _ = REPORT.read_inputs([qc], [a, b])
+        self.assertEqual(set(rows), {'A:mixture', 'B:mixture'})
+
+    def test_invalid_numeric_metrics_and_incomplete_results_fail_closed(self):
+        for value in (-1, float('nan'), float('inf'), True, '100'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                REPORT.numeric_metrics({'final_fragment_mean_depth': value})
+        with self.assertRaisesRegex(ValueError, 'exceeds one'):
+            REPORT.numeric_metrics({'duplicate_fraction': 1.1})
+        qc = self.qc()
+        data = json.loads(qc.read_text()); data['status'] = 'running'; qc.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'complete'):
+            REPORT.read_inputs([qc], [])
+
+    def test_report_escapes_untrusted_labels_and_qc_reasons(self):
+        sample = '<script>alert("bad")</script>'
+        qc = self.qc(sample=sample)
+        family = self.family(sample=sample, qc_reasons='<img src=x onerror=alert(1)>')
+        prefix = self.root / 'escaped'
+        REPORT.build_report([qc], [family], prefix)
+        text = prefix.with_suffix('.html').read_text()
+        self.assertNotIn('<script>', text)
+        self.assertNotIn('<img src=x', text)
+        self.assertIn('&lt;script&gt;', text)
+        self.assertIn('&lt;img', text)
+
+    def test_benchmark_failure_does_not_appear_as_accuracy_validation(self):
+        benchmark = {'status': 'failed', 'error': '<script>missing reads</script>', 'truth_audit': {'evaluable_alleles': 120}}
+        text = REPORT.benchmark_html(benchmark)
+        self.assertIn('No completed read benchmark is available', text)
+        self.assertNotIn('<script>', text)
+        self.assertNotIn('<th>Precision</th>', text)
+
+    def test_complete_benchmark_displays_denominator_and_scope(self):
+        benchmark = {'status': 'complete', 'sample': 'SMaHT', 'truth_audit': {'evaluable_alleles': 120},
+                     'metrics': {'SNV': {'caller_pass': {'truth_alleles': 112, 'query_alleles': 101,
+                     'tp': 100, 'fp': 1, 'fn': 12, 'precision': 100 / 101, 'recall': 100 / 112, 'f1': 200 / 213}}},
+                     'snv_vaf_vs_nominal': {'measured_truth_alleles': 112, 'rmse': 0.01}}
+        text = REPORT.benchmark_html(benchmark)
+        self.assertIn('112', text)
+        self.assertIn('caller_pass', text)
+        self.assertIn('does not measure trio', text)
+        self.assertIn('not haplotype-equivalent', text)
+
+    def test_coverage_uses_usable_bases_and_rejects_unsorted_positions(self):
+        qc = self.qc()
+        track = qc.with_suffix('.coverage.tsv')
+        track.write_text('pos\tfragment_depth\tusable_base\n1\t100\t1\n2\t0\t0\n3\t100\t1\n')
+        plot = REPORT.coverage_svg(track)
+        self.assertIn('100×', plot)
+        # The unusable N base does not create a zero minimum in the 100-bp bin.
+        self.assertNotIn(',180.00', plot)
+        track.write_text('pos\tfragment_depth\n2\t1\n1\t1\n')
+        with self.assertRaisesRegex(ValueError, 'unordered'):
+            REPORT.build_report([qc], [], self.root / 'invalid')
+        self.assertFalse((self.root / 'invalid.html').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

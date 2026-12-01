@@ -1,14 +1,19 @@
-Mitochondrial trio evidence analysis
-====================================
+Mitochondrial trio evidence and read QC
+======================================
 
-These outputs compare imported, strand-specific force-counts for the family
-candidate-allele union on rCRS coordinates. Missing parental evidence remains
-unresolved. Child-only candidates require adequate maternal detection bounds,
-background-model support and explicit sample/allele QC; they do not establish
-a germline origin in blood.
+These outputs compare strand-specific fragment counts for the family candidate
+union on rCRS coordinates. BAM mode performs read extraction, circular
+realignment, sample-reference calling and force-counting; evidence mode consumes
+prepared measurements. Missing parental evidence remains unresolved. Qualified
+child-only candidates require adequate maternal detection bounds, independent
+background support and explicit sample/allele QC; they do not establish a
+germline origin in blood.
 
-The initial module does not run read extraction, circular realignment,
-self-reference calling, haplogroup assignment, contamination or NUMT detection,
-bottleneck estimation or deletion calling. Those measurements are supplied as
-inputs where required. The candidate union is not a callable-site denominator.
-See MTDNA.md for the input contract, thresholds and remaining design work.
+The standalone read/coverage QC report distinguishes original read coverage from
+final fragment coverage, includes coverage tracks and read-bias measurements, and
+shows existing family eligibility separately. Depth breadth and nominal sampling
+power do not establish empirical callability or a detection limit. Unperformed
+contamination, identity, NUMT, recurrence, background and replicate assessments
+remain unknown. Evidence-only mode leaves raw-alignment metrics unavailable.
+
+See MTDNA.md for measurement definitions, thresholds and remaining design work.

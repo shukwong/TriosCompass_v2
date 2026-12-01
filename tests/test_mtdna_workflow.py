@@ -42,7 +42,7 @@ class MtdnaWorkflowTests(unittest.TestCase):
     def test_mtdna_only_target_builds_quoted_family_and_cohort_jobs(self):
         counts, qc, model = self.enable_mtdna()
         _, output = self.dryrun(targets=("mtdna_all",))
-        for rule in ("mtdna_all", "mtdna_family", "mtdna_cohort"):
+        for rule in ("mtdna_all", "mtdna_family", "mtdna_cohort", "mtdna_qc_report"):
             self.assertIn("rule " + rule + ":", output)
         for rule in ("gatkhc_pb", "deepvariant_pb", "dnm_vcf_summary", "multiqc"):
             self.assertNotIn("rule " + rule + ":", output)
@@ -53,6 +53,15 @@ class MtdnaWorkflowTests(unittest.TestCase):
         self.assertIn("runtime=45", output)
         self.assertIn("output/mtdna/families/FAM1.variants.tsv", output)
         self.assertIn("output/mtdna/mtdna_mqc.json", output)
+
+    def test_evidence_mode_reports_missing_read_qc_without_calling_bams(self):
+        self.enable_mtdna()
+        _, output = self.dryrun(targets=("mtdna_qc_report",))
+        self.assertIn("rule mtdna_qc_report:", output)
+        self.assertIn("--family-summaries output/mtdna/families/FAM1.summary.json", output)
+        self.assertNotIn("rule mtdna_sample_read_qc:", output)
+        self.assertNotIn("--qc-jsons", output)
+        self.assertNotIn("rule mtdna_call_sample:", output)
 
     def test_unavailable_background_has_no_fake_input_or_cli_argument(self):
         self.enable_mtdna(background=False)
@@ -70,7 +79,7 @@ class MtdnaWorkflowTests(unittest.TestCase):
         self.assertIn("rule mtdna_cohort:", output)
         self.assertIn("rule multiqc:", output)
         self.assertIn("multiqc --title QC", output)
-        self.assertIn("output/mtdna/mtdna_mqc.json  --force", output)
+        self.assertIn("output/mtdna/mtdna_mqc.json output/mtdna/qc/mtdna_qc_mqc.json  --force", output)
 
     def test_enabled_module_rejects_missing_evidence_and_unknown_options(self):
         self.enable_mtdna()
@@ -116,7 +125,7 @@ class MtdnaWorkflowTests(unittest.TestCase):
     def test_bam_target_builds_calling_and_generated_family_evidence_only(self):
         self.enable_bam_mtdna(threads=8)
         _, output = self.dryrun(targets=("mtdna_all",))
-        for rule in ("mtdna_call_sample", "mtdna_prepare_family", "mtdna_family", "mtdna_cohort", "mtdna_all"):
+        for rule in ("mtdna_call_sample", "mtdna_prepare_family", "mtdna_sample_read_qc", "mtdna_qc_report", "mtdna_family", "mtdna_cohort", "mtdna_all"):
             self.assertIn("rule " + rule + ":", output)
         for rule in ("gatkhc_pb", "deepvariant_pb", "dnm_vcf_summary", "multiqc"):
             self.assertNotIn("rule " + rule + ":", output)
@@ -126,6 +135,9 @@ class MtdnaWorkflowTests(unittest.TestCase):
         self.assertIn("--counts output/mtdna/evidence/FAM1.counts.tsv", output)
         self.assertIn("--sample-qc output/mtdna/evidence/FAM1.sample_qc.tsv", output)
         self.assertIn("output/mtdna/evidence/FAM1.diagnostics.json", output)
+        self.assertIn("--manifest output/mtdna/calling/kid/call.json", output)
+        self.assertIn("output/mtdna/qc/samples/kid.coverage.tsv", output)
+        self.assertIn("--qc-jsons output/mtdna/qc/samples/dad.json", output)
         self.assertIn('"threads": 2', output)
         self.assertNotIn('"threads": 8', output)
         self.assertIn("mem_mb=6000", output)
