@@ -1,5 +1,5 @@
 # Portable defaults; override sample/reference paths with --configfile.
-# Optional new analyses remain disabled until explicitly enabled.
+# ONYX screens raw FASTQs. Indexed chromosome coverage runs after alignment.
 name: example_trio
 pepfile: config/example_bam_pep.yaml
 pepschema: ../schemas/rerf_fastq_schema.yaml
@@ -13,6 +13,11 @@ parabricks:
   fq2bam_extra: --num-gpus 1 --low-memory
 fastq_input:
   enable: false
+  onyx:
+    enable: true
+    pairs: 50000
+    database: null  # Optional existing human_hg38_k33_v1 directory.
+    manifest: null  # Optional raw-read TSV for BAM-input runs.
   fastqc:
     enable: true
     wrapper: v1.3.2/bio/fastqc
@@ -20,6 +25,9 @@ fastq_input:
 bam_input:
   reset_RG: false
 bam_qc:
+  chromosome_coverage:
+    enable: true
+    method: bedcov
   flagstat:
     enable: true
   collectwgsmetrics:

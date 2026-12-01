@@ -1,5 +1,6 @@
 rule config_manta_joint_call:
     input:
+        coverage_qc=chromosome_coverage_gate,
         bams = get_bams_by_family,
         ref = genome
     output:
@@ -18,6 +19,7 @@ rule config_manta_joint_call:
 
 rule run_manta_joint_call:
     input:
+        coverage_qc=chromosome_coverage_gate,
         cmd = output_dir + '/manta_joint/{fam}/runWorkflow.py',
         pickle = output_dir + '/manta_joint/{fam}/runWorkflow.py.config.pickle'
     output:

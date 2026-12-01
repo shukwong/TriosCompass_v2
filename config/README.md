@@ -192,6 +192,48 @@ external dependencies installed. `container` may name a local image or a runtime
 URI; input/reference parents are bound read-only and the attempt directory is
 bound read-write. Additional installation binds go in `runtime_args`.
 
+### Chromosome coverage and parental sex checks
+
+The two checks run by default for human WGS FASTQ input. ONYX reads the original R1/R2 pairs from the alignment PEP and compares each pedigree member with the expected X/Y pattern. Both parents in every family must pass before `fq2bam` or any variant caller starts. After alignment, the workflow measures chromosome depth on the effective BAM or CRAM and generates the heatmap. Callers also depend on that coverage check. Child discrepancies are reported for review.
+
+```yaml
+fastq_input:
+  onyx:
+    enable: true
+    pairs: 50000
+    database: null
+    manifest: null
+bam_qc:
+  chromosome_coverage:
+    enable: true
+    method: bedcov
+```
+
+**Raw-read check.** The default budget is 50,000 pairs per sample. Sampling uses bounded prefixes of the supplied lane pairs in deterministic order. ONYX compares distinct X and Y marker hits against its human hg38 k=33 preset. A normalized Y marker score of at least 0.26 yields an XY-like pattern. This workflow requires at least 1,000 sampled pairs and 1,000 distinct X marker hits for an interpretable call. A parental mismatch, a conflicting parental PED sex code or an indeterminate parental ONYX result blocks alignment and calling. The report records the measured inputs, scores and decision for each family member. [ONYX](https://github.com/omics-tools/onyx)
+
+The first ONYX run downloads the published `human_hg38_k33_v1` database and checks its SHA-256. For offline runs or shared installations, set `fastq_input.onyx.database` to the extracted preset directory containing `build_info.json` and `kmc/k33/`. The workflow supplies a pinned Conda environment and BioContainers image. Set `containers.onyx` to use a local image. For BAM input, supply `fastq_input.onyx.manifest` to apply the same raw-read gate. It is a tab-separated table with `SAMPLE_ID`, `R1` and `R2` columns, one row per pair of files, with paths absolute or relative to that table. BAM-only runs without such a table use the post-alignment gate.
+
+**Post-alignment check.** The default `bedcov` method reads 32 evenly spaced, non-overlapping 1 kb windows per nuclear chromosome. It measures nuclear contigs of 32 kb or less in full. For MT, it uses one centered 1 kb window (or the entire contig if shorter), which bounds work on high-depth mitochondrial reads. Depth and breadth include uncovered positions in the measured intervals. The workflow uses a matching adjacent BAI, CSI or CRAI when available and builds a missing index in the output directory. BAM/CRAM contig names and lengths must agree with the supplied FASTA. To measure whole contigs and obtain selected read counts, set `method: whole`. Resource settings `mem_mb` and `runtime_minutes` can be overridden for either method. [Samtools bedcov](https://www.htslib.org/doc/1.19/samtools-bedcov.html)
+
+Both methods use MAPQ ≥20 and exclude unmapped, duplicate, failed-QC, secondary and supplementary records. The autosomal baseline is the median of the mean depths on chromosomes 1–22. X/A and Y/A use the same measurement territory as that baseline. A coverage call requires all 24 nuclear contigs, median autosomal depth ≥5×, median autosomal breadth ≥50% and X breadth ≥25%. A missing nuclear chromosome is reported as `NA`. A measured chromosome with no aligned bases has zero depth.
+
+| Coverage pattern | X/A | Y/A | Additional condition |
+| --- | --- | --- | --- |
+| XX-like | 0.75–1.25 | ≤0.05 | — |
+| XY-like | 0.30–0.70 | 0.08–0.80 | Y breadth ≥5% |
+
+Both checks use PED column 5, or the parent ID in the child’s PED record when a parent's sex code is unknown. A confident parental coverage mismatch or a contradiction between parental role and recorded sex blocks calling. An indeterminate coverage pattern is flagged for review. The window measurements screen for broad discrepancies and are sensitive to window placement, reference masking and sequencing design.
+
+| File under the output directory | Contents |
+| --- | --- |
+| `onyx/sex_checks.tsv` | FASTQ sample size, distinct X and Y markers, ONYX scores, expected and observed patterns, and status for each pedigree member. |
+| `chromosome_coverage/chromosomes.tsv` | Chromosome length, measured bases, windows, mean depth, breadth, autosomal baseline and relative depth. Selected read counts are available in whole-contig mode. |
+| `chromosome_coverage/sex_checks.tsv` | Post-alignment parental and child checks, including X/A, Y/A, status and reason. |
+| `chromosome_coverage/coverage_heatmap.svg` | Standalone heatmap of chromosome depth relative to the sample’s autosomal median. |
+| `chromosome_coverage/coverage.html` | Offline heatmap and pedigree report with absolute depth and breadth tooltips. |
+
+Target `onyx_sex_report` to inspect raw-read results, or `onyx_parental_sex_gate` to enforce them. Target `chromosome_coverage_qc` for the post-alignment report, or `parental_sex_gate` to enforce all enabled parental checks. These targets do not start variant callers. Each stage has its own `enable` switch. After correcting sample assignments or pedigree metadata, rerun the original target.
+
 ### Telomerecat and filtered BAM exports
 
 ```yaml

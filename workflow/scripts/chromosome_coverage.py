@@ -1,0 +1,391 @@
+"""Summarize sampled or whole-chromosome depth and check parental sex-chromosome patterns."""
+
+import argparse
+import csv
+import math
+import os
+import sys
+from dataclasses import dataclass
+from html import escape
+from pathlib import Path
+from statistics import median
+from typing import Optional
+from urllib.parse import quote
+
+from trio_pedigree import read_members
+
+
+AUTOSOMES = tuple(str(i) for i in range(1, 23))
+NUCLEAR = (*AUTOSOMES, "X", "Y")
+CHROMOSOMES = (*NUCLEAR, "MT")
+NA = "NA"
+ROLE_SEX = {"father": "1", "mother": "2"}
+SEX_PATTERN = {"1": "XY-like", "2": "XX-like"}
+MIN_AUTOSOMAL_DEPTH = 5.0
+MIN_AUTOSOMAL_BREADTH = 0.50
+MIN_X_BREADTH = 0.25
+MIN_XY_Y_BREADTH = 0.05
+XX_X = (0.75, 1.25)
+XX_Y_MAX = 0.05
+XY_X = (0.30, 0.70)
+XY_Y = (0.08, 0.80)
+
+CHROM_FIELDS = ("sample", "chromosome", "reference_contig", "length_bp",
+                "selected_reads", "covered_bases", "covered_percent", "mean_depth",
+                "autosomal_median_depth", "relative_depth", "measurement", "measured_bases", "windows")
+CHECK_FIELDS = ("family", "sample", "role", "ped_sex", "expected_pattern", "expectation_source",
+                "autosomal_median_depth", "x_to_autosomes", "y_to_autosomes",
+                "coverage_pattern", "status", "reason")
+BLOCKING = {"PARENT_MISMATCH", "PARENT_PED_CONFLICT"}
+NONBLOCKING = {"MATCH", "REVIEW", "CHILD_MISMATCH", "NO_EXPECTATION"}
+
+
+@dataclass(frozen=True)
+class Coverage:
+    reference: str
+    length: int
+    reads: Optional[int]
+    bases: int
+    depth: float
+    measured_bases: Optional[int] = None
+    windows: Optional[int] = None
+
+    @property
+    def breadth(self):
+        return self.bases / self.measured_length
+
+    @property
+    def measured_length(self):
+        return self.length if self.measured_bases is None else self.measured_bases
+
+    @property
+    def measurement(self):
+        return "whole_chromosome" if self.windows is None else "bedcov_windows"
+
+
+def canonical(reference):
+    chrom = reference[3:] if reference.startswith("chr") else reference
+    return "MT" if chrom == "M" else chrom
+
+
+WINDOW_FIELDS = ("reference_contig", "start0", "end0", "length_bp", "sum_depth", "covered_bases")
+
+
+@dataclass
+class WindowTotal:
+    reference: str
+    length: int
+    last_end: int = 0
+    windows: int = 0
+    measured: int = 0
+    depth_sum: int = 0
+    covered: int = 0
+
+
+def read_windows(path, reader):
+    # Each BED row has already been checked against the generated windows by the collector.
+    totals = {}
+    for row in reader:
+        name = row["reference_contig"]
+        chrom = canonical(name)
+        start, end, length, depth_sum, covered = (int(row[k]) for k in WINDOW_FIELDS[1:])
+        if (chrom not in CHROMOSOMES or not 0 <= start < end <= length
+                or not 0 <= covered <= end - start or depth_sum < covered
+                or (depth_sum == 0) != (covered == 0)):
+            raise ValueError(f"{path}: invalid window coverage for {name} at {start}-{end}")
+        if chrom not in totals:
+            totals[chrom] = WindowTotal(name, length)
+        entry = totals[chrom]
+        if entry.reference != name or entry.length != length or entry.last_end > start:
+            raise ValueError(f"{path}: inconsistent or overlapping windows for {chrom}")
+        entry.last_end = end
+        entry.windows += 1
+        entry.measured += end - start
+        entry.depth_sum += depth_sum
+        entry.covered += covered
+    if not totals:
+        raise ValueError(f"{path}: no sampled chromosome windows")
+    return {chrom: Coverage(t.reference, t.length, None, t.covered, t.depth_sum / t.measured,
+                            t.measured, t.windows) for chrom, t in totals.items()}
+
+
+def read_coverage(path):
+    result = {}
+    with open(path, newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        if tuple(reader.fieldnames or ()) == WINDOW_FIELDS:
+            return read_windows(path, reader)
+        required = {"#rname", "startpos", "endpos", "numreads", "covbases", "meandepth"}
+        if not required.issubset(reader.fieldnames or ()):
+            raise ValueError(f"{path}: expected a samtools coverage or bedcov window table")
+        for row in reader:
+            reference = row["#rname"]
+            chrom = canonical(reference)
+            if chrom not in CHROMOSOMES:
+                continue
+            if chrom in result:
+                raise ValueError(f"{path}: duplicate reference aliases for chromosome {chrom}")
+            value = Coverage(reference, int(row["endpos"]), int(row["numreads"]),
+                             int(row["covbases"]), float(row["meandepth"]))
+            if (int(row["startpos"]) != 1 or value.length <= 0 or value.reads < 0
+                    or not 0 <= value.bases <= value.length or not math.isfinite(value.depth)
+                    or value.depth < 0 or (value.bases == 0) != (value.depth == 0)):
+                raise ValueError(f"{path}: invalid whole-chromosome coverage for {reference}")
+            result[chrom] = value
+    return result
+
+
+def fmt(value):
+    return NA if value is None else format(value, ".8g")
+
+
+def baseline(data):
+    if all(chrom in data for chrom in AUTOSOMES):
+        return median(data[chrom].depth for chrom in AUTOSOMES)
+    return None
+
+
+def ratio(value, auto_depth):
+    return value.depth / auto_depth if value is not None and auto_depth else None
+
+
+def infer_pattern(data, auto_depth, x, y):
+    missing = [chrom for chrom in NUCLEAR if chrom not in data]
+    if missing:
+        return "indeterminate", "Missing reference contigs: " + ", ".join(missing)
+    if auto_depth < MIN_AUTOSOMAL_DEPTH:
+        return "indeterminate", "Low median autosomal depth"
+    if median(data[c].breadth for c in AUTOSOMES) < MIN_AUTOSOMAL_BREADTH:
+        return "indeterminate", "Low median autosomal coverage breadth"
+    if data["X"].breadth < MIN_X_BREADTH:
+        return "indeterminate", "Low chromosome X coverage breadth"
+    if XX_X[0] <= x <= XX_X[1] and y <= XX_Y_MAX:
+        return "XX-like", ""
+    if XY_X[0] <= x <= XY_X[1] and XY_Y[0] <= y <= XY_Y[1]:
+        if data["Y"].breadth < MIN_XY_Y_BREADTH:
+            return "indeterminate", "Low chromosome Y coverage breadth for an XY-like pattern"
+        return "XY-like", ""
+    return "indeterminate", "X and Y ratios fall outside the joint screening ranges"
+
+
+def check_member(member, data):
+    family, sample, role, ped_sex = member
+    auto_depth = baseline(data)
+    x, y = (ratio(data.get(chrom), auto_depth) for chrom in ("X", "Y"))
+    pattern, reason = infer_pattern(data, auto_depth, x, y)
+    expected_sex = ped_sex if ped_sex in SEX_PATTERN else ROLE_SEX.get(role)
+    expected = SEX_PATTERN.get(expected_sex, NA)
+    source = "PED" if ped_sex in SEX_PATTERN else ("parent_role" if role in ROLE_SEX else NA)
+    if role in ROLE_SEX and ped_sex in SEX_PATTERN and ROLE_SEX[role] != ped_sex:
+        status, reason = "PARENT_PED_CONFLICT", f"PED sex code {ped_sex} conflicts with the {role} role"
+    elif pattern == "indeterminate":
+        status = "REVIEW"
+    elif expected == NA:
+        status, reason = "NO_EXPECTATION", "No recorded sex for comparison"
+    elif pattern == expected:
+        status, reason = "MATCH", "Coverage agrees with expected pattern"
+    else:
+        status = "PARENT_MISMATCH" if role in ROLE_SEX else "CHILD_MISMATCH"
+        reason = f"Expected {expected}, observed {pattern}"
+    return dict(zip(CHECK_FIELDS, (family, sample, role, ped_sex, expected, source, fmt(auto_depth),
+                                   fmt(x), fmt(y), pattern, status, reason)))
+
+
+def chromosome_rows(all_data):
+    for sample, data in all_data.items():
+        auto_depth = baseline(data)
+        for chrom in CHROMOSOMES:
+            value = data.get(chrom)
+            if value is None:
+                if chrom == "MT":
+                    continue
+                fields = (NA,) * 6
+            else:
+                fields = (value.reference, value.length, NA if value.reads is None else value.reads, value.bases,
+                          fmt(100 * value.breadth), fmt(value.depth))
+            yield (sample, chrom, *fields, fmt(auto_depth), fmt(ratio(value, auto_depth)),
+                   NA if value is None else value.measurement,
+                   NA if value is None else value.measured_length,
+                   NA if value is None or value.windows is None else value.windows)
+
+
+def write_tsv(path, fields, rows):
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+        writer.writerow(fields)
+        writer.writerows(rows)
+
+
+def heat_color(value):
+    if value is None:
+        return "#e5e7eb"
+    neutral = (250, 250, 247)
+    endpoint = (100, 172, 215) if value < 1 else (239, 157, 95)
+    weight = min(1, abs(1 - value))
+    return "#%02x%02x%02x" % tuple(round(a + weight * (b - a)) for a, b in zip(neutral, endpoint))
+
+
+def heatmap_svg(all_data):
+    chromosomes = [c for c in CHROMOSOMES if c != "MT" or any(c in d for d in all_data.values())]
+    # Reserve space for the actual sample IDs in the left-hand labels.
+    left = max(100, 9 * max(len(sample) for sample in all_data) + 28)
+    cell_w, cell_h, top = 54, 33, 110
+    width = left + cell_w * len(chromosomes) + 20
+    bottom = top + cell_h * len(all_data)
+    height = bottom + 64
+    methods = {v.measurement for data in all_data.values() for v in data.values()}
+    method_text = {"bedcov_windows": "Sampled window depth", "whole_chromosome": "Whole-chromosome depth"}
+    title = " and ".join(method_text[method] for method in sorted(methods)) or "Chromosome depth"
+    svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+           f'viewBox="0 0 {width} {height}" role="img" aria-label="Chromosome coverage heatmap">',
+           f'<title>{title} relative to each sample’s median autosomal depth</title>',
+           '<rect width="100%" height="100%" fill="white"/>',
+           '<g font-family="sans-serif" font-size="13" fill="#142536">',
+           f'<text x="12" y="30" font-size="23" font-weight="bold">{title}</text>',
+           '<text x="12" y="57">Mean chromosome depth divided by the sample’s median depth across autosomes 1–22.</text>',
+           f'<text x="12" y="{top-10}" font-weight="bold">Sample</text>']
+    for j, chrom in enumerate(chromosomes):
+        x = left + j * cell_w + cell_w // 2
+        svg.append(f'<text x="{x}" y="{top-10}" text-anchor="middle" font-weight="bold">{chrom}</text>')
+    for i, (sample, data) in enumerate(all_data.items()):
+        auto_depth = baseline(data)
+        y = top + i * cell_h
+        label_y = y + (cell_h // 2) + 5
+        svg.append(f'<text x="{left-9}" y="{label_y}" text-anchor="end">{escape(sample)}</text>')
+        for j, chrom in enumerate(chromosomes):
+            value = data.get(chrom)
+            relative = ratio(value, auto_depth)
+            tooltip = ("Contig absent" if value is None else
+                     f"{value.depth:.3g}× mean depth, {value.breadth:.1%} of {value.measured_length:,} measured bases covered")
+            label = NA if relative is None else ("&lt;0.01" if 0 < relative < 0.01 else f"{relative:.2f}")
+            x = left + j * cell_w
+            svg.append(f'<g><title>{tooltip}</title><rect x="{x}" y="{y}" width="{cell_w-1}" '
+                       f'height="{cell_h-1}" fill="{heat_color(relative)}"/>'
+                       f'<text x="{x+cell_w//2}" y="{label_y}" text-anchor="middle">{label}</text></g>')
+    svg.append(f'<text x="12" y="{bottom+26}">Relative depth</text>')
+    for j, (value, label) in enumerate(((0, "0.00"), (0.5, "0.50"), (1, "1.00"), (1.5, "1.50"),
+                                        (2, "≥2.00"), (None, "unavailable"))):
+        x = 115 + j * 82
+        svg.append(f'<rect x="{x}" y="{bottom+12}" width="18" height="18" fill="{heat_color(value)}" '
+                   f'stroke="#aab2ba"/><text x="{x+24}" y="{bottom+26}">{label}</text>')
+    svg.append("</g></svg>")
+    return "\n".join(svg)
+
+
+def write_plot(args, all_data, checks):
+    svg = heatmap_svg(all_data)
+    heatmap = getattr(args, "heatmap", None)
+    if heatmap:
+        Path(heatmap).write_text(svg + "\n", encoding="utf-8")
+    with open(args.plot, "w") as f:
+        f.write("""<!doctype html><html lang="en"><meta charset="utf-8"><title>Chromosome coverage QC</title>
+<style>body{font:16px system-ui,sans-serif;color:#142536;margin:2rem}section{overflow-x:auto}
+table{border-collapse:collapse;margin-bottom:1.5rem;font-size:.87rem}th,td{padding:.4rem .45rem;border:1px solid #ccc}
+th{text-align:left;background:#f3f5f7}
+.block{background:#fdd8d6}.review{background:#ffefc6}p{max-width:85ch}</style>
+<h1>Chromosome coverage QC</h1>""")
+        blockers = [row for row in checks if row["status"] in BLOCKING]
+        if blockers:
+            f.write(f"<p><strong>Post-alignment parental check blocked.</strong> {len(blockers)} parental "
+                    "check(s) failed. Review the highlighted families below.</p>")
+        else:
+            reviews = sum(row["status"] != "MATCH" for row in checks)
+            f.write(f"<p><strong>No blocking post-alignment parental discrepancies.</strong> {reviews} record(s) flagged for review.</p>")
+        f.write("<p>")
+        links = [(args.chromosomes, "Chromosome coverage TSV"), (args.sex_checks, "Sex checks TSV")]
+        if heatmap:
+            links.append((heatmap, "Download heatmap (SVG)"))
+        for path, label in links:
+            relative_path = quote(os.path.relpath(path, Path(args.plot).parent))
+            f.write(f'<a href="{relative_path}">{label}</a> &nbsp; ')
+        f.write("</p><h2>Sex matches PED</h2><p>Observed X/Y coverage is compared with the sex recorded "
+                "in the PED file. When a parent's sex code is missing, the parental role supplies the "
+                "expected sex.</p><section><table><thead><tr>")
+        display = {"family": "Family", "sample": "Sample", "role": "Role", "expected_pattern": "Expected",
+                   "expectation_source": "Source", "autosomal_median_depth": "Autosomal depth (×)",
+                   "x_to_autosomes": "X/A", "y_to_autosomes": "Y/A", "coverage_pattern": "Observed",
+                   "status": "Sex matches PED", "reason": "Reason"}
+        f.write("".join(f"<th>{v}</th>" for v in display.values()) + "</tr></thead><tbody>")
+        for row in sorted(checks, key=lambda r: (r["status"] not in BLOCKING, r["status"] == "MATCH")):
+            status = row["status"]
+            style = "block" if status in BLOCKING else ("review" if status != "MATCH" else "")
+            f.write(f'<tr class="{style}">' + "".join(f"<td>{escape(row[k])}</td>" for k in display) + "</tr>")
+        f.write("</tbody></table></section><p>Parental mismatches and conflicting parental PED records stop "
+                "variant calling. Indeterminate results and child discrepancies are reported for review.</p>")
+        f.write(f"<p>Screening requires all 22 autosomes, X and Y, median autosomal depth ≥{MIN_AUTOSOMAL_DEPTH:g}×, "
+                f"median autosomal breadth ≥{MIN_AUTOSOMAL_BREADTH:.0%} and X breadth ≥{MIN_X_BREADTH:.0%}. "
+                f"XX-like requires X/A {XX_X[0]:g}–{XX_X[1]:g} and Y/A ≤{XX_Y_MAX:g}. "
+                f"XY-like requires X/A {XY_X[0]:g}–{XY_X[1]:g}, Y/A {XY_Y[0]:g}–{XY_Y[1]:g} "
+                f"and Y breadth ≥{MIN_XY_Y_BREADTH:.0%}.</p>")
+        f.write("<h2>Depth by chromosome</h2>")
+        if any(value.windows is not None for data in all_data.values() for value in data.values()):
+            f.write("<p>Indexed bedcov measurements use 32 evenly spaced 1 kb windows per nuclear chromosome. "
+                    "Nuclear chromosomes of 32 kb or less are measured in full. MT uses one centered "
+                    "1 kb window, or its full length when shorter. Depth and breadth include "
+                    "uncovered bases in the measured intervals.</p>")
+        f.write(f"<section>{svg}</section></html>\n")
+
+
+def report(args):
+    if len(args.samples) != len(args.coverage) or len(set(args.samples)) != len(args.samples):
+        raise ValueError("Supply exactly one coverage file per unique sample")
+    all_data = {s: read_coverage(p) for s, p in zip(args.samples, args.coverage)}
+    members = read_members(args.ped)
+    member_ids = {m[1] for m in members}
+    missing = sorted(member_ids - all_data.keys())
+    if missing:
+        raise ValueError("Missing coverage input for pedigree samples: " + ", ".join(missing))
+    members.extend((NA, s, "unassigned", "0") for s in all_data if s not in member_ids)
+    checks = [check_member(m, all_data[m[1]]) for m in members]
+    write_tsv(args.chromosomes, CHROM_FIELDS, chromosome_rows(all_data))
+    write_tsv(args.sex_checks, CHECK_FIELDS, ([r[k] for k in CHECK_FIELDS] for r in checks))
+    write_plot(args, all_data, checks)
+
+
+def gate(args):
+    marker = Path(args.output)
+    if marker.exists():
+        marker.unlink()
+    with open(args.sex_checks, newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        if not set(CHECK_FIELDS).issubset(reader.fieldnames or ()):
+            raise ValueError("Incomplete sex checks table")
+        checks = list(reader)
+    if not checks or any(r["status"] not in BLOCKING | NONBLOCKING for r in checks):
+        raise ValueError("Empty sex checks table or unrecognized status")
+    blocked, reviews = [], []
+    for row in checks:
+        detail = "{family}/{sample} ({role}): {status}: {reason}".format(**row)
+        if row["status"] in BLOCKING:
+            blocked.append(detail)
+        elif row["status"] != "MATCH":
+            reviews.append(detail)
+    if reviews:
+        print("Review recommended:\n" + "\n".join(reviews), file=sys.stderr)
+    if blocked:
+        raise ValueError("Variant calling blocked. " + "; ".join(blocked) + f". See {args.sex_checks}")
+    marker.write_text(f"No blocking parental discrepancies. {len(reviews)} record(s) require review.\n"
+                      + "".join(item + "\n" for item in reviews))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    rep = sub.add_parser("report")
+    for arg in ("samples", "coverage", "ped"):
+        rep.add_argument("--" + arg, nargs="+", required=True)
+    for arg in ("chromosomes", "sex-checks", "plot"):
+        rep.add_argument("--" + arg, required=True)
+    rep.add_argument("--heatmap", help="Write a standalone SVG heatmap")
+    check = sub.add_parser("gate")
+    check.add_argument("--sex-checks", required=True)
+    check.add_argument("--output", required=True)
+    args = parser.parse_args()
+    try:
+        (report if args.command == "report" else gate)(args)
+    except (ValueError, OSError) as error:
+        parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    main()

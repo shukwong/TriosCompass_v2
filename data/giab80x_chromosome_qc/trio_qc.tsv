@@ -1,0 +1,4 @@
+sample	role	expected	onyx_pattern	onyx_KR_het	onyx_status	bedcov_pattern	bedcov_X_autosomes	bedcov_Y_autosomes	bedcov_status	Sex matches PED
+HG003_NA24149_father	father	XY-like	XY-like	0.5062509308467751	MATCH	XY-like	0.55883114	0.14692923	MATCH	MATCH
+HG004_NA24143_mother	mother	XX-like	XX-like	0.04917098314442973	MATCH	XX-like	1.078219	0.00064472678	MATCH	MATCH
+HG002_NA24385_son	child	XY-like	XY-like	0.555834414022456	MATCH	XY-like	0.57237095	0.13863134	MATCH	MATCH

@@ -6,6 +6,7 @@ SV_CALLERS=["smoove", "gt2"]
 
 rule manta_create_run_script:
     input:
+        coverage_qc=chromosome_coverage_gate,
         bam = get_bam_by_subj,
         ref = genome
     output:
@@ -22,6 +23,7 @@ rule manta_create_run_script:
 
 rule manta_call:
     input:
+        coverage_qc=chromosome_coverage_gate,
         cmd = output_dir + '/manta/{sample}/runWorkflow.py',
         pickle = output_dir + '/manta/{sample}/runWorkflow.py.config.pickle'
     output:
@@ -94,6 +96,7 @@ rule vcfgz:
     
 rule graphtyper:
     input: 
+        coverage_qc=chromosome_coverage_gate,
         bams = get_bams_by_family,
         ref = genome,
         vcf = output_dir + "/svimmer/{fam}.merged.vcf.gz"
@@ -148,6 +151,7 @@ rule graphtyper_filter:
 # using bam as input files
 rule smoove:
     input: 
+        coverage_qc=chromosome_coverage_gate,
         # bams = lambda w: expand(output_dir + "/cram/{id}.cram", id= [person.id for person in families[w.fam]]),
         bams = get_bams_by_family,
         exclude_bed = EXCLUDE_BED,

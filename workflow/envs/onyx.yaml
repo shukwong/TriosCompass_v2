@@ -1,0 +1,6 @@
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - onyx=0.0.1=pyh106432d_0
+  - kmc=3.2.4
