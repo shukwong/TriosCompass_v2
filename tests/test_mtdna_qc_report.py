@@ -45,12 +45,16 @@ class QcReportTests(unittest.TestCase):
         self.assertIsNone(data['contamination_mt'])
         self.assertEqual(data['family_eligibility'], 'NOT_ASSESSED')
         self.assertEqual(data['empirical_callability_status'], 'UNKNOWN')
+        self.assertEqual(data['haplogroup_status'], 'UNKNOWN')
         with Path(str(prefix) + '.tsv').open() as stream:
             row = next(csv.DictReader(stream, delimiter='\t'))
         self.assertEqual(row['duplicate_fraction'], '0')
         self.assertEqual(row['contamination_mt'], 'NA')
         self.assertEqual(row['breadth_ge_500'], '1')
+        self.assertEqual(row['haplogroup_status'], 'UNKNOWN')
         self.assertIn('100%', Path(str(prefix) + '.html').read_text())
+        self.assertIn('single haplogroup interpretation is unsuitable for the six-donor SMaHT mixture',
+                      Path(str(prefix) + '.html').read_text())
         for item in result['outputs'].values():
             self.assertEqual(hashlib.sha256(Path(item['path']).read_bytes()).hexdigest(), item['sha256'])
 
@@ -64,6 +68,7 @@ class QcReportTests(unittest.TestCase):
         self.assertEqual(row['family_eligibility'], 'QUALIFIED')
         self.assertEqual(row['contamination_status'], 'PASS')
         self.assertEqual(row['numt_status'], 'UNKNOWN')
+        self.assertEqual(row['haplogroup_status'], 'UNKNOWN')
 
     def test_biological_eligibility_does_not_change_measured_qc(self):
         qc = self.qc(mtcn=800)
@@ -74,6 +79,19 @@ class QcReportTests(unittest.TestCase):
         self.assertEqual(row['measurement_status'], 'METRICS_COMPUTED')
         self.assertEqual(row['family_eligibility'], 'NOT_QUALIFIED')
         self.assertEqual(row['final_fragment_mean_depth'], 1000)
+        # Independently supplied assessment status is retained through both
+        # supported spellings, without changing family eligibility or metrics.
+        for key, value, expected in [('haplogroup', {'status': 'PASS'}, 'PASS'),
+                                     ('haplogroup_status', 'FAIL', 'FAIL'),
+                                     ('haplogroup', 'H1', 'UNKNOWN')]:
+            with self.subTest(key=key, value=value):
+                data = json.loads(qc.read_text())
+                data['external_assessments'] = {key: value}
+                qc.write_text(json.dumps(data))
+                result, _, _ = REPORT.read_inputs([qc], [family])
+                self.assertEqual(result['FAM:mixture']['haplogroup_status'], expected)
+                self.assertEqual(result['FAM:mixture']['family_eligibility'], 'NOT_QUALIFIED')
+                self.assertEqual(result['FAM:mixture']['final_fragment_mean_depth'], 1000)
 
     def test_duplicate_samples_and_family_rows_are_rejected(self):
         a, b = self.qc(), self.qc()

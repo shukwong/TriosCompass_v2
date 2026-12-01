@@ -40,7 +40,7 @@ FIELDS = [
     ('contamination_mt', 'Measured mtDNA contamination', 'assessments', '%'),
     ('contamination_nuclear', 'Measured nuclear contamination', 'assessments', '%'),
 ]
-EXTERNAL = ('contamination', 'identity', 'numt', 'recurrence', 'background', 'empirical_callability', 'replicate_concordance')
+EXTERNAL = ('contamination', 'identity', 'haplogroup', 'numt', 'recurrence', 'background', 'empirical_callability', 'replicate_concordance')
 TEXT_FIELDS = ('measurement_status', 'family_eligibility', 'family_qc_reasons') + tuple(name + '_status' for name in EXTERNAL)
 LABELS = {key: label for key, label, _, _ in FIELDS}
 UNITS = {key: unit for key, _, _, unit in FIELDS}
@@ -50,6 +50,7 @@ LIMITATIONS = [
     'Technical measurements and existing family eligibility are reported separately. No new technical pass/fail thresholds are assigned by this report.',
     'A high mtDNA copy number can reflect specimen source, including cultured cells. The existing family eligibility gate is preserved.',
     'Unperformed contamination, identity, NUMT, recurrence, background and replicate assessments remain UNKNOWN. A low observed allele fraction is not by itself a clean contamination assessment.',
+    'Unperformed haplogroup assessment remains UNKNOWN. A single haplogroup interpretation is unsuitable for the six-donor SMaHT mixture.',
 ]
 
 

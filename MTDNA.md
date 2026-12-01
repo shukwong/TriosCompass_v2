@@ -128,8 +128,10 @@ Coverage breadth and nominal binomial sampling power do **not** establish a
 validated detection limit or callable genome. The nominal support calculations
 assume independent fragments, a fixed true VAF and no sequencing/mapping error;
 they do not model caller filtering, strand balance, NUMTs or contamination.
-Unperformed contamination, identity, NUMT, background, recurrence and replicate
-assessments remain `UNKNOWN`. No new technical pass/fail thresholds are assigned.
+Unperformed contamination, identity, haplogroup, NUMT, background, recurrence and
+replicate assessments remain `UNKNOWN`. No new technical pass/fail thresholds are
+assigned. A single haplogroup interpretation is unsuitable for the six-donor
+SMaHT mixture; the report does not perform haplogroup assignment.
 Existing family eligibility and its reasons are shown separately and are not
 changed by these reports. In particular, mtCN above 500 can reflect cell-line
 origin and does not alone establish a technical sequencing failure.
