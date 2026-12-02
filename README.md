@@ -6,6 +6,8 @@
 
 A Snakemake workflow for DNM (de novo mutation) calling.
 
+The optional [nuclear mosaic SNV module](MOSAIC.md) detects mosaic alleles in the child and transmitted maternal or paternal mosaicism using trio alignments.
+
 ---
 
 - [Snakemake workflow: TriosCompass](#snakemake-workflow-trioscompass)

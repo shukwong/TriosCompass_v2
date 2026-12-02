@@ -69,6 +69,11 @@ call_dnm:
     min_dp: 30
     max_dp: 250
     min_PL: 20
+# Nuclear SNVs in child or transmitting parent. See MOSAIC.md.
+mosaic:
+  enable: false
+  shard_bp: 10000000
+  callable_mask: true
 phasing:
   enable: false
   window_size: 10000

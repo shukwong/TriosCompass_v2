@@ -1,0 +1,59 @@
+# Mosaic SNV benchmark in the 80× GIAB trio
+
+TriosCompass detected all 85 GIAB v1.1 child mosaic SNVs on GRCh38. It assigned **79/85 to PASS (92.9% recall)** and six to REVIEW. Among 187 child PASS calls with a measured variant allele fraction (VAF) of 5–30% inside the scoring regions, **79 matched GIAB (42.2% precision)**. The parental experiment evaluated 480 simulated transmissions in the same trio and assigned the correct parent at PASS for **279/480**, rising to **412/480** with REVIEW.
+
+![Child recall by reference VAF and maternal and paternal recall by target VAF, with 95% Wilson intervals](performance_by_vaf.png)
+
+## Child detection by VAF
+
+Recall uses the reference VAF estimated independently of the Illumina reads under test, pooling alternate and total counts from Duplex, BGI, Element and PacBio. Precision uses the child fragment VAF measured by TriosCompass. A true variant can fall in different bins under these two measurements. [All 85 truth alleles](child/child_per_truth.tsv) · [Recall and confidence intervals](child/child_recall_by_vaf.tsv) · [Recall using the published all-platform VAF](child/child_recall_published_vaf.tsv)
+
+| VAF | PASS recall by reference VAF | PASS precision by observed VAF |
+|---|---:|---:|
+| <5% | 2/2 | Outside the scoring range |
+| 5–<10% | 31/35 (88.6%) | 13/103 (12.6%) |
+| 10–<20% | 46/47 (97.9%) | 64/80 (80.0%) |
+| 20–30% | 0/1 | 2/4 (50.0%) |
+
+All 85 truth sites passed the trio coverage mask. Precision used exact chromosome, position, REF and ALT matches in the 2,446,228,093 bases shared by the GIAB v1.1 mosaic BED and the trio coverage mask. Of 108 unmatched PASS calls, 90 had observed VAF below 10% and 12 matched known HG002 germline alleles. Including REVIEW captured all 85 truth sites. Of these, 81 fell in the observed 5–30% range, yielding 81/3,237 (2.5%) precision at that operating point. The outer recall bins have only two and one observations, respectively. [All child queries with scoring flags](child/child_queries.tsv.gz) · [Precision and confidence intervals](child/child_precision_by_vaf.tsv) · [Genome-wide counts](child/genome_wide_burdens.tsv) · [Run totals](child/child_score_summary.json)
+
+## Transmitted parental mosaics
+
+Each parent contributed 48 positive sites at each of five target VAFs. The generator used a fixed seed of 921476 to edit reads in eight autosomal regions spanning 6 Mb. It retained paired fragments, alignments and base qualities, modifying informative inherited sites to produce a mosaic transmitting parent and a heterozygous child. HaplotypeCaller, DeepVariant with GLnexus, and child Mutect2 generated fresh queries from the edited alignments. Scoring required the exact allele and correct transmitting parent. [Regions](parental/blocks.bed) · [Spike-in truth](parental/truth.tsv) · [Allele-level outcomes](parental/per_site.tsv)
+
+| Target parental VAF | Maternal PASS | Paternal PASS | Maternal PASS or REVIEW | Paternal PASS or REVIEW |
+|---|---:|---:|---:|---:|
+| 2% | 4/48 | 2/48 | 23/48 | 23/48 |
+| 5% | 24/48 | 32/48 | 44/48 | 45/48 |
+| 10% | 43/48 | 46/48 | 48/48 | 48/48 |
+| 20% | 44/48 | 48/48 | 47/48 | 48/48 |
+| 35% | 21/48 | 15/48 | 44/48 | 42/48 |
+
+No transmission was assigned to the opposite parent. One 2% paternal transmission received child REVIEW. None of the 120 controls received parental PASS. PASS recall dropped at 2% when alternate fragments were scarce and at 35% when allele balance approached ordinary heterozygosity. These eight regions measure sensitivity in edited alignments. Genome-wide parental precision and generalization to biological families require independent validation. [Target VAFs and confidence intervals](parental/by_target_vaf.tsv) · [Measured VAF bins](parental/by_observed_vaf.tsv) · [Controls](parental/controls.tsv) · [All calls in the test regions](parental/all_region_calls.tsv)
+
+## Comparison with external HG002 calls
+
+We scored 16 deposited VCFs from seven submitting groups under the same truth, region and observed-VAF rules. For example, the 300× Illumina DRAGEN mosaic-only submission recovered 85/85 truth sites and matched GIAB at 85/118 queries in the scored VAF range. Several submissions use the same reads or different quality cutoffs, and the participating groups helped refine the GIAB reference. Depth, library, DNA batch and submitted filters affect comparisons. HG003 and HG004 serve as controls in the external trio workflows, which predict mosaicism in the child. [Daniels et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC13069850/) · [VCF and index download URLs and MD5 digests](external/downloads.tsv) · [Results by submission](external/comparison.tsv) · [External recall](external/recall_by_reference_vaf.tsv) · [External precision](external/precision_by_observed_vaf.tsv) · [Allele-by-allele overlap](external/allele_overlap.tsv) · [Reproduce the external VCF comparison](rebenchmark/EXTERNAL.md)
+
+Behera et al. ran DRAGEN on their own 80× HG002 downsampling and reported 83/85. Each of the two missed loci in their Supplementary Figure S1 overlaps one GIAB truth SNV. Combining those two identities with the authors’ total gives a reconstruction of recall on all 85 positives. TriosCompass PASS and DRAGEN shared 77. Both DRAGEN misses received TriosCompass PASS. The other six DRAGEN detections received TriosCompass REVIEW. Calculating 80× DRAGEN precision under our rules would require the full set of its genome-wide predictions. [Study](https://doi.org/10.64898/2026.02.03.26345450) · [Authors’ original Supplementary Figure S1](https://pmc-oa-opendata.s3.amazonaws.com/PMC12889792.1/media-1.docx) · [Authors’ Supplementary Table S1](https://pmc-oa-opendata.s3.amazonaws.com/PMC12889792.1/media-2.xlsx) · [Two figure-matched alleles](external/figure_s1_misses.tsv) · [Reconstructed truth-site comparison](external/reconstructed_truth.tsv)
+
+The IGV screenshots below show the child, father and mother from the TriosCompass 80× alignments. In the chromosome 3 REVIEW, the child had 35/96 alternate fragments (36.5%) and the only flag was allele balance. The independent GIAB measurement was 1,212/5,185 (23.4%). Four other REVIEW sites had only two or three supporting fragments. The chromosome 14 site had nine, all on one strand.
+
+| Comparison | GRCh38 loci in our trio |
+|---|---|
+| TriosCompass PASS, DRAGEN missed | [chr7:153,197,322 G→A](external/igv/chr7_153197322.png) · [chr11:123,398,707 C→A](external/igv/chr11_123398707.png) |
+| DRAGEN detected, TriosCompass REVIEW | [Six-site overview](external/igv/child_overview.png) · [chr2:178,057,258 A→G](external/igv/chr2_178057258.png) · [chr3:21,601,448 G→C](external/igv/chr3_21601448.png) · [chr4:90,522,330 C→G](external/igv/chr4_90522330.png) · [chr9:86,642,440 T→C](external/igv/chr9_86642440.png) · [chr14:87,057,840 G→C](external/igv/chr14_87057840.png) · [chr16:59,931,558 C→A](external/igv/chr16_59931558.png) |
+
+## Inputs and reproduction
+
+The benchmark used unedited GIAB reference DNA from HG002 (child), HG003 (father) and HG004 (mother). The public NIST HiSeq 300× Ashkenazi trio series supplies the source FASTQs and checksums. The archived BAM headers identify 4, 5 and 4 flowcells, respectively. BWA-MEM 0.7.17 aligned the prepared reads to the Broad GRCh38 reference, followed by duplicate marking and per-sample merging. Sambamba 1.0 sampled those merged alignments with seed 123, retaining 98.08% for the child, 93.05% for the father and 89.96% for the mother. These fractions apply to the selected flowcells. Other 80× subsets can give different allele counts. The source material overlaps the Illumina data used in GIAB truth discovery. Sequencing other cell-line batches or tissues can change measured mosaic VAFs. [Selected flowcells and sampling parameters](inputs.tsv) · [NIST FASTQ index with read-pair checksums](https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/data_indexes/AshkenazimTrio/sequence.index.AJtrio_Illumina300X_wgs_07292015_updated) · [GIAB mosaic truth, regions and checksums](https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/AshkenazimTrio/HG002_NA24385_son/mosaic_v1.10/GRCh38/SNV/)
+
+The evaluation covered all 22 autosomes in 300 nonoverlapping 10 Mb cores with 100 bp of discovery padding. Child discovery used GATK 4.3.0.0 Mutect2, with joint DeepVariant/GLnexus and HaplotypeCaller genotypes as additional candidate sources. Thresholds were fixed before scoring. The coverage mask required 20–200 reads in each trio member. Classifying candidates used a minimum base quality of 20 and mapping quality of 30 and counted one observation per read group and fragment name. The genome-wide run remeasured 721,755 candidate alleles. The three-sample VCF contains the complete PASS and REVIEW callset. Only the local reference path in the VCF header was shortened to its filename. [Complete callset](callset/GIAB.vcf.gz) · [Tabix index](callset/GIAB.vcf.gz.tbi) · [Trio callable regions](callset/GIAB.callable.bed.gz)
+
+From the repository root, run the following to verify the recorded results.
+
+```bash
+python3 benchmarks/mosaic_giab80x/verify.py
+```
+
+[Verification script](verify.py) · [Genome-wide child rerun](rebenchmark/README.md) · [Maternal and paternal spike-in reruns](rebenchmark/SPIKES.md) · [Pipeline configuration](../../MOSAIC.md)

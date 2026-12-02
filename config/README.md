@@ -443,3 +443,7 @@ The IGV environment pins Python 3.11, pysam 0.23.3, and igv-reports 1.17.0.
 The 1.17.0 package was unavailable in the configured Conda channels, so the
 recipe installs that same pinned release through pip. The container packages
 that verified environment; workflow execution requires no pip/Conda installation.
+
+## Nuclear mosaic SNVs
+
+Set `mosaic.enable: true` to include autosomal child and transmitted-parent mosaic SNVs. `mosaic_all` runs that branch using the existing pedigree, indexed alignments and upstream trio callsets. See [MOSAIC.md](../MOSAIC.md) for input templates, outputs and scoring assumptions.

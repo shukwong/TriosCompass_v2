@@ -37,6 +37,12 @@ include: "rules/gatk_hc.smk"
 include: "rules/deepvariant.smk"
 include: "rules/call_dnm.smk"
 
+_mosaic = config.get("mosaic", {})
+if not isinstance(_mosaic, dict) or not isinstance(_mosaic.get("enable", False), bool):
+    raise ValueError("mosaic must be a mapping with a boolean enable flag")
+if _mosaic.get("enable", False):
+    include: "rules/mosaic.smk"
+
 if config["JIGV"]["enable"]:
     include: "rules/jigv.smk"
 
