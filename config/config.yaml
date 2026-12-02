@@ -143,6 +143,8 @@ mtdna:
   background: ''
   thresholds: {}
   calling: {}  # BAM defaults: 2 threads, 3000 MB Java heap, two-pass SNV self-reference
+  # Calling uses assembly_min_baseq: 10 and filter_min_allele_fraction: 0;
+  # final evidence min_baseq: 30 and biological thresholds remain independent.
   # Resource defaults: evidence 2000 MB / 60 min; bam 6000 MB / 240 min.
 containers:
   samtools: docker://euformatics/samtools:1.19.2

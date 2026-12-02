@@ -27,30 +27,38 @@ from mtdna_pileup import (load_candidates, merge_candidates, write_candidates_vc
                           count_sample_candidates, COLUMNS, CONTROL_END, CONTROL_START)
 
 DEFAULTS = dict(contig="chrM", shift=8000, threads=2, java_heap_mb=3000,
-                min_mapq=20, min_baseq=30, autosomal_windows=10,
-                autosomal_window_size=1000, self_reference=True, discovery_vaf=0.005)
+                min_mapq=20, min_baseq=30, assembly_min_baseq=10, autosomal_windows=10,
+                autosomal_window_size=1000, self_reference=True, filter_min_allele_fraction=0.0)
 TOOLS = {name: [name] for name in ("bwa", "samtools", "bcftools", "gatk")}
 
 
 def configuration(raw):
-    if not isinstance(raw, dict) or set(raw) - (set(DEFAULTS) | {"commands"}):
+    if not isinstance(raw, dict) or set(raw) - (set(DEFAULTS) | {"commands", "discovery_vaf"}):
         raise ValueError("Unknown mtDNA calling settings")
+    raw = dict(raw)
+    if "discovery_vaf" in raw:
+        legacy = raw.pop("discovery_vaf")
+        if isinstance(legacy, bool) or not isinstance(legacy, (int, float)) or not math.isfinite(legacy) or not 0 < legacy < 0.95:
+            raise ValueError("Legacy calling.discovery_vaf must lie strictly between 0 and 0.95")
+        if "filter_min_allele_fraction" in raw and raw["filter_min_allele_fraction"] != legacy:
+            raise ValueError("Conflicting calling.discovery_vaf and filter_min_allele_fraction")
+        raw["filter_min_allele_fraction"] = legacy
     settings = dict(DEFAULTS, **raw)
     if settings["contig"] not in ("chrM", "MT") or settings["shift"] != 8000:
         raise ValueError("BAM calling requires chrM/MT and shift=8000")
     if not isinstance(settings["self_reference"], bool):
         raise ValueError("self_reference must be boolean")
-    for key in ("shift", "threads", "java_heap_mb", "min_mapq", "min_baseq", "autosomal_windows", "autosomal_window_size"):
+    for key in ("shift", "threads", "java_heap_mb", "min_mapq", "min_baseq", "assembly_min_baseq", "autosomal_windows", "autosomal_window_size"):
         value = settings[key]
-        if isinstance(value, bool) or not isinstance(value, int) or value < (0 if key in ("min_mapq", "min_baseq") else 1):
+        if isinstance(value, bool) or not isinstance(value, int) or value < (0 if key in ("min_mapq", "min_baseq", "assembly_min_baseq") else 1):
             raise ValueError(key + " must be an appropriate nonnegative/positive integer")
-    if settings["min_mapq"] > 255 or settings["min_baseq"] > 93:
+    if settings["min_mapq"] > 255 or settings["min_baseq"] > 93 or settings["assembly_min_baseq"] > 93:
         raise ValueError("Read quality threshold outside SAM range")
     if settings["java_heap_mb"] < 512:
         raise ValueError("java_heap_mb must be at least 512")
-    value = settings["discovery_vaf"]
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value < 0.95:
-        raise ValueError("discovery_vaf must lie between 0 and 0.95")
+    value = settings["filter_min_allele_fraction"]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value < 0.95:
+        raise ValueError("filter_min_allele_fraction must be finite, >= 0 and < 0.95")
     commands = raw.get("commands", {})
     if not isinstance(commands, dict) or set(commands) - set(TOOLS):
         raise ValueError("commands must contain only bwa/samtools/bcftools/gatk argv prefixes")
@@ -59,6 +67,19 @@ def configuration(raw):
         if not isinstance(command, list) or not command or any(not isinstance(x, str) or not x or '\0' in x or '\n' in x or '\r' in x for x in command):
             raise ValueError("commands." + key + " must be a nonempty argv list")
     return settings
+
+
+def manifest_configuration(settings):
+    """Recover effective settings of manifests written before threshold separation."""
+    required = set(DEFAULTS) - {"threads", "java_heap_mb", "assembly_min_baseq", "filter_min_allele_fraction"}
+    if not isinstance(settings, dict) or required - set(settings):
+        raise ValueError("Saved calling manifest is missing scientific settings")
+    if not {"filter_min_allele_fraction", "discovery_vaf"} & set(settings):
+        raise ValueError("Saved calling manifest is missing its allele-fraction filter setting")
+    historical = dict(settings)
+    if "assembly_min_baseq" not in historical:
+        historical["assembly_min_baseq"] = historical["min_baseq"]
+    return configuration(historical)
 
 
 def dump(path, value):
@@ -152,15 +173,19 @@ def alignment_and_calls(runner, sequence, r1, r2, sample, stage, nuclear_depth):
         start, end = ((CONTROL_END + 1, CONTROL_START - 1) if not rotation else
                       (CONTROL_START - rotation, len(sequence) + CONTROL_END - rotation))
         interval = f"{cfg['contig']}:{start}-{end}"
+        # GATK splits reads at bases below this assembly threshold. Keeping it
+        # separate from final evidence BQ avoids discarding entire graph paths.
         runner.gatk(["Mutect2", "-R", fasta, "-I", bam, "-O", raw, "-L", interval, "--mitochondria-mode", "true",
                      "--max-reads-per-alignment-start", "0", "--max-mnp-distance", "0",
-                     "--minimum-mapping-quality", cfg["min_mapq"], "--min-base-quality-score", cfg["min_baseq"],
+                     "--minimum-mapping-quality", cfg["min_mapq"], "--min-base-quality-score", cfg["assembly_min_baseq"],
                      "--native-pair-hmm-threads", cfg["threads"], "--f1r2-tar-gz", f1r2],
                     stage + "_" + orientation + "_mutect2")
         runner.gatk(["LearnReadOrientationModel", "-I", f1r2, "-O", priors], stage + "_" + orientation + "_orientation")
+        # Candidate artifact filtering uses GATK's likelihood-derived AF;
+        # final quantitative/reporting thresholds use separately counted fragments.
         runner.gatk(["FilterMutectCalls", "-R", fasta, "-V", raw, "-O", filtered, "--stats", str(raw) + ".stats",
                      "--mitochondria-mode", "true", "--max-alt-allele-count", "4",
-                     "--min-allele-fraction", cfg["discovery_vaf"], "--ob-priors", priors],
+                     "--min-allele-fraction", cfg["filter_min_allele_fraction"], "--ob-priors", priors],
                     stage + "_" + orientation + "_filter")
         # GATK >=4.1.7 moved this option out of FilterMutectCalls.
         runner.gatk(["NuMTFilterTool", "-R", fasta, "-V", filtered, "-O", final,
@@ -310,7 +335,8 @@ def family_diagnostics(rows, people, minimum_depth):
 
 
 def prepare_family(args):
-    cfg = configuration(json.loads(args.settings_json))
+    requested = json.loads(args.settings_json)
+    cfg = configuration(requested)
     people = read_pedigree(args.ped, args.family)
     manifests = {}
     candidates = []
@@ -323,12 +349,19 @@ def prepare_family(args):
         sample = record["sample"]
         if sample in manifests or sample not in people.values():
             raise ValueError("Sample directories must match each trio member exactly once")
-        if record["settings"] != cfg:
-            # Thread/command prefixes affect execution, not allele coordinates; all
-            # scientific and reference settings must still agree for a family.
-            scientific = set(DEFAULTS) - {"threads", "java_heap_mb"}
-            if any(record["settings"][k] != cfg[k] for k in scientific):
-                raise ValueError("Family calling settings disagree")
+        observed = manifest_configuration(record["settings"])
+        if not manifests:
+            # Family counting may consume historical calls without silently
+            # reinterpreting their assembly or caller-AF thresholds as new defaults.
+            if "assembly_min_baseq" not in requested:
+                cfg["assembly_min_baseq"] = observed["assembly_min_baseq"]
+            if not {"filter_min_allele_fraction", "discovery_vaf"} & set(requested):
+                cfg["filter_min_allele_fraction"] = observed["filter_min_allele_fraction"]
+        # Thread/command prefixes affect execution, not allele coordinates; all
+        # effective scientific and reference settings must agree for a family.
+        scientific = set(DEFAULTS) - {"threads", "java_heap_mb"}
+        if any(observed[k] != cfg[k] for k in scientific):
+            raise ValueError("Family calling settings disagree")
         with pysam.FastaFile(record["reference"]) as reference:
             sequence = reference.fetch(cfg["contig"])
         validate_rcrs(sequence)

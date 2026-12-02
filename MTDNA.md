@@ -42,6 +42,10 @@ The per-sample stage:
    shifted coordinates returned to rCRS and source calls retained. The caller
    learns read-orientation artifact priors and applies the separate GATK
    `NuMTFilterTool` with the estimated autosomal coverage.
+   Assembly uses `assembly_min_baseq: 10`; final fragment counts and coverage QC
+   use the separate `min_baseq: 30`. Caller-quality filtering uses
+   `filter_min_allele_fraction: 0`, with NUMT, strand and orientation filters
+   still applied. Quantitative biological tiers are applied downstream.
 3. By default builds a sample reference from passing near-homoplasmic SNVs and
    repeats alignment/calling on that sequence and its rotation. This reference
    keeps the rCRS length and coordinates. Indels are **not** inserted into the
@@ -82,10 +86,11 @@ mtdna:
     java_heap_mb: 3000
     min_mapq: 20
     min_baseq: 30
+    assembly_min_baseq: 10
     autosomal_windows: 10
     autosomal_window_size: 1000
     self_reference: true
-    discovery_vaf: 0.005
+    filter_min_allele_fraction: 0
   mem_mb: 6000
   runtime_minutes: 240
 ```
@@ -96,6 +101,38 @@ requires `shift: 8000`. Snakemake's effective thread count,
 including any reduction by `--cores`, is passed to the caller. The Java heap must
 be smaller than the rule memory allocation. Resource defaults are 6,000 MB and
 240 minutes in BAM mode, versus 2,000 MB and 60 minutes in evidence mode.
+
+The two base-quality settings have different purposes. `assembly_min_baseq`
+controls Mutect2's `--min-base-quality-score`, including the bases available for
+local assembly; its default 10 matches the pinned GATK 4.3.0.0
+[assembly argument](https://github.com/broadinstitute/gatk/blob/4.3.0.0/src/main/java/org/broadinstitute/hellbender/tools/walkers/haplotypecaller/AssemblyBasedCallerArgumentCollection.java).
+`min_baseq` still controls extraction coverage estimates, final fragment evidence
+and QC. Both accept integers from 0 through 93. Keeping the assembly cutoff
+separate prevents a strict evidence-counting threshold from also restricting
+haplotype reconstruction.
+
+`filter_min_allele_fraction` is a hard cutoff on GATK's likelihood-derived
+`FORMAT/AF`, which can differ from the final fragment VAF. It accepts finite
+fractions from zero up to, but excluding, 0.95. Its default zero matches GATK's
+default and the initial filter in the pinned
+[mitochondrial workflow](https://github.com/broadinstitute/gatk/blob/4.3.0.0/scripts/mitochondria_m2_wdl/AlignAndCall.wdl).
+It does not change `mtdna.thresholds.discovery_vaf: 0.005`, the reportable or
+child-only thresholds, or the independent QC requirements. A caller-quality
+passing candidate below the final measured 0.5% tier remains below that tier.
+These settings distinguish stages of the method; they are not thresholds fitted
+to individual benchmark truth alleles, and do not establish a validated detection
+limit.
+
+Explicit `mtdna.calling.discovery_vaf` values remain supported as a deprecated
+alias for `filter_min_allele_fraction`, preserving their historical strict range
+`0 < value < 0.95` and their filtering value. If both names are supplied they
+must be valid and exactly equal; conflicting settings are rejected. New call
+manifests record the canonical name. Historical manifests are interpreted using
+their original effective assembly and AF settings when comparing family inputs.
+To reproduce the former calling defaults, explicitly set
+`assembly_min_baseq: 30` and `filter_min_allele_fraction: 0.005` in a new output
+directory. Existing baseline calls and benchmark reports retain their recorded
+settings and results; the changed defaults do not revise them retroactively.
 
 With a suitable Conda environment or container, run just this module with the
 `mtdna_all` target shown below. A complete strict-mode `containers.mtdna` image

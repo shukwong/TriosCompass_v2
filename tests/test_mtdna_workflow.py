@@ -140,8 +140,32 @@ class MtdnaWorkflowTests(unittest.TestCase):
         self.assertIn("--qc-jsons output/mtdna/qc/samples/dad.json", output)
         self.assertIn('"threads": 2', output)
         self.assertNotIn('"threads": 8', output)
+        self.assertIn('"assembly_min_baseq": 10', output)
+        self.assertIn('"min_baseq": 30', output)
+        self.assertIn('"filter_min_allele_fraction": 0', output)
+        self.assertNotIn('"discovery_vaf"', output)
         self.assertIn("mem_mb=6000", output)
         self.assertIn("runtime=240", output)
+
+    def test_bam_calling_thresholds_are_independent_of_biological_tiers(self):
+        self.enable_bam_mtdna(assembly_min_baseq=7, min_baseq=31,
+                              filter_min_allele_fraction=0.002)
+        self.config["mtdna"]["thresholds"] = {"discovery_vaf": 0.005, "reportable_vaf": 0.01}
+        _, output = self.dryrun(targets=("mtdna_all",))
+        for field in ('"assembly_min_baseq": 7', '"min_baseq": 31',
+                      '"filter_min_allele_fraction": 0.002'):
+            self.assertIn(field, output)
+        self.assertIn('--settings-json \'{"discovery_vaf": 0.005, "reportable_vaf": 0.01}\'', output)
+
+    def test_bam_calling_preserves_explicit_legacy_af_and_normalizes_equal_aliases(self):
+        for calling in ({"discovery_vaf": 0.005},
+                        {"discovery_vaf": 0.005, "filter_min_allele_fraction": 0.005}):
+            with self.subTest(calling=calling):
+                self.enable_bam_mtdna(**calling)
+                _, output = self.dryrun(targets=("mtdna_all",))
+                self.assertIn('"filter_min_allele_fraction": 0.005', output)
+                self.assertNotIn('"discovery_vaf"', output)
+                self.assertIn('"min_baseq": 30', output)
 
     def test_bam_mode_honors_effective_read_group_replaced_bams(self):
         self.enable_bam_mtdna()
@@ -181,8 +205,14 @@ class MtdnaWorkflowTests(unittest.TestCase):
             ({"java_heap_mb": 256}, "java_heap_mb must be at least 512"),
             ({"min_mapq": -1}, "min_mapq must be an integer"),
             ({"min_baseq": 94}, "quality thresholds are out of range"),
+            ({"assembly_min_baseq": True}, "assembly_min_baseq must be an integer"),
+            ({"assembly_min_baseq": 94}, "quality thresholds are out of range"),
             ({"self_reference": "false"}, "self_reference must be true or false"),
             ({"discovery_vaf": float("nan")}, "discovery_vaf must be a finite fraction"),
+            ({"discovery_vaf": 0}, "discovery_vaf must be a finite fraction"),
+            ({"filter_min_allele_fraction": -0.001}, "filter_min_allele_fraction must be a finite fraction"),
+            ({"filter_min_allele_fraction": float("nan")}, "filter_min_allele_fraction must be a finite fraction"),
+            ({"discovery_vaf": 0.005, "filter_min_allele_fraction": 0}, "discovery_vaf conflicts with filter_min_allele_fraction"),
             ({"java_heap_mb": 6000}, "java_heap_mb must be less than"),
             ({"commands": {"python": ["python"]}}, "commands must map supported"),
             ({"commands": {"gatk": "gatk"}}, "commands.gatk must be a nonempty argv list"),

@@ -43,31 +43,41 @@ if not isinstance(_mtdna_calling, dict):
     raise ValueError("mtdna.calling must be a configuration mapping")
 _mtdna_calling_defaults = {
     "contig": "chrM", "shift": 8000, "threads": 2, "java_heap_mb": 3000,
-    "min_mapq": 20, "min_baseq": 30, "autosomal_windows": 10,
-    "autosomal_window_size": 1000, "self_reference": True, "discovery_vaf": 0.005,
+    "min_mapq": 20, "min_baseq": 30, "assembly_min_baseq": 10, "autosomal_windows": 10,
+    "autosomal_window_size": 1000, "self_reference": True, "filter_min_allele_fraction": 0,
 }
 _mtdna_command_defaults = {name: [name] for name in ("bwa", "samtools", "bcftools", "gatk")}
-if set(_mtdna_calling) - set(_mtdna_calling_defaults) - {"commands"}:
-    raise ValueError("Unknown mtdna.calling options: " + ", ".join(sorted(set(_mtdna_calling) - set(_mtdna_calling_defaults) - {"commands"})))
+if set(_mtdna_calling) - set(_mtdna_calling_defaults) - {"commands", "discovery_vaf"}:
+    raise ValueError("Unknown mtdna.calling options: " + ", ".join(sorted(set(_mtdna_calling) - set(_mtdna_calling_defaults) - {"commands", "discovery_vaf"})))
+_mtdna_calling = dict(_mtdna_calling)
+_mtdna_vaf = _mtdna_calling.get("filter_min_allele_fraction", _mtdna_calling_defaults["filter_min_allele_fraction"])
+if isinstance(_mtdna_vaf, bool) or not isinstance(_mtdna_vaf, (int, float)) or not math.isfinite(_mtdna_vaf) or not 0 <= _mtdna_vaf < 0.95:
+    raise ValueError("mtdna.calling.filter_min_allele_fraction must be a finite fraction >= zero and < 0.95")
+if "discovery_vaf" in _mtdna_calling:
+    # Preserve explicitly configured legacy caller filtering, independently of
+    # the biological discovery tier in mtdna.thresholds.
+    _mtdna_legacy_vaf = _mtdna_calling.pop("discovery_vaf")
+    if isinstance(_mtdna_legacy_vaf, bool) or not isinstance(_mtdna_legacy_vaf, (int, float)) or not math.isfinite(_mtdna_legacy_vaf) or not 0 < _mtdna_legacy_vaf < 0.95:
+        raise ValueError("mtdna.calling.discovery_vaf must be a finite fraction between zero and 0.95")
+    if "filter_min_allele_fraction" in _mtdna_calling and _mtdna_vaf != _mtdna_legacy_vaf:
+        raise ValueError("mtdna.calling.discovery_vaf conflicts with filter_min_allele_fraction")
+    _mtdna_calling["filter_min_allele_fraction"] = _mtdna_legacy_vaf
 _mtdna_calling = dict(_mtdna_calling_defaults, **_mtdna_calling)
 if _mtdna_calling["contig"] not in ("chrM", "MT"):
     raise ValueError("mtdna.calling.contig must be chrM or MT")
-for _mtdna_key in ("shift", "threads", "java_heap_mb", "autosomal_windows", "autosomal_window_size", "min_mapq", "min_baseq"):
+for _mtdna_key in ("shift", "threads", "java_heap_mb", "autosomal_windows", "autosomal_window_size", "min_mapq", "min_baseq", "assembly_min_baseq"):
     _mtdna_value = _mtdna_calling[_mtdna_key]
-    _mtdna_minimum = 0 if _mtdna_key in ("min_mapq", "min_baseq") else 1
+    _mtdna_minimum = 0 if _mtdna_key in ("min_mapq", "min_baseq", "assembly_min_baseq") else 1
     if isinstance(_mtdna_value, bool) or not isinstance(_mtdna_value, int) or _mtdna_value < _mtdna_minimum:
         raise ValueError("mtdna.calling." + _mtdna_key + " must be an integer >= " + str(_mtdna_minimum))
 if _mtdna_calling["shift"] != 8000:
     raise ValueError("mtdna.calling.shift must be 8000 for the implemented control-region split")
 if _mtdna_calling["java_heap_mb"] < 512:
     raise ValueError("mtdna.calling.java_heap_mb must be at least 512")
-if _mtdna_calling["min_mapq"] > 255 or _mtdna_calling["min_baseq"] > 93:
+if _mtdna_calling["min_mapq"] > 255 or _mtdna_calling["min_baseq"] > 93 or _mtdna_calling["assembly_min_baseq"] > 93:
     raise ValueError("mtdna.calling mapping/base quality thresholds are out of range")
 if not isinstance(_mtdna_calling["self_reference"], bool):
     raise ValueError("mtdna.calling.self_reference must be true or false")
-_mtdna_vaf = _mtdna_calling["discovery_vaf"]
-if isinstance(_mtdna_vaf, bool) or not isinstance(_mtdna_vaf, (int, float)) or not math.isfinite(_mtdna_vaf) or not 0 < _mtdna_vaf < 0.95:
-    raise ValueError("mtdna.calling.discovery_vaf must be a finite fraction between zero and 0.95")
 _mtdna_commands = _mtdna_calling.get("commands", {})
 if not isinstance(_mtdna_commands, dict) or set(_mtdna_commands) - set(_mtdna_command_defaults):
     raise ValueError("mtdna.calling.commands must map supported tool names to argv lists")

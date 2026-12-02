@@ -46,6 +46,58 @@ class ConfigurationAndCommandTests(unittest.TestCase):
         self.assertEqual(cfg['min_mapq'], 20)
         self.assertEqual(cfg['min_baseq'], 30)
 
+    def test_assembly_and_fragment_base_quality_settings_are_independent(self):
+        cfg = call.configuration({})
+        self.assertEqual(cfg['assembly_min_baseq'], 10)
+        self.assertEqual(cfg['min_baseq'], 30)
+        self.assertEqual(cfg['filter_min_allele_fraction'], 0.0)
+        self.assertNotIn('discovery_vaf', cfg)
+        cfg = call.configuration(dict(assembly_min_baseq=15, min_baseq=35,
+                                      filter_min_allele_fraction=.002))
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = call.Runner(tmp, cfg)
+            commands = []
+            with mock.patch.object(runner, 'run', side_effect=lambda tool,args,label,stdout=None:
+                                   commands.append((tool,list(map(str,args))))):
+                call.alignment_and_calls(runner, 'A'*16569, 'R1', 'R2', 'S', 'first', 60)
+        mutect = [args for tool,args in commands if 'Mutect2' in args]
+        filters = [args for tool,args in commands if 'FilterMutectCalls' in args]
+        self.assertEqual(len(mutect), 2)
+        for args in mutect:
+            self.assertEqual(args[args.index('--min-base-quality-score')+1], '15')
+            self.assertEqual(args[args.index('--minimum-mapping-quality')+1], '20')
+        for args in filters:
+            self.assertEqual(float(args[args.index('--min-allele-fraction')+1]), .002)
+        self.assertEqual(cfg['min_baseq'], 35)
+
+    def test_new_filter_and_assembly_settings_validate_ranges_and_types(self):
+        cases = [dict(assembly_min_baseq=-1), dict(assembly_min_baseq=94),
+                 dict(assembly_min_baseq=True), dict(assembly_min_baseq=10.5),
+                 dict(filter_min_allele_fraction=-.001), dict(filter_min_allele_fraction=.95),
+                 dict(filter_min_allele_fraction=True), dict(filter_min_allele_fraction='0'),
+                 dict(filter_min_allele_fraction=float('nan')),
+                 dict(filter_min_allele_fraction=float('inf'))]
+        for settings in cases:
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                call.configuration(settings)
+        for bq in [0, 93]:
+            self.assertEqual(call.configuration(dict(assembly_min_baseq=bq))['assembly_min_baseq'], bq)
+        for af in [0, .949]:
+            self.assertEqual(call.configuration(dict(filter_min_allele_fraction=af))['filter_min_allele_fraction'], af)
+
+    def test_legacy_filter_alias_normalizes_without_silently_overriding(self):
+        cfg = call.configuration(dict(discovery_vaf=.005))
+        self.assertEqual(cfg['filter_min_allele_fraction'], .005)
+        self.assertNotIn('discovery_vaf', cfg)
+        matching = call.configuration(dict(discovery_vaf=.005, filter_min_allele_fraction=.005))
+        self.assertEqual(matching, cfg)
+        for settings in [dict(discovery_vaf=.005, filter_min_allele_fraction=0),
+                         dict(discovery_vaf=.005, filter_min_allele_fraction=.01),
+                         dict(discovery_vaf=0, filter_min_allele_fraction=0),
+                         dict(discovery_vaf=True), dict(discovery_vaf='0.005')]:
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                call.configuration(settings)
+
     def test_runner_preserves_argv_boundaries_and_records_failures(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -98,7 +150,7 @@ class ConfigurationAndCommandTests(unittest.TestCase):
             self.assertEqual(len(numts), 2)
             for args in mutects:
                 for flag, value in (('--mitochondria-mode','true'),('--minimum-mapping-quality','20'),
-                                    ('--min-base-quality-score','30'),('--native-pair-hmm-threads','2'),
+                                    ('--min-base-quality-score','10'),('--native-pair-hmm-threads','2'),
                                     ('--max-reads-per-alignment-start','0'),('--max-mnp-distance','0')):
                     self.assertEqual(args[args.index(flag)+1], value)
                 self.assertIn('--f1r2-tar-gz', args)
@@ -114,7 +166,7 @@ class ConfigurationAndCommandTests(unittest.TestCase):
             self.assertFalse(owned_positions[0] & owned_positions[1])
             self.assertEqual(owned_positions[0] | owned_positions[1], set(range(1, 16570)))
             for args in filters:
-                self.assertEqual(args[args.index('--min-allele-fraction')+1], '0.005')
+                self.assertEqual(float(args[args.index('--min-allele-fraction')+1]), 0.0)
                 self.assertIn('--ob-priors', args)
                 self.assertNotIn('--autosomal-coverage', args)
             for args in numts:
@@ -245,6 +297,23 @@ class LifecycleAndFamilyTests(unittest.TestCase):
         self.assertIn('indel coordinate edits',result['limitations'][0])
         self.assertEqual(json.loads((self.output/'call.json').read_text())['status'],'complete')
 
+    def test_lifecycle_keeps_original_depth_filter_separate_from_assembly(self):
+        self.args.settings_json = json.dumps(dict(assembly_min_baseq=10, min_baseq=35))
+        extraction = dict(qc=dict(autosomal_median_depth=60,mt_mean_depth=3000),paths=dict(r1='R1',r2='R2'))
+        products = {o:dict(reference='ref',bam='bam',vcf='vcf',rotation=shift)
+                    for o,shift in [('standard',0),('shifted',8000)]}
+        with mock.patch.object(call,'validate_rcrs',return_value='synthetic'), \
+                mock.patch.object(call,'prepare_reads',return_value=extraction) as prepare, \
+                mock.patch.object(call,'alignment_and_calls',return_value=products) as align, \
+                mock.patch.object(call,'stage_candidates',return_value=([candidate()],[])), \
+                mock.patch.object(call.Runner,'run'):
+            result = call.call_sample(self.args)
+        self.assertEqual(prepare.call_args.kwargs['min_baseq'], 35)
+        self.assertEqual(align.call_args.args[0].settings['assembly_min_baseq'], 10)
+        self.assertEqual(result['settings']['min_baseq'], 35)
+        self.assertEqual(result['settings']['assembly_min_baseq'], 10)
+        self.assertEqual(result['settings']['filter_min_allele_fraction'], 0.0)
+
     def family_fixture(self):
         ped=self.root/'F.ped'
         ped.write_text('F C D M 1 2\nF D 0 0 1 1\nF M 0 0 2 1\n')
@@ -291,6 +360,125 @@ class LifecycleAndFamilyTests(unittest.TestCase):
             records=list(variants)
         self.assertEqual(len(records),1)
         self.assertEqual(set(records[0].filter),set())
+
+    def make_family_legacy(self, args):
+        for directory in args.sample_dirs:
+            path = Path(directory)/'call.json'
+            record = json.loads(path.read_text())
+            record['settings'].pop('assembly_min_baseq', None)
+            record['settings'].pop('filter_min_allele_fraction', None)
+            record['settings']['discovery_vaf'] = .005
+            path.write_text(json.dumps(record))
+
+    def test_legacy_family_inherits_historical_assembly_and_filter_settings(self):
+        args = self.family_fixture()
+        self.make_family_legacy(args)
+        with mock.patch.object(call,'validate_rcrs',return_value='synthetic'), \
+                mock.patch.object(call,'count_sample_candidates',side_effect=self.fake_counts) as counts:
+            result = call.prepare_family(args)
+        self.assertEqual(result['settings']['assembly_min_baseq'], 30)
+        self.assertEqual(result['settings']['filter_min_allele_fraction'], .005)
+        self.assertEqual(result['settings']['min_baseq'], 30)
+        self.assertNotIn('discovery_vaf', result['settings'])
+        self.assertEqual(counts.call_count, 3)
+        self.assertTrue(all(c.kwargs['min_baseq'] == 30 for c in counts.call_args_list))
+
+    def test_legacy_and_explicit_equivalent_family_settings_can_mix(self):
+        args = self.family_fixture()
+        self.make_family_legacy(args)
+        path = Path(args.sample_dirs[1])/'call.json'
+        record = json.loads(path.read_text())
+        record['settings'] = call.configuration(dict(assembly_min_baseq=30,filter_min_allele_fraction=.005))
+        path.write_text(json.dumps(record))
+        args.settings_json = json.dumps(dict(assembly_min_baseq=30,filter_min_allele_fraction=.005))
+        with mock.patch.object(call,'validate_rcrs',return_value='synthetic'), \
+                mock.patch.object(call,'count_sample_candidates',side_effect=self.fake_counts):
+            result = call.prepare_family(args)
+        self.assertEqual(result['evidence_rows'], 3)
+        self.assertEqual(result['settings']['assembly_min_baseq'], 30)
+
+    def test_family_rejects_mixed_historical_and_new_scientific_settings(self):
+        args = self.family_fixture()
+        self.make_family_legacy(args)
+        path = Path(args.sample_dirs[1])/'call.json'
+        original = json.loads(path.read_text())
+        for field,value in [('assembly_min_baseq',10),('filter_min_allele_fraction',0)]:
+            record = copy.deepcopy(original)
+            record['settings'] = call.configuration(dict(assembly_min_baseq=30,filter_min_allele_fraction=.005))
+            record['settings'][field] = value
+            path.write_text(json.dumps(record))
+            with self.subTest(field=field), \
+                    mock.patch.object(call,'validate_rcrs',return_value='synthetic'), \
+                    mock.patch.object(call,'count_sample_candidates') as counts:
+                with self.assertRaisesRegex(ValueError,'settings disagree'):
+                    call.prepare_family(args)
+                counts.assert_not_called()
+        self.assertFalse(Path(args.output_prefix+'.counts.tsv').exists())
+
+    def test_explicit_family_settings_cannot_reinterpret_legacy_calls(self):
+        args = self.family_fixture()
+        self.make_family_legacy(args)
+        for settings in [dict(assembly_min_baseq=10),dict(filter_min_allele_fraction=0)]:
+            args.settings_json = json.dumps(settings)
+            with self.subTest(settings=settings), \
+                    mock.patch.object(call,'validate_rcrs',return_value='synthetic'), \
+                    mock.patch.object(call,'count_sample_candidates') as counts:
+                with self.assertRaisesRegex(ValueError,'settings disagree'):
+                    call.prepare_family(args)
+                counts.assert_not_called()
+
+    def test_family_rejects_each_missing_saved_scientific_setting(self):
+        args = self.family_fixture()
+        required = ['contig', 'shift', 'min_mapq', 'min_baseq',
+                    'autosomal_windows', 'autosomal_window_size', 'self_reference']
+        # Check both the first manifest (which supplies historical defaults) and
+        # a later member; neither may silently acquire a missing scientific value.
+        for directory in args.sample_dirs[:2]:
+            path = Path(directory)/'call.json'
+            original = json.loads(path.read_text())
+            for field in required:
+                record = copy.deepcopy(original)
+                record['settings'].pop(field)
+                path.write_text(json.dumps(record))
+                with self.subTest(sample=record['sample'],missing=field), \
+                        mock.patch.object(call,'validate_rcrs',return_value='synthetic'), \
+                        mock.patch.object(call,'count_sample_candidates') as counts:
+                    with self.assertRaisesRegex(ValueError,'missing scientific settings'):
+                        call.prepare_family(args)
+                    counts.assert_not_called()
+            path.write_text(json.dumps(original))
+        self.assertFalse(Path(args.output_prefix+'.counts.tsv').exists())
+
+    def test_family_rejects_manifest_without_either_allele_fraction_setting(self):
+        args = self.family_fixture()
+        for directory in args.sample_dirs[:2]:
+            path = Path(directory)/'call.json'
+            original = json.loads(path.read_text())
+            record = copy.deepcopy(original)
+            record['settings'].pop('filter_min_allele_fraction',None)
+            record['settings'].pop('discovery_vaf',None)
+            path.write_text(json.dumps(record))
+            with self.subTest(sample=record['sample']), \
+                    mock.patch.object(call,'validate_rcrs',return_value='synthetic'), \
+                    mock.patch.object(call,'count_sample_candidates') as counts:
+                with self.assertRaisesRegex(ValueError,'missing its allele-fraction filter setting'):
+                    call.prepare_family(args)
+                counts.assert_not_called()
+            path.write_text(json.dumps(original))
+        self.assertFalse(Path(args.output_prefix+'.counts.tsv').exists())
+
+    def test_family_evidence_uses_evidence_quality_not_assembly_quality(self):
+        args = self.family_fixture()
+        for directory in args.sample_dirs:
+            path = Path(directory)/'call.json'
+            record = json.loads(path.read_text());record['settings']['min_baseq']=35
+            path.write_text(json.dumps(record))
+        args.settings_json=json.dumps(dict(min_baseq=35))
+        with mock.patch.object(call,'validate_rcrs',return_value='synthetic'), \
+                mock.patch.object(call,'count_sample_candidates',side_effect=self.fake_counts) as counts:
+            result=call.prepare_family(args)
+        self.assertEqual(result['settings']['assembly_min_baseq'],10)
+        self.assertTrue(all(c.kwargs['min_baseq']==35 for c in counts.call_args_list))
 
     def test_family_rejects_incomplete_duplicate_and_inconsistent_samples(self):
         args=self.family_fixture()
