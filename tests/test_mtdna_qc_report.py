@@ -161,6 +161,39 @@ class QcReportTests(unittest.TestCase):
             REPORT.build_report([qc], [], self.root / 'invalid')
         self.assertFalse((self.root / 'invalid.html').exists())
 
+    def test_quality_comparison_reports_denominator_bias_without_relabeling(self):
+        qc = self.qc()
+        path = qc.with_suffix('.variants.tsv')
+        row = dict(pos=12406, ref='G', alt='A', evidence_method='fragment_snv',
+                   source_caller_filters='NO_SINGLETON_CALL', min_baseq=30,
+                   comparison_min_baseq=20, depth=100, comparison_depth=1000,
+                   ref_forward=1, ref_reverse=89, alt_forward=5, alt_reverse=5,
+                   comparison_ref_forward=490, comparison_ref_reverse=490,
+                   comparison_alt_forward=10, comparison_alt_reverse=10)
+        with path.open('w') as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(row), delimiter='\t')
+            writer.writeheader(); writer.writerow(row)
+        text = REPORT.quality_sensitivity_html(path)
+        self.assertIn('2.000% → 10.000%', text)
+        self.assertIn('NO_SINGLETON_CALL', text)
+        self.assertIn('20 → 30', text)
+        self.assertIn('Caller filters and reporting thresholds are unchanged', text)
+        self.assertIn('Support ratios in the download may therefore exceed one', text)
+        self.assertNotIn('PASS', text)
+        # Reject corrupt diagnostic input before producing a completed report.
+        row['comparison_depth'] = float('nan')
+        with path.open('w') as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(row), delimiter='\t')
+            writer.writeheader(); writer.writerow(row)
+        with self.assertRaisesRegex(ValueError, 'Invalid base-quality comparison'):
+            REPORT.build_report([qc], [], self.root / 'corrupt_quality')
+        self.assertFalse((self.root / 'corrupt_quality.html').exists())
+
+    def test_historical_quality_comparison_is_unmeasured(self):
+        path = self.root / 'old.variants.tsv'
+        path.write_text('pos\tref\talt\n73\tA\tG\n')
+        self.assertIn('not measured', REPORT.quality_sensitivity_html(path))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -29,13 +29,19 @@ EXTERNAL_ASSESSMENTS = ('contamination_mt', 'contamination_nuclear', 'identity',
                         'numt_review', 'background_model', 'recurrence_review',
                         'replicate_reproducibility', 'empirical_callability')
 COVERAGE_COLUMNS = ('pos', 'ref', 'alignment', 'usable_base', 'fragment_depth', 'read_depth')
+QUALITY_COMPARISON_COLUMNS = ('min_baseq', 'comparison_min_baseq', 'comparison_depth',
+    'comparison_ref_forward', 'comparison_ref_reverse', 'comparison_alt_forward',
+    'comparison_alt_reverse', 'comparison_vaf', 'comparison_overlap_disagreements',
+    'comparison_ambiguous_fragments', 'alt_support_ratio', 'ref_support_ratio',
+    'alt_forward_support_ratio', 'alt_reverse_support_ratio',
+    'ref_forward_support_ratio', 'ref_reverse_support_ratio', 'vaf_delta')
 VARIANT_COLUMNS = ('sample', 'chrom', 'pos', 'ref', 'alt', 'alignment', 'evidence_method',
     'depth', 'ref_forward', 'ref_reverse', 'alt_forward', 'alt_reverse', 'vaf',
     'overlap_disagreements', 'ambiguous_fragments', 'strand_fisher_pvalue',
     'ref_mean_mapq', 'alt_mean_mapq', 'ref_mean_baseq', 'alt_mean_baseq',
     'ref_mean_read_position', 'alt_mean_read_position', 'ref_mean_distance_to_read_end',
     'alt_mean_distance_to_read_end', 'ref_soft_clipped_fraction', 'alt_soft_clipped_fraction',
-    'alt_f1r2', 'alt_f2r1', 'source_caller_filters', 'numt_status')
+    'alt_f1r2', 'alt_f2r1', 'source_caller_filters', 'numt_status') + QUALITY_COMPARISON_COLUMNS
 
 
 def snapshot(path, full=False):
@@ -278,11 +284,22 @@ def variant_metrics(bam, record, sample, rotation, min_mapq, min_baseq):
     indel = len(ref) > 1 or len(alt) != len(ref)
     if pos + len(ref) - 1 > RCRS_LENGTH:
         raise ValueError('Candidate crosses alignment origin')
-    fragments = {}
+    comparison_min_baseq = min(20, min_baseq)
+    fragments, comparison_fragments = {}, {}
     for read in bam.fetch(record['chrom'], pos - 1, pos - 1 + len(ref)):
         if not _read_usable(read, min_mapq):
             continue
         obs = _observation(read, pos - 1, pos - 1 + len(ref), min_baseq, indel)
+        # Final-eligible observations also satisfy the comparator. For rejected
+        # observations, re-evaluate the complete allele including indel flanks.
+        # Resolve mates independently: fragment sets need not be nested when a
+        # lower-quality disagreeing mate is admitted at the comparator cutoff.
+        comparison_obs = obs
+        if obs is None and comparison_min_baseq != min_baseq:
+            comparison_obs = _observation(read, pos - 1, pos - 1 + len(ref), comparison_min_baseq, indel)
+        key = (read.get_tag('RG') if read.has_tag('RG') else '', read.query_name)
+        if comparison_obs is not None:
+            comparison_fragments.setdefault(key, []).append(comparison_obs)
         if obs is None:
             continue
         q = _query_position(read, pos - 1)
@@ -296,7 +313,6 @@ def variant_metrics(bam, record, sample, rotation, min_mapq, min_baseq):
         orientation = 'f1r2' if read.is_read1 != read.is_reverse else 'f2r1'
         metadata = dict(mapq=read.mapping_quality, baseq=obs[1], read_position=normalized,
                         distance_to_read_end=distance, soft_clipped_fraction=int(clipped), orientation=orientation)
-        key = (read.get_tag('RG') if read.has_tag('RG') else '', read.query_name)
         fragments.setdefault(key, []).append((obs, metadata))
     out = dict(sample=sample, chrom=record['chrom'], pos=record['pos'], ref=ref, alt=alt,
         alignment='shifted' if rotation else 'standard', evidence_method='cigar_span_exploratory' if indel else 'fragment_snv',
@@ -332,6 +348,30 @@ def variant_metrics(bam, record, sample, rotation, min_mapq, min_baseq):
     final = [source for source in own if source.get('stage') == 'self']
     own = final or own
     out['source_caller_filters'] = ';'.join(sorted({f for source in own for f in source.get('filters', ['UNKNOWN'])})) if own else 'NO_SINGLETON_CALL'
+    comparison = dict(depth=0, ref_forward=0, ref_reverse=0, alt_forward=0, alt_reverse=0,
+                      overlap_disagreements=0, ambiguous_fragments=0)
+    for observations in comparison_fragments.values():
+        if len({obs[3] for obs in observations}) != len(observations):
+            comparison['ambiguous_fragments'] += 1
+            continue
+        if len({obs[0] for obs in observations}) != 1:
+            comparison['overlap_disagreements'] += 1
+            continue
+        obs = min(observations, key=lambda obs: (-obs[1], obs[3]))
+        comparison['depth'] += 1
+        allele = 'ref' if obs[0] == ref else ('alt' if obs[0] == alt else None)
+        if allele:
+            comparison[allele + ('_reverse' if obs[2] else '_forward')] += 1
+    comparison_alt = comparison['alt_forward'] + comparison['alt_reverse']
+    comparison_ref = comparison['ref_forward'] + comparison['ref_reverse']
+    comparison['vaf'] = _mean(comparison_alt, comparison['depth'])
+    out.update({'comparison_' + key: value for key, value in comparison.items()})
+    out.update(min_baseq=min_baseq, comparison_min_baseq=comparison_min_baseq,
+               alt_support_ratio=_mean(alt_count, comparison_alt),
+               ref_support_ratio=_mean(ref_count, comparison_ref),
+               vaf_delta=out['vaf'] - comparison['vaf'] if out['vaf'] is not None and comparison['vaf'] is not None else None)
+    for key in ('alt_forward', 'alt_reverse', 'ref_forward', 'ref_reverse'):
+        out[key + '_support_ratio'] = _mean(out[key], comparison[key])
     return out
 
 
@@ -428,15 +468,22 @@ def compute_qc(manifest, output_prefix, candidates_json=None):
                      overlap=dict(overlap), retained_pair_fraction_denominator='2 * emitted_pairs / original chrM alignment records',
                      overlap_fraction_denominator='Overlapping eligible base-observation incorporation events; duplicated primary records can contribute multiple events'),
         variant_qc=dict(rows=len(variants), path=str(outputs['variants']),
-                        method='Representative fragment observation: highest minimum BQ, tie read1; strand and quality summaries are descriptive, not calibrated filters'),
+                        method='Representative fragment observation: highest minimum BQ, tie read1; strand and quality summaries are descriptive, not calibrated filters',
+                        quality_comparison=dict(min_baseq=min_baseq, comparison_min_baseq=min(20, min_baseq),
+                            method='Same alignments, MQ, flags, allele coordinates and mate rules; independent fragment resolution at each BQ threshold. Final counts and caller filters are unchanged.',
+                            support_ratio='Final / comparison fragment counts; null for zero denominator. Fragment sets are not nested because mate disagreements and duplicate-mate ambiguity can resolve at higher BQ; ratios may exceed one.',
+                            vaf_delta='Final VAF minus comparison VAF, in fraction units; null if either depth is zero.',
+                            interpretation='Descriptive quality sensitivity of observed support; not an artifact filter, validated callability or proof of biological origin.')),
         external_assessments={name: 'UNKNOWN' for name in EXTERNAL_ASSESSMENTS},
         provenance=dict(inputs=provenance, script=snapshot(__file__, True), min_mapq=min_mapq, min_baseq=min_baseq,
+                        comparison_min_baseq=min(20, min_baseq),
                         elapsed_seconds=round(time.monotonic() - started, 3)),
         outputs={key: str(path) for key, path in outputs.items()},
         limitations=['Technical QC metrics do not mark sample/allele biological assessments PASS.',
                      'Original read-based coverage/mtCN and final fragment-based coverage use different counting units.',
                      'Depth-only binomial support is not validated callability or a measured limit of detection.',
                      'Cell-line mtCN above a blood-cohort threshold is not itself a technical sequencing failure.',
+                     'Quality-comparison fragment sets are not nested; support ratios may exceed one and do not establish variant validity.',
                      'Indel evidence is exploratory CIGAR-span support, not assembly-based genotype confidence.'])
     for before in provenance:
         after = snapshot(before['path'], 'sha256' in before)

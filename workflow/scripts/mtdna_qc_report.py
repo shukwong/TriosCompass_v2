@@ -278,6 +278,72 @@ def nominal_support_html(details):
     return '<details><summary>Nominal depth-based support (not validated callability)</summary><p>' + escaped(coverage.get('nominal_support_assumptions', 'Independent fragments and no error model. Not a validated detection limit.')) + '</p>' + record_table(rows, [('vaf', 'Assumed VAF (fraction)'), ('min_alt_fragments', 'Minimum ALT fragments'), ('mean_probability', 'Mean sampling probability'), ('fraction_bases_probability_ge_95', 'Fraction of bases with probability ≥0.95')]) + '</details>'
 
 
+def quality_sensitivity_html(path):
+    """Describe measurement changes, without assigning an artifact/PASS label."""
+    unavailable = '<p>Base-quality comparison was not measured for this run.</p>'
+    if not Path(path).is_file():
+        return unavailable
+    with Path(path).open() as stream:
+        reader = csv.DictReader(stream, delimiter='\t')
+        if 'comparison_min_baseq' not in (reader.fieldnames or []):
+            return unavailable
+        numeric = ('min_baseq', 'comparison_min_baseq', 'depth', 'comparison_depth',
+                   'ref_forward', 'ref_reverse', 'alt_forward', 'alt_reverse',
+                   'comparison_ref_forward', 'comparison_ref_reverse',
+                   'comparison_alt_forward', 'comparison_alt_reverse')
+        required = set(numeric) | {'pos', 'ref', 'alt', 'evidence_method', 'source_caller_filters'}
+        if not required <= set(reader.fieldnames or []):
+            raise ValueError('Incomplete base-quality comparison columns: ' + str(path))
+        records = []
+        for row in reader:
+            values = {}
+            for key in numeric:
+                try:
+                    value = float(row[key])
+                except (TypeError, ValueError) as error:
+                    raise ValueError('Invalid base-quality comparison count: ' + key) from error
+                if not math.isfinite(value) or value < 0 or not value.is_integer():
+                    raise ValueError('Invalid base-quality comparison count: ' + key)
+                values[key] = int(value)
+            if values['comparison_min_baseq'] > values['min_baseq']:
+                raise ValueError('Comparison base quality exceeds the final threshold')
+            for prefix in ('', 'comparison_'):
+                support = sum(values[prefix + key] for key in ('ref_forward', 'ref_reverse', 'alt_forward', 'alt_reverse'))
+                if support > values[prefix + 'depth']:
+                    raise ValueError('Allele support exceeds comparison depth')
+            if row['evidence_method'] != 'fragment_snv':
+                continue
+            lower_alt = values['comparison_alt_forward'] + values['comparison_alt_reverse']
+            final_alt = values['alt_forward'] + values['alt_reverse']
+            lower_vaf = lower_alt / values['comparison_depth'] if values['comparison_depth'] else None
+            final_vaf = final_alt / values['depth'] if values['depth'] else None
+            delta = final_vaf - lower_vaf if lower_vaf is not None and final_vaf is not None else None
+            percent = lambda value: display(value, '%')
+            records.append(dict(allele=f"{row['pos']} {row['ref']}>{row['alt']}",
+                filters=row['source_caller_filters'],
+                baseqs=f"{values['comparison_min_baseq']} → {values['min_baseq']}",
+                alt_counts=f'{lower_alt:,} → {final_alt:,}',
+                alt_strands=f"{values['comparison_alt_forward']:,}/{values['comparison_alt_reverse']:,} → {values['alt_forward']:,}/{values['alt_reverse']:,}",
+                ref_strands=f"{values['comparison_ref_forward']:,}/{values['comparison_ref_reverse']:,} → {values['ref_forward']:,}/{values['ref_reverse']:,}",
+                vafs=percent(lower_vaf) + ' → ' + percent(final_vaf),
+                delta_pp=delta * 100 if delta is not None else None,
+                magnitude=abs(delta) if delta is not None else -1))
+    records.sort(key=lambda row: (-row['magnitude'], row['allele']))
+    return ('<h3>Effect of base-quality selection on allele fractions</h3>'
+            '<p>Showing up to 12 SNVs with the largest absolute change among ' + str(len(records)) +
+            ' measured SNVs. Each row compares the lower diagnostic cutoff with the configured final cutoff. '
+            'The full allele-support table contains all comparisons, including exploratory indels. '
+            'Caller filters and reporting thresholds are unchanged.</p>'
+            '<p>Unequal removal of reference and alternate observations can change the measured fraction or strand balance. '
+            'This is a measurement diagnostic, not an artifact classification or a validated detection limit. '
+            'Fragment sets need not be nested: a higher cutoff can resolve a mate disagreement or change the representative strand. '
+            'Support ratios in the download may therefore exceed one.</p>' +
+            record_table(records[:12], [('allele', 'Allele'), ('filters', 'Caller filters'),
+                ('baseqs', 'Base quality'), ('alt_counts', 'ALT fragments'),
+                ('alt_strands', 'ALT forward/reverse'), ('ref_strands', 'REF forward/reverse'),
+                ('vafs', 'Allele fraction'), ('delta_pp', 'Change (percentage points)')]))
+
+
 def render_html(rows, links, output_dir, benchmark=None):
     sections = [benchmark_html(benchmark, output_dir)]
     for group, title in [('coverage', 'Coverage and depth breadth'), ('library', 'Read and library measurements'), ('assessments', 'Independent assessments')]:
@@ -290,7 +356,7 @@ def render_html(rows, links, output_dir, benchmark=None):
         paths = [('QC JSON', source), ('Per-base fragment depth', data['coverage']), ('Allele support and bias', data['variants'])]
         anchors = ' · '.join('<a href="' + escaped(relative_link(path, output_dir)) + '">' + escaped(title) + '</a>' for title, path in paths if path.is_file())
         details = data['details']
-        sections.append('<details open><summary>' + escaped(label) + '</summary>' + coverage_svg(data['coverage']) + '<p>' + anchors + '</p>' + nominal_support_html(details) +
+        sections.append('<details open><summary>' + escaped(label) + '</summary>' + coverage_svg(data['coverage']) + '<p>' + anchors + '</p>' + quality_sensitivity_html(data['variants']) + nominal_support_html(details) +
                         '<details><summary>Measurement definitions and provenance</summary><pre>' + escaped(json.dumps(details, indent=2, allow_nan=False)) + '</pre></details></details>')
     return ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             '<title>TriosCompass mtDNA QC</title><style>body{font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1.5rem;max-width:1500px;color:#172238;background:#fafbfe}h1{margin-bottom:.4rem}h2{margin-top:2rem}p,li{line-height:1.5}a{color:#174b9f}.scroll{overflow-x:auto;background:white;border:1px solid #d4dce8;border-radius:6px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:right;padding:10px;border-bottom:1px solid #e3e8f0;white-space:nowrap}th:first-child{text-align:left;position:sticky;left:0;background:#f0f4fa}thead{background:#eaf0f8}details{margin-top:1rem;padding:1rem;background:white;border:1px solid #d4dce8;border-radius:6px}summary{cursor:pointer;font-weight:600}svg{width:100%;max-height:280px}svg text{font:12px system-ui;fill:#48576e}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}.notice{border-left:4px solid #b67a16;padding:.7rem 1rem;background:#fff8e9}</style>'

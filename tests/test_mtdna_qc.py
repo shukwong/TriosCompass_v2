@@ -143,6 +143,96 @@ class FragmentQCTests(unittest.TestCase):
         self.assertEqual(row['alt_f1r2'], 1)
         self.assertEqual(row['numt_status'], 'UNKNOWN')
 
+    def test_quality_comparison_exposes_allele_and_strand_biased_loss(self):
+        reads = [self.read('lowref' + str(i), quality=25) for i in range(10)]
+        reads += [self.read('highref' + str(i), reverse=True) for i in range(2)]
+        reads += [self.read('alt_forward', seq='G' * 30),
+                  self.read('alt_reverse', seq='G' * 30, reverse=True)]
+        candidate = dict(chrom='chrM', pos=1000, ref='A', alt='G', sources=[
+            dict(sample='S', stage='self', filters=['strand_bias'])])
+        with pysam.AlignmentFile(str(self.bam(reads)), 'rb') as bam:
+            observed_bam = mock.Mock(wraps=bam)
+            row = QC.variant_metrics(observed_bam, candidate, 'S', 0, 20, 30)
+            self.assertEqual(observed_bam.fetch.call_count, 1)
+        self.assertEqual((row['min_baseq'], row['comparison_min_baseq']), (30, 20))
+        self.assertEqual((row['depth'], row['comparison_depth']), (4, 14))
+        self.assertEqual((row['ref_forward'], row['ref_reverse']), (0, 2))
+        self.assertEqual((row['comparison_ref_forward'], row['comparison_ref_reverse']), (10, 2))
+        self.assertEqual((row['comparison_alt_forward'], row['comparison_alt_reverse']), (1, 1))
+        self.assertEqual(row['alt_support_ratio'], 1)
+        self.assertAlmostEqual(row['ref_support_ratio'], 2 / 12)
+        self.assertEqual(row['ref_forward_support_ratio'], 0)
+        self.assertEqual(row['ref_reverse_support_ratio'], 1)
+        self.assertEqual(row['vaf'], .5)
+        self.assertAlmostEqual(row['comparison_vaf'], 2 / 14)
+        self.assertAlmostEqual(row['vaf_delta'], .5 - 2 / 14)
+        self.assertEqual(row['source_caller_filters'], 'strand_bias')
+        self.assertEqual(row['numt_status'], 'UNKNOWN')
+
+    def test_quality_comparison_fragment_sets_are_not_nested(self):
+        reads = [self.read('ref'), self.read('stable_alt', seq='G' * 30),
+                 self.read('discordant', seq='G' * 30),
+                 self.read('discordant', read2=True, quality=25)]
+        candidate = dict(chrom='chrM', pos=1000, ref='A', alt='G')
+        with pysam.AlignmentFile(str(self.bam(reads)), 'rb') as bam:
+            row = QC.variant_metrics(bam, candidate, 'S', 0, 20, 30)
+            for quality, prefix in [(30, ''), (20, 'comparison_')]:
+                counts, alternates = PILEUP._count_interval(bam, 'chrM', 1000, 'A', ['G'], 20, quality)
+                self.assertEqual(row[prefix + 'depth'], counts['depth'])
+                self.assertEqual(row[prefix + 'alt_forward'], alternates['G'][0])
+                self.assertEqual(row[prefix + 'overlap_disagreements'], counts['overlap_disagreements'])
+        self.assertEqual((row['depth'], row['comparison_depth']), (3, 2))
+        self.assertEqual((row['overlap_disagreements'], row['comparison_overlap_disagreements']), (0, 1))
+        self.assertEqual(row['alt_support_ratio'], 2)
+        self.assertEqual(row['alt_forward_support_ratio'], 2)
+        self.assertIsNone(row['alt_reverse_support_ratio'])
+        self.assertAlmostEqual(row['vaf_delta'], 2 / 3 - .5)
+
+    def test_quality_comparison_duplicate_mate_ambiguity_is_independent(self):
+        reads = [self.read('same', seq='G' * 30), self.read('same', seq='G' * 30, read2=True),
+                 self.read('same', seq='G' * 30, quality=25)]
+        with pysam.AlignmentFile(str(self.bam(reads)), 'rb') as bam:
+            row = QC.variant_metrics(bam, dict(chrom='chrM', pos=1000, ref='A', alt='G'), 'S', 0, 20, 30)
+        self.assertEqual((row['depth'], row['comparison_depth']), (1, 0))
+        self.assertEqual((row['ambiguous_fragments'], row['comparison_ambiguous_fragments']), (0, 1))
+        self.assertIsNone(row['alt_support_ratio'])
+        self.assertIsNone(row['comparison_vaf'])
+        self.assertIsNone(row['vaf_delta'])
+
+    def test_quality_comparison_does_not_raise_low_final_threshold(self):
+        reads = [self.read('ref', quality=10), self.read('alt', seq='G' * 30, quality=15)]
+        with pysam.AlignmentFile(str(self.bam(reads)), 'rb') as bam:
+            row = QC.variant_metrics(bam, dict(chrom='chrM', pos=1000, ref='A', alt='G'), 'S', 0, 20, 10)
+        self.assertEqual((row['min_baseq'], row['comparison_min_baseq']), (10, 10))
+        for field in ('depth', 'ref_forward', 'ref_reverse', 'alt_forward', 'alt_reverse', 'vaf',
+                      'overlap_disagreements', 'ambiguous_fragments'):
+            self.assertEqual(row[field], row['comparison_' + field])
+        self.assertEqual(row['vaf_delta'], 0)
+        self.assertEqual(row['alt_support_ratio'], 1)
+        self.assertEqual(row['ref_support_ratio'], 1)
+
+    def test_indel_quality_comparison_checks_right_flank_and_rotation(self):
+        inserted = self.read('inserted', start=8560, seq='A' * 10 + 'G' + 'A' * 20, cigar='10M1I20M')
+        qualities = inserted.query_qualities
+        qualities[11] = 25  # outside allele bases, required right flank
+        inserted.query_qualities = qualities
+        reference = self.read('reference', start=8560)
+        with pysam.AlignmentFile(str(self.bam([inserted, reference])), 'rb') as bam:
+            row = QC.variant_metrics(bam, dict(chrom='chrM', pos=1, ref='A', alt='AG'), 'S', 8000, 20, 30)
+        self.assertEqual((row['alignment'], row['pos']), ('shifted', 1))
+        self.assertEqual((row['depth'], row['alt_forward']), (1, 0))
+        self.assertEqual((row['comparison_depth'], row['comparison_alt_forward']), (2, 1))
+        self.assertEqual((row['vaf'], row['comparison_vaf'], row['vaf_delta']), (0, .5, -.5))
+
+    def test_empty_variant_quality_comparison_preserves_missing_ratios(self):
+        with pysam.AlignmentFile(str(self.bam([])), 'rb') as bam:
+            row = QC.variant_metrics(bam, dict(chrom='chrM', pos=1000, ref='A', alt='G'), 'S', 0, 20, 30)
+        self.assertEqual((row['depth'], row['comparison_depth']), (0, 0))
+        for field in ('vaf', 'comparison_vaf', 'vaf_delta', 'alt_support_ratio', 'ref_support_ratio',
+                      'alt_forward_support_ratio', 'alt_reverse_support_ratio',
+                      'ref_forward_support_ratio', 'ref_reverse_support_ratio'):
+            self.assertIsNone(row[field])
+
     def test_original_read_qc_flags_histograms_and_insert_median(self):
         a = self.read('proper1', flags=2); a.template_length = 250
         b = self.read('proper2', flags=2); b.template_length = 400
@@ -192,6 +282,8 @@ class FragmentQCTests(unittest.TestCase):
         with mock.patch.object(QC, 'validate_rcrs', return_value=None):
             result = QC.compute_qc(manifest, prefix)
         self.assertEqual(result['status'], 'complete')
+        self.assertEqual(result['provenance']['comparison_min_baseq'], 20)
+        self.assertEqual(result['variant_qc']['quality_comparison']['min_baseq'], 30)
         self.assertEqual(result['coverage']['usable_bases'], 16569)
         self.assertTrue(all(v == 'UNKNOWN' for v in result['external_assessments'].values()))
         self.assertIsNone(result['metrics']['duplicate_fraction'])
@@ -202,7 +294,11 @@ class FragmentQCTests(unittest.TestCase):
         with Path(str(prefix) + '.variants.tsv').open() as handle:
             variants = list(csv.DictReader(handle, delimiter='\t'))
         self.assertEqual(variants[0]['alt_forward'], '1')
+        self.assertEqual(variants[0]['comparison_alt_forward'], '1')
+        self.assertEqual(variants[0]['alt_support_ratio'], '1.0')
         self.assertEqual(variants[1]['vaf'], '0.0')
+        self.assertEqual(variants[1]['comparison_vaf'], '0.0')
+        self.assertEqual(variants[1]['alt_support_ratio'], 'NA')
         with self.assertRaises(FileExistsError):
             QC.compute_qc(manifest, prefix)
         manifest.write_text(json.dumps(dict(status='failed')))
