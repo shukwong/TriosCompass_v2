@@ -118,3 +118,186 @@ fabricated family. Optional family summaries overlay the existing biological
 eligibility gates for actual trios. The standalone HTML links per-base coverage,
 per-allele evidence and the benchmark audit; companion TSV and MultiQC JSON
 retain the measurements and explicitly unavailable assessments.
+
+## Measured run: 1–2 December 2026 (UTC)
+
+The matching `SMAFIOVM3CI4` library, sample `SMACUIX7SY21`, completed calling,
+benchmark evaluation and QC with scientific source revision `6cf2dd0` and the
+source hashes preserved in the run receipts. **Sensitivity remains limited in
+this run:** the caller-PASS SNV tier recovered 63 of 112 truth SNVs. High mtDNA
+coverage did not establish empirical callability.
+
+The persistent run directory is:
+
+```text
+/vf/users/DCEG_Trios/wendy/RERF_newfeatures/integration_test/mtdna_smaht_20261201
+```
+
+Paths below are relative to that directory. The input subset contains all chrM
+records plus 220 deterministic autosomal windows, with matching sample and
+reference provenance. Extraction retained 2,372,799 complete read pairs; there
+were no ambiguous, orphan or missing-sequence/quality pairs among the extracted
+pair groups. This is one mixture library, without technical replicates.
+
+### Primary SNV results
+
+All rows retain the same denominator of 112 evaluable truth SNVs. VAF thresholds
+use the workflow's measured fragment counts, independently of the truth's
+nominal `HL`.
+
+| Query tier | TP | FP | FN | Precision | Recall | F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All discovered SNVs | 80 | 27 | 32 | 74.77% | 71.43% | 0.7306 |
+| Caller PASS | 63 | 5 | 49 | 92.65% | 56.25% | 0.7000 |
+| PASS, measured VAF ≥0.5% | 63 | 4 | 49 | 94.03% | 56.25% | 0.7039 |
+| PASS, measured VAF ≥1% | 63 | 4 | 49 | 94.03% | 56.25% | 0.7039 |
+| PASS, measured VAF ≥3% | 44 | 2 | 68 | 95.65% | 39.29% | 0.5570 |
+| PASS, measured VAF ≥5% | 37 | 1 | 75 | 97.37% | 33.04% | 0.4933 |
+| PASS, measured VAF ≥10% | 33 | 1 | 79 | 97.06% | 29.46% | 0.4521 |
+
+For PASS with measured VAF ≥0.5%, the nominal 95% binomial intervals are
+85.41–98.35% for precision and 46.56–65.61% for recall. These intervals do not
+account for correlated sites or uncertainty in the truth set. Increasing the
+query VAF threshold does not remove lower-HL truth variants from the recall
+denominator, so these rows are not threshold-specific assay sensitivity claims.
+
+Of the 49 caller-PASS SNV false negatives, 32 were absent from the discovered
+candidate set and 17 were discovered but filtered. Recorded annotations for
+those 17 were `strand_bias` alone (8),
+`low_allele_frac;possible_numt;strand_bias` (7), `possible_numt` alone (1), and
+`low_allele_frac;possible_numt` (1). All 12 truth SNVs in the nominal 0.5–<1% HL
+stratum had nominal HL 0.5%: eight were discovered and none passed. The separate
+nominal 1–<3% **SNV** stratum had 46 truth variants, 33 discovered and 29 PASS;
+`benchmark.json` also supplies strata across all variant types, with different
+denominators. These are nominal mixture strata, not measured molecular VAF bins.
+
+The five caller-PASS SNVs absent from the supplied truth were:
+
+| rCRS allele | Measured VAF | Fragment DP | ALT fragments |
+| --- | ---: | ---: | ---: |
+| chrM:8255 G>A | 0.299% | 4,355 | 13 |
+| chrM:9342 G>A | 23.474% | 29,526 | 6,931 |
+| chrM:10092 C>T | 1.868% | 25,964 | 485 |
+| chrM:12731 T>C | 1.242% | 37,769 | 469 |
+| chrM:16162 A>G | 4.053% | 37,283 | 1,511 |
+
+The additional measured-VAF ≥0.5% requirement removes chrM:8255 G>A. These are
+benchmark false positives, not independently adjudicated sequencing artifacts.
+Three high-support truth SNVs were also absent from discovery:
+
+| rCRS truth allele | Diagnostic ALT fragments / fragment DP | Measured VAF |
+| --- | ---: | ---: |
+| chrM:263 A>G | 14,557 / 14,564 | 99.95% |
+| chrM:8860 A>G | 17,146 / 17,151 | 99.97% |
+| chrM:11719 G>A | 33,422 / 34,613 | 96.56% |
+
+Independent tracing found these alleles absent already in the raw Mutect2 VCFs
+from both first-reference and self-reference passes. They were not dropped by
+candidate postprocessing, and none was an applied self-reference substitution.
+This is a discovery/emission problem in the measured baseline; the underlying
+Mutect2 assembly or emission mechanism remains unresolved and requires
+investigation. Sensitivity loss cannot therefore be attributed solely to low
+nominal mixture fractions. Forced support was not promoted into a call or used
+to repair the score.
+
+### Supplementary indel results
+
+Exact independently normalized indel matching gave 4 TP, 2 FP and 4 FN among
+all discovered indels (66.67% precision, 50.00% recall). Caller PASS gave 3 TP,
+0 FP and 5 FN (100% precision, 37.50% recall); only three PASS indels contribute
+to that precision estimate. All measured-VAF PASS thresholds retained those
+same three indels. Equivalent multi-record haplotypes were not reconciled, and
+indel force counts remain exploratory. The ambiguous-reference `chrM:3106 CN>C`
+truth allele was excluded explicitly; eight other truth indels were evaluated.
+There were no evaluable truth or query MNVs.
+
+### Measured technical QC
+
+Final depth counts eligible fragments at A/C/G/T reference bases with MQ ≥20
+and BQ ≥30, deduplicating agreeing overlapping mates and excluding disagreements.
+The 16,568-base denominator includes zero-depth usable bases and excludes the
+single ambiguous rCRS base. Standard and shifted alignments each contribute
+only their owned regions.
+
+| Mixture measurement | Result |
+| --- | ---: |
+| Final fragment mean / median / minimum depth | 31,915.01 / 34,937 / 30 |
+| Final fragment depth p10 / p90 | 20,699.5 / 38,649.3 |
+| Final fragment depth CV | 0.2325 |
+| Breadth at ≥100 / ≥500 / ≥1,000 / ≥3,000 fragments | 99.9940% / 99.9879% / 99.9819% / 99.9819% |
+| Control-region / noncontrol mean-depth ratio | 0.8757 |
+| Circular-junction / genome mean-depth ratio | 0.8269 |
+| Original chrM read mean depth | 32,950.93 |
+| Original sampled autosomal median read depth | 95 |
+| mtCN estimate from original read depths | 693.70 |
+| Original chrM duplicate-flag fraction | 30.3891% |
+| Extraction retention: 2 × emitted pairs / original chrM records | 68.7792% |
+| Original chrM nuclear-mate fraction | 0.4185% |
+| Original primary-read mean MQ / mean BQ | 56.75 / 29.49 |
+| Original primary reads with soft clipping | 2.9922% |
+| Original proper-pair read1 median insert size | 373 bp |
+| Disagreements / overlapping eligible base-observation events | 0.00987% |
+
+Original-read MQ/BQ/clipping summaries include duplicates and are not restricted
+to bases passing the final depth filters. Original read depth counts overlapping
+mates separately; it is distinct from final fragment depth. The nuclear depth
+is a sampled-window estimate, not a whole-genome median. The junction ratio uses
+rCRS positions 1–100 and 16470–16569. The three usable bases below 3,000 fragments
+were positions 315 (325), 3106 (30) and 8856 (820).
+
+Contamination, identity, haplogroup assignment, reviewed NUMT status, cohort
+background, recurrence, replicate reproducibility and empirical callability
+remain `UNKNOWN`. The
+reported depth-only binomial sampling probabilities are model calculations,
+not an experimentally validated detection limit. This single cell-line mixture
+run does not establish trio inheritance accuracy, a clinical LoD or assay
+validation; elevated cell-line mtCN is not itself a technical failure.
+
+The same QC implementation also completed on the existing GIAB trio alignments:
+final fragment mean depths were 34,980.10 (HG002), 29,498.61 (HG003) and 28,700.97
+(HG004). The independent GIAB comparison passed 1,543 checks against historical
+family-union SNV evidence and independently recomputed summary metrics. That
+comparison validates consistency of the new QC measurements; it does not supply
+an mtDNA truth set for these GIAB samples.
+
+### Reproducibility, audits and recovery
+
+`results/benchmark/benchmark.json` contains all counts, confidence intervals,
+normalization commands and hashed input/output identities.
+`results/benchmark/alleles.tsv` and `force_counts.tsv` retain allele-level score
+membership and diagnostic counts. Mixture QC is in
+`results/qc/smaht/SMACUIX7SY21.{json,coverage.tsv,variants.tsv}`; the variants table
+includes strand counts and allele-specific quality, read-position, clipping and
+orientation summaries.
+
+`validation/benchmark_audit/audit.json` passed an independent reconstruction of
+113 normalized candidate alleles from the four first/self standard/shifted VCFs
+and reproduced the benchmark counts without importing the evaluator or caller
+modules. Its coverage audit checked all 16,569 positions and circular ownership;
+it did not recount BAM bases. `validation/results_review.json` records the
+independent review of tier counts, false negatives and low-HL strata.
+`validation/high_support_miss_trace.json` preserves the raw/source VCF checks,
+rotated coordinates and ALT/depth evidence for the three high-support misses.
+The GIAB comparison receipt is
+`validation/giab80x_qc_independent_validation.json`.
+
+The first attempt was killed by Slurm/cgroup memory limits during the first
+standard Mutect2 command. Recovery used a separate 16 GB, two-CPU batch allocation
+(job `37466584`, host `cn4400`, requested wall time 03:59:00). Caller threads
+remained 1 and Java heap remained 2,500 MB; MQ/BQ, VAF thresholds, reference,
+input reads and all other calling settings were unchanged. The completed
+extraction and five successful reference/alignment/index commands were reused
+only after checksums and pair validation passed. The failed attempt's manifests,
+logs and partial outputs were retained in `attempts/attempt1_oom/`. The recovery
+receipt records original command timestamps/durations, exact reused commands
+and successful post-run integrity checks; 16 mocked recovery tests passed.
+
+The resumed caller, evaluator and mixture QC all exited zero; the batch analysis
+ran from 2026-12-01 21:44:15 to 2026-12-02 00:30:58 UTC (about 2 h 47 min).
+`execution.json` records their exact argument vectors, tools, settings, times
+and log paths. `validation/recovery1/resume_argv.json` preserves the one-use
+recovery invocation; it must not be replayed over a completed run. For an
+independent evaluator rerun, use the `evaluate` command above with these saved
+inputs and a new output directory. Recomputing QC likewise requires a new output
+prefix. Analysis/audit completion here is separate from downstream report
+rendering and package validation.
