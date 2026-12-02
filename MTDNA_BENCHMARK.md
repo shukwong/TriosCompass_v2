@@ -194,10 +194,11 @@ Three high-support truth SNVs were also absent from discovery:
 Independent tracing found these alleles absent already in the raw Mutect2 VCFs
 from both first-reference and self-reference passes. They were not dropped by
 candidate postprocessing, and none was an applied self-reference substitution.
-This is a discovery/emission problem in the measured baseline; the underlying
-Mutect2 assembly or emission mechanism remains unresolved and requires
-investigation. Sensitivity loss cannot therefore be attributed solely to low
-nominal mixture fractions. Forced support was not promoted into a call or used
+This was a discovery/emission problem in the measured baseline. The subsequent
+[controlled sensitivity investigation](MTDNA_SENSITIVITY_RESULTS.md) traced the
+three high-support misses to assembly quality filtering and recovered them.
+Sensitivity loss cannot therefore be attributed solely to low nominal mixture
+fractions. Forced support was not promoted into a call or used
 to repair the score.
 
 ### Supplementary indel results
@@ -301,3 +302,12 @@ independent evaluator rerun, use the `evaluate` command above with these saved
 inputs and a new output directory. Recomputing QC likewise requires a new output
 prefix. Analysis/audit completion here is separate from downstream report
 rendering and package validation.
+
+## Completed sensitivity rerun
+
+The follow-up correction and full rerun improved caller-PASS SNV recovery from
+63/112 to 92/112, with false positives increasing from 5 to 9. All three
+high-support misses now pass. Nominal 0.5% recovery improved from 0/12 to 4/12
+PASS, while important low-level and discovery limitations remain. See
+[measured before/after results](MTDNA_SENSITIVITY_RESULTS.md) for identical-tier
+comparisons, false positives, regressions, QC, provenance and report locations.
