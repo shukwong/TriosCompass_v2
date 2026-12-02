@@ -311,3 +311,12 @@ high-support misses now pass. Nominal 0.5% recovery improved from 0/12 to 4/12
 PASS, while important low-level and discovery limitations remain. See
 [measured before/after results](MTDNA_SENSITIVITY_RESULTS.md) for identical-tier
 comparisons, false positives, regressions, QC, provenance and report locations.
+
+
+## Remaining low-level misses and false-positive review
+
+The December 2, 2026 investigation retained the completed sensitivity run and its settings. Pooling the saved mitochondrial calls for artifact filtering changed no scoring tier: caller-PASS SNVs remain 92 TP / 9 FP / 20 FN, with 4/12 nominal 0.5% truth SNVs passing. The five newer nontruth calls remain benchmark false positives; their observed ALT support was already present before mtDNA remapping.
+
+QC now adds a BQ20-versus-final-cutoff comparison for existing candidate alleles, including reference/alternate strand support, VAF differences and support ratios. These are measurement diagnostics and do not change caller filters or reporting gates. Holding caller PASS fixed, BQ20 measurements at the 0.5% reporting gate gain one truth allele and two nontruth alleles; precision declines from 92.86% to 91.09%. No scientific threshold change was selected.
+
+See [MTDNA_REFINEMENT_RESULTS.md](MTDNA_REFINEMENT_RESULTS.md) for the measured comparisons, remaining causes and uncertainties, validation, preserved reports and portable archive. All 31 focused QC/report tests passed, and the 184-candidate refresh preserves all 5,520 prior QC fields.
