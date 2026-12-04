@@ -15,6 +15,10 @@ import pysam
 
 ROLES = ("child", "father", "mother")
 TIERS = {"PASS", "REVIEW", "REJECT"}
+UNRESOLVED_FILTERS = {
+    "insufficient_or_extreme_depth": ("UNRESOLVED_DEPTH", "Unresolved because of insufficient or extreme trio depth"),
+    "conflicting_trio_evidence": ("UNRESOLVED_CONFLICT", "Unresolved because the trio evidence conflicts"),
+}
 FORMAT = {
     "AD": ("R", "Integer", "Independent reference and alternate fragment counts"),
     "DP": (1, "Integer", "Total A/C/G/T fragment depth"),
@@ -35,9 +39,13 @@ def create_header(reference, family, sample_ids):
         for contig, length in zip(fasta.references, fasta.lengths):
             header.contigs.add(contig, length=length)
     header.filters.add("REVIEW", None, None, "Candidate requiring additional review")
-    for name, desc in (("CLASS", "Trio classification"), ("REASON", "Evidence tier rationale"),
-                       ("SOURCE", "Discovery routes")):
-        header.info.add(name, 1, "String", desc)
+    for name, description in UNRESOLVED_FILTERS.values():
+        header.filters.add(name, None, None, description)
+    header.info.add("CLASS", 1, "String", "Trio classification")
+    header.info.add("REASON", ".", "String", "Reasons for the evidence tier")
+    header.info.add("SOURCE", ".", "String", "Discovery routes that nominated this allele")
+    header.info.add("M2STATUS", 1, "String", "Raw child Mutect2 allele status: absent, eligible, or above_child_af_cutoff")
+    header.info.add("M2FILTER", ".", "String", "Filter labels supplied by the input Mutect2 VCF when present; native discovery is unfiltered")
     for tag, fields in FORMAT.items():
         header.formats.add(tag, *fields)
     for sample in sample_ids:
@@ -54,15 +62,30 @@ def write_variant(out, row, sample_ids):
     rec = out.new_record(contig=row["chrom"], start=pos-1, stop=pos,
                          alleles=(row["ref"], row["alt"]))
     rec.filter.add(row["tier"])
-    for key, col in (("CLASS", "classification"), ("REASON", "reason"), ("SOURCE", "sources")):
-        rec.info[key] = quote(row[col], safe="._-+|")
+    rec.info["CLASS"] = row["classification"]
+    reasons = row["reason"].split(",")
+    rec.info["REASON"] = reasons
+    rec.info["SOURCE"] = row["sources"].split(",")
+    if row["tier"] == "REVIEW" and row["classification"] == "unresolved":
+        for reason in reasons:
+            if reason in UNRESOLVED_FILTERS:
+                rec.filter.add(UNRESOLVED_FILTERS[reason][0])
+    # Older evidence shards have no raw Mutect2 status. Never infer it from nomination.
+    if row.get("mutect_status"):
+        rec.info["M2STATUS"] = row["mutect_status"]
+    if row.get("mutect_filters") not in (None, "", "."):
+        rec.info["M2FILTER"] = [quote(value, safe="._-+|") for value in row["mutect_filters"].split(",")]
     for role, sample in zip(ROLES, sample_ids):
         call = rec.samples[sample]
         call["DP"] = int(row[role + "_dp"])
         call["AD"] = (int(row[role + "_ref"]), int(row[role + "_alt"]))
         call["OD"] = int(row[role + "_other"])
-        call["AF"] = number(row[role + "_vaf"])
-        call["CI"] = (number(row[role + "_ci_low"]), number(row[role + "_ci_high"]))
+        if call["DP"] == 0:
+            call["AF"] = None
+            call["CI"] = (None, None)
+        else:
+            call["AF"] = number(row[role + "_vaf"])
+            call["CI"] = (number(row[role + "_ci_low"]), number(row[role + "_ci_high"]))
         call["ADFWD"] = int(row[role + "_alt_forward"])
         call["ADREV"] = int(row[role + "_alt_reverse"])
     out.write(rec)

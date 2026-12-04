@@ -104,7 +104,8 @@ class MosaicTests(unittest.TestCase):
                       '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allele depth">\n'
                       '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT')
             stream_paths = {}
-            for key, ids, vals in (("mutect", ("kid",), "50\t.\tA\tT\t50\tPASS\t.\tGT:AD\t0/1:71,9"),
+            for key, ids, vals in (("mutect", ("kid",), "50\t.\tA\tT\t50\tPASS\t.\tGT:AD\t0/1:71,9\n"
+                                     "chr1\t215\t.\tA\tT\t50\tPASS\t.\tGT:AD\t0/1:27,37"),
                                     ("dv", sample_ids, "215\t.\tA\tT\t50\tPASS\t.\tGT:AD"
                                      "\t0/1:40,40\t0/1:74,6\t0/0:80,0")):
                 v = root / (key + ".vcf")
@@ -123,6 +124,8 @@ class MosaicTests(unittest.TestCase):
                              [("50", "child_mosaic", "PASS"), ("215", "paternal_mosaic", "PASS")])
             self.assertEqual(rows[0]["child_dp"], "79")
             self.assertEqual(rows[0]["child_alt"], "8")
+            self.assertEqual((rows[1]["mutect_status"], rows[1]["mutect_filters"], rows[1]["sources"]),
+                             ("above_child_af_cutoff", "PASS", "DV"))
             args.father_bam = bams["mom"]
             with self.assertRaisesRegex(ValueError, "father BAM read groups"):
                 mosaic.run(args)

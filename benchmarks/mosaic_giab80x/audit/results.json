@@ -1,0 +1,184 @@
+{
+  "child": {
+    "genome_wide_pass": 1126,
+    "inside_giab": 242,
+    "outside_giab": 884,
+    "inside_giab_below_5pct": 55,
+    "below_5pct_exactly_four_alt": 48,
+    "genome_wide_exactly_four_alt": 491,
+    "inside_giab_by_exact_child_alt": {
+      "4": {
+        "truth": 1,
+        "unmatched": 102
+      },
+      "5": {
+        "truth": 3,
+        "unmatched": 33
+      }
+    },
+    "callable_bp_inside_giab": 2446228093,
+    "callable_bp_outside_giab": 192184258,
+    "callable_pass_density_outside_over_inside": 46.5,
+    "one_parent_alt_scored_matches": 1,
+    "one_parent_alt_scored_unmatched": 70,
+    "thresholds": [
+      {
+        "min_child_alt": 4,
+        "require_zero_parental_alt": false,
+        "scored_matches": 79,
+        "scored_unmatched": 108,
+        "pass_truth": 79,
+        "all_truth": 85,
+        "genome_wide_pass": 1126
+      },
+      {
+        "min_child_alt": 5,
+        "require_zero_parental_alt": false,
+        "scored_matches": 78,
+        "scored_unmatched": 54,
+        "pass_truth": 78,
+        "all_truth": 85,
+        "genome_wide_pass": 635
+      },
+      {
+        "min_child_alt": 4,
+        "require_zero_parental_alt": true,
+        "scored_matches": 78,
+        "scored_unmatched": 38,
+        "pass_truth": 78,
+        "all_truth": 85,
+        "genome_wide_pass": 749
+      },
+      {
+        "min_child_alt": 5,
+        "require_zero_parental_alt": true,
+        "scored_matches": 77,
+        "scored_unmatched": 16,
+        "pass_truth": 77,
+        "all_truth": 85,
+        "genome_wide_pass": 450
+      },
+      {
+        "min_child_alt": 6,
+        "require_zero_parental_alt": true,
+        "scored_matches": 74,
+        "scored_unmatched": 6,
+        "pass_truth": 74,
+        "all_truth": 85,
+        "genome_wide_pass": 309
+      }
+    ]
+  },
+  "parental": {
+    "genome_wide_pass": 1414,
+    "by_parent": {
+      "father": 793,
+      "mother": 621
+    },
+    "inside_giab": 380,
+    "outside_giab": 1034,
+    "median_parent_vaf": 0.2593,
+    "parent_vaf_below_10pct": 7,
+    "balance_groups": {
+      "z_lt3": {
+        "n": 208,
+        "median_parent_depth": 75.0,
+        "median_parent_vaf": 0.3728,
+        "parent_depth_above_115": 22,
+        "chr15_20_to_24_Mb": 8
+      },
+      "z_3_to_lt4": {
+        "n": 901,
+        "median_parent_depth": 64,
+        "median_parent_vaf": 0.2597,
+        "parent_depth_above_115": 78,
+        "chr15_20_to_24_Mb": 26
+      },
+      "z_ge4": {
+        "n": 305,
+        "median_parent_depth": 117,
+        "median_parent_vaf": 0.2188,
+        "parent_depth_above_115": 157,
+        "chr15_20_to_24_Mb": 128
+      }
+    }
+  },
+  "spike_in": {
+    "by_target_vaf": [
+      {
+        "target": 0.02,
+        "positives": 96,
+        "correct_pass": 6,
+        "partial_phase": 2,
+        "correct_pass_z_ge4_or_phase": 6,
+        "correct_pass_z_ge5_or_phase": 6,
+        "absent_from_candidates": 0,
+        "correct_pass_z_lt3": 0,
+        "correct_pass_z_ge4": 6,
+        "correct_pass_z_ge5": 6
+      },
+      {
+        "target": 0.05,
+        "positives": 96,
+        "correct_pass": 56,
+        "partial_phase": 10,
+        "correct_pass_z_ge4_or_phase": 56,
+        "correct_pass_z_ge5_or_phase": 56,
+        "absent_from_candidates": 0,
+        "correct_pass_z_lt3": 0,
+        "correct_pass_z_ge4": 56,
+        "correct_pass_z_ge5": 56
+      },
+      {
+        "target": 0.1,
+        "positives": 96,
+        "correct_pass": 89,
+        "partial_phase": 12,
+        "correct_pass_z_ge4_or_phase": 89,
+        "correct_pass_z_ge5_or_phase": 88,
+        "absent_from_candidates": 0,
+        "correct_pass_z_lt3": 0,
+        "correct_pass_z_ge4": 89,
+        "correct_pass_z_ge5": 87
+      },
+      {
+        "target": 0.2,
+        "positives": 96,
+        "correct_pass": 92,
+        "partial_phase": 26,
+        "correct_pass_z_ge4_or_phase": 76,
+        "correct_pass_z_ge5_or_phase": 45,
+        "absent_from_candidates": 0,
+        "correct_pass_z_lt3": 0,
+        "correct_pass_z_ge4": 70,
+        "correct_pass_z_ge5": 26
+      },
+      {
+        "target": 0.35,
+        "positives": 96,
+        "correct_pass": 36,
+        "partial_phase": 28,
+        "correct_pass_z_ge4_or_phase": 29,
+        "correct_pass_z_ge5_or_phase": 28,
+        "absent_from_candidates": 9,
+        "correct_pass_z_lt3": 26,
+        "correct_pass_z_ge4": 1,
+        "correct_pass_z_ge5": 0
+      }
+    ],
+    "ordinary_inherited_controls": 24,
+    "ordinary_inherited_not_discovered": 23,
+    "original_phase_preserved_lower_bound_z_ge4": 248,
+    "original_phase_preserved_lower_bound_z_ge5": 201,
+    "off_design_parental_calls": {
+      "PASS": 2,
+      "REVIEW": 49
+    }
+  },
+  "external": {
+    "submissions": 14,
+    "unmatched": 108,
+    "recovered_elsewhere": 20,
+    "known_germline_among_recovered": 9
+  }
+}

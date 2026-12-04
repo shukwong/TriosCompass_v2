@@ -8,7 +8,7 @@ import os
 import tempfile
 from collections import Counter, defaultdict
 from contextlib import ExitStack
-from itertools import groupby
+from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
 
@@ -29,7 +29,7 @@ METRICS = ("dp", "ref", "alt", "other", "vaf", "ci_low", "ci_high", "alt_forward
            "alt_reverse", "alt_end", "alt_mapq", "alt_bq", "alt_noisy", "phase")
 HEADER = ["chrom", "pos", "ref", "alt", "sources", "classification", "tier", "reason"]
 HEADER += [f"{role}_{field}" for role in ROLES for field in METRICS]
-HEADER += ["mutect_filters"]
+HEADER += ["mutect_filters", "mutect_status", "dv_state", "hc_state"]
 
 
 def balance_z(n, alt, rho=HET_RHO):
@@ -72,15 +72,30 @@ def family_state(samples, ix, rho=HET_RHO):
         genotype_ok = len(gt) == 2 and None not in gt and (gq is None or gq >= 10)
         if (genotype_ok and ix in gt and n >= (20 if gq is None else 10)
                 and alt is not None and alt / n >= 0.4
-                and (0 not in gt or balance_z(n, alt, rho) < 1.5)):
+                and (gt.count(ix) == 2 or balance_z(n, alt, rho) < 1.5)):
             return "inherited"
-    if len(child_gt) == 2 and ix in child_gt and 0 in child_gt:
+    if len(child_gt) == 2 and None not in child_gt and child_gt.count(ix) == 1:
         return "candidate"
     return "unknown"
 
 
+@dataclass
+class AlleleEvidence:
+    family_states: dict = field(default_factory=dict)
+    mutect_status: str = "absent"
+    mutect_filters: tuple = ()
+
+    def nominations(self):
+        routes = [name for name, state in self.family_states.items() if state == "candidate"]
+        # Either joint caller can rescue a candidate. Ordinary inheritance from a joint
+        # caller vetoes a Mutect2-only nomination.
+        if self.mutect_status == "eligible" and (routes or "inherited" not in self.family_states.values()):
+            routes.append("M2")
+        return sorted(routes)
+
+
 def read_inputs(contig, lo, hi, streams, ids, contig_len, rho):
-    candidates = {}
+    evidence = defaultdict(AlleleEvidence)
     anchors = [dict() for _ in ROLES]
     for name, vcf in streams:
         if contig not in vcf.header.contigs:
@@ -89,34 +104,34 @@ def read_inputs(contig, lo, hi, streams, ids, contig_len, rho):
         for rec in vcf.fetch(contig, max(0, lo - pad), min(contig_len, hi + pad)):
             if rec.ref not in BASES:
                 continue
-            alts = [(ix, alt) for ix, alt in enumerate(rec.alts or (), 1) if alt in BASES]
-            if len(alts) != 1 or any(len(a) > 1 and not a.startswith("<") for a in (rec.alts or ())):
-                continue
-            ix, alt = alts[0]
-            if name != "M2":
-                samples = [rec.samples[s] for s in ids]
-                for role, sample in enumerate(samples):
-                    if is_anchor(sample, ix):
-                        anchors[role][rec.start] = (rec.ref, alt)
-            if not lo <= rec.start < hi:
-                continue
-            key = (rec.start, rec.ref, alt)
-            # Sources are retained independently so disagreement between family callers is inspectable.
-            if name == "M2":
-                sample = rec.samples[ids[0]]
-                _, n, a = genotype(sample, ix)
-                m2_ok = n == 0 or a is None or a / n <= 0.50
-                if m2_ok:
-                    candidates.setdefault(key, {})[name] = tuple(rec.filter)
-            else:
-                state = family_state(samples, ix, rho)
-                if state != "unknown":
-                    candidates.setdefault(key, {})[name] = state
-    selected = []
-    for key, sources in sorted(candidates.items()):
-        family = [s for tag, s in sources.items() if tag != "M2"]
-        if "candidate" in family or ("M2" in sources and "inherited" not in family):
-            selected.append((key, sources))
+            samples = [rec.samples[s] for s in (ids[:1] if name == "M2" else ids)]
+            for ix, alt in enumerate(rec.alts or (), 1):
+                if alt not in BASES or alt == rec.ref:
+                    continue
+                if name != "M2":
+                    for anchor, sample in zip(anchors, samples):
+                        if is_anchor(sample, ix):
+                            pair = (rec.ref, alt)
+                            # Do not phase through discordant marker genotypes across callers.
+                            if anchor.setdefault(rec.start, pair) != pair:
+                                anchor[rec.start] = None
+                if not lo <= rec.start < hi:
+                    continue
+                data = evidence[rec.start, rec.ref, alt]
+                if name == "M2":
+                    _, n, a = genotype(samples[0], ix)
+                    if n == 0 or a is None or a / n <= 0.50:
+                        data.mutect_status = "eligible"
+                    elif data.mutect_status != "eligible":
+                        data.mutect_status = "above_child_af_cutoff"
+                    data.mutect_filters = tuple(sorted(set(data.mutect_filters).union(rec.filter)))
+                else:
+                    state = family_state(samples, ix, rho)
+                    prior = data.family_states.get(name, "unknown")
+                    if prior == "unknown" or state == "candidate":
+                        data.family_states[name] = state
+    selected = [(key, data) for key, data in sorted(evidence.items()) if data.nominations()]
+    anchors = [{pos: pair for pos, pair in anchor.items() if pair is not None} for anchor in anchors]
     return selected, anchors
 
 
@@ -157,11 +172,16 @@ def evidence_at_sites(bam, chrom, positions, markers):
             groups.append([])
         groups[-1].append(pos)
     for group in groups:
-        for read in bam.fetch(chrom, group[0], group[-1] + 1):
-            if read.flag & (4 | 256 | 512 | 1024 | 2048) or read.mapping_quality < MAPQ:
+        # A marker can be covered only by the mate. Fetch both coordinates and link
+        # high-quality observations by read group and template name, once per fragment.
+        target_positions = set(group)
+        marker_calls = {markers[pos][0]: {} for pos in group if markers[pos] is not None}
+        points = sorted(target_positions.union(marker_calls))
+        for read in bam.fetch(chrom, points[0], points[-1] + 1):
+            if read.flag & (4 | 256 | 512 | 1024 | 2048) or read.mapping_quality < MAPQ or read.reference_end is None:
                 continue
-            left = bisect.bisect_left(group, read.reference_start)
-            right = bisect.bisect_left(group, read.reference_end)
+            left = bisect.bisect_left(points, read.reference_start)
+            right = bisect.bisect_left(points, read.reference_end)
             if left == right:
                 continue
             seq, quals = read.query_sequence, read.query_qualities
@@ -169,28 +189,33 @@ def evidence_at_sites(bam, chrom, positions, markers):
                 continue
             key = (read.get_tag("RG") if read.has_tag("RG") else "", read.query_name)
             nm = read.get_tag("NM") if read.has_tag("NM") else 0
-            for pos in group[left:right]:
+            for pos in points[left:right]:
                 q = aligned_query_index(read, pos)
                 if q is None or quals[q] < BASEQ or seq[q] not in BASES:
                     continue
-                marker = markers[pos]
-                linked = ""
-                if marker is not None:
-                    mq = aligned_query_index(read, marker[0])
-                    if mq is not None and quals[mq] >= BASEQ and seq[mq] in marker[1]:
-                        linked = seq[mq]
-                end = min(q, len(seq) - 1 - q)
-                obs = (seq[q], int(quals[q]), end, not read.is_reverse, read.mapping_quality, nm, linked)
-                prev = reads[pos].get(key)
-                if prev is None:
-                    reads[pos][key] = obs
-                elif prev[0] != obs[0]:
-                    reads[pos][key] = ("!",)
-                elif prev[0] != "!":
-                    best = max(prev, obs, key=lambda o: (o[1], o[2], o[4]))
-                    links = {x for x in (obs[6], prev[6]) if x}
-                    link = links.pop() if len(links) == 1 else ""
-                    reads[pos][key] = best[:6] + (link,)
+                base = seq[q]
+                if pos in marker_calls:
+                    calls = marker_calls[pos]
+                    if calls.setdefault(key, base) != base:
+                        calls[key] = "!"
+                if pos in target_positions:
+                    end = min(q - read.query_alignment_start, read.query_alignment_end - 1 - q)
+                    obs = (base, int(quals[q]), end, not read.is_reverse, read.mapping_quality, nm, "")
+                    prev = reads[pos].get(key)
+                    if prev is None:
+                        reads[pos][key] = obs
+                    elif prev[0] != base:
+                        reads[pos][key] = ("!",)
+                    else:
+                        reads[pos][key] = max(prev, obs, key=lambda o: (o[1], o[2], o[4]))
+        for pos in group:
+            marker = markers[pos]
+            if marker is None:
+                continue
+            for key, obs in reads[pos].items():
+                linked = marker_calls[marker[0]].get(key)
+                if obs[0] != "!" and linked in marker[1]:
+                    reads[pos][key] = obs[:6] + (linked,)
     return reads
 
 
@@ -361,13 +386,15 @@ def run(args):
                     for ((pos, ref, alt), _), people in zip(batch, trio_by_allele):
                         people.append(measurements(observations[pos], ref, alt, markers[pos]))
                     del observations
-                for ((pos, ref, alt), sources), people in zip(batch, trio_by_allele):
+                for ((pos, ref, alt), data), people in zip(batch, trio_by_allele):
                     if bases[pos - lo] != ref:
                         raise ValueError(f"Reference mismatch at {chrom}:{pos + 1} ({ref})")
                     cls, tier, reason = classify(people, rho, error)
-                    row = dict(chrom=chrom, pos=pos + 1, ref=ref, alt=alt, sources=",".join(sorted(sources)),
+                    row = dict(chrom=chrom, pos=pos + 1, ref=ref, alt=alt, sources=",".join(data.nominations()),
                                classification=cls, tier=tier, reason=reason,
-                               mutect_filters=",".join(sources.get("M2", ())) or ".")
+                               mutect_filters=",".join(data.mutect_filters) or ".", mutect_status=data.mutect_status,
+                               dv_state=data.family_states.get("DV", "absent"),
+                               hc_state=data.family_states.get("HC", "absent"))
                     for role, person in zip(ROLES, people):
                         row.update({role + "_" + k: v for k, v in person.items()})
                     writer.writerow(row)

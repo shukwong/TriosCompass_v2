@@ -44,5 +44,11 @@ jobs:
         run: |
           export IGV_REPORTS_TEST_JS="$RUNNER_TEMP/igv.3.5.2.min.js"
           python -m unittest discover -s tests -v
+      - name: Verify the mosaic scorer and published GIAB callset
+        shell: bash -el {0}
+        run: |
+          python -m unittest discover -s benchmarks/mosaic_giab80x/rebenchmark -p 'test_score_child.py' -v
+          python benchmarks/mosaic_giab80x/verify.py
+          python benchmarks/mosaic_giab80x/audit/audit.py --check
       - name: Check patch whitespace
         run: git diff --check
