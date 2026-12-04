@@ -19,7 +19,23 @@ All 85 truth sites passed the trio coverage mask. Precision used exact chromosom
 
 ## Transmitted parental mosaics
 
-Each parent contributed 48 positive sites at each of five target VAFs. The generator used a fixed seed of 921476 to edit reads in eight autosomal regions spanning 6 Mb. It retained paired fragments, alignments and base qualities, modifying informative inherited sites to produce a mosaic transmitting parent and a heterozygous child. HaplotypeCaller, DeepVariant with GLnexus, and child Mutect2 generated fresh queries from the edited alignments. Scoring required the exact allele and correct transmitting parent. [Regions](parental/blocks.bed) · [Spike-in truth](parental/truth.tsv) · [Allele-level outcomes](parental/per_site.tsv)
+The spike-in tested whether TriosCompass could identify which parent transmitted a mosaic allele. We simulated a low or intermediate VAF in one parent, a heterozygous child carrying the same allele, and little or no support in the other parent. Editing copies of the 80× GIAB alignments gave us a known transmitting parent at each positive site.
+
+![Child Mutect2 and joint trio calls converge on fragment counting and classification (left). The GIAB parental test edits inherited sites, reruns discovery across eight regions, and scores calls against the held-out labels (right).](../../img/trio_mosaic_workflow.png)
+
+[Download the workflow diagram as a vector PDF](../../img/trio_mosaic_workflow.pdf)
+
+### How the spike-ins were made and scored
+
+1. **Select a known transmission.** Across eight 750 kb autosomal regions (6 Mb total), we selected sites where HG002 and exactly one parent were heterozygous. The other parent had zero alternate reads in the joint genotype. This identified the parent who contributed the original alternate allele. [Test regions](parental/blocks.bed)
+2. **Edit real fragments to simulate mosaic transmission.** We chose a new alternate base. In the child, we replaced the original alternate base with the new one on every fragment carrying it, preserving the child’s heterozygous pattern. In the transmitting parent, we gave a sampled subset of those fragments the new base and changed the remainder to reference. The sampling probability was the target parental VAF divided by that parent’s original alternate fraction. A fixed seed (921476) made the choices reproducible. Overlapping mates received the same edit, the original alignments and base qualities were preserved, and the other parent’s reads were kept as sequenced. The target VAF is an expectation, so observed fractions vary by site. [Spike-in design and replay instructions](rebenchmark/SPIKES.md)
+3. **Rediscover the alleles and score the transmitting parent.** We reran child Mutect2, trio DeepVariant/GLnexus and GATK HaplotypeCaller across the full eight regions. The callers and the trio classifier did not receive the spike-in coordinates or labels. The scorer then recounted observed VAF from the edited alignments and required an exact match on chromosome, position, reference base, alternate base and parent. All designed positives, including missed sites, counted toward the recall denominator. [Spike-in truth](parental/truth.tsv) · [Allele-level outcomes](parental/per_site.tsv)
+
+**Worked paternal example.** At GRCh38 `chr1:35,205,756`, the original inherited allele was G→A. We replaced A with C in the child and targeted 10% C in the father. After editing, C was present in **6/70 paternal fragments (8.6%)**, **36/64 child fragments (56.25%)**, and **0/81 maternal fragments**. DeepVariant and HaplotypeCaller nominated G→C. Child Mutect2 did not nominate it. TriosCompass recounted the trio and assigned **paternal mosaic, PASS**. [Per-site fragment counts and discovery sources](parental/per_site.tsv)
+
+### Recovery by parental VAF
+
+Each parent contributed 48 simulated transmissions at each target VAF, for 480 positives. The table counts sites assigned to the correct parent.
 
 | Target parental VAF | Maternal PASS | Paternal PASS | Maternal PASS or REVIEW | Paternal PASS or REVIEW |
 |---|---:|---:|---:|---:|
@@ -29,7 +45,9 @@ Each parent contributed 48 positive sites at each of five target VAFs. The gener
 | 20% | 44/48 | 48/48 | 47/48 | 48/48 |
 | 35% | 21/48 | 15/48 | 44/48 | 42/48 |
 
-No transmission was assigned to the opposite parent. One 2% paternal transmission received child REVIEW. None of the 120 controls received parental PASS. PASS recall dropped at 2% when alternate fragments were scarce and at 35% when allele balance approached ordinary heterozygosity. These eight regions measure sensitivity in edited alignments. Genome-wide parental precision and generalization to biological families require independent validation. [Target VAFs and confidence intervals](parental/by_target_vaf.tsv) · [Measured VAF bins](parental/by_observed_vaf.tsv) · [Controls](parental/controls.tsv) · [All calls in the test regions](parental/all_region_calls.tsv)
+Across the 480 positives, 279 received correct-parent PASS and 412 received correct-parent PASS or REVIEW. None was assigned to the opposite parent. One 2% paternal transmission received child REVIEW. PASS recall was highest at 10–20%. At the 2% target, 21 of 96 sites had zero usable alternate fragments in the transmitting parent. At 35%, 49 of 96 sites received correct-parent REVIEW solely because parental allele balance approached ordinary heterozygosity. [Target VAFs and confidence intervals](parental/by_target_vaf.tsv) · [Measured VAF bins](parental/by_observed_vaf.tsv) · [Per-site review reasons](parental/per_site.tsv)
+
+The 120 controls comprised 24 sites each for ordinary inheritance, a constitutional child de novo variant, one erroneous parental fragment, trace parental signal, and child-only mosaicism. None received a maternal or paternal mosaic call at PASS or REVIEW. In particular, all 24 single-fragment errors received unresolved REVIEW. This experiment measures post-alignment sensitivity to transmitted mosaic SNVs in eight well-covered regions. Estimating genome-wide parental precision requires independently validated parental calls. [Control outcomes](parental/controls.tsv) · [All calls in the test regions](parental/all_region_calls.tsv)
 
 ## Comparison with external HG002 calls
 
