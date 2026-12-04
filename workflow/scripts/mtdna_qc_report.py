@@ -9,7 +9,7 @@ import math
 import os
 from pathlib import Path
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 # key, human label, group, display unit. Fractions stay fractions in TSV/JSON.
 FIELDS = [
@@ -270,6 +270,115 @@ def benchmark_html(benchmark, output_dir=None):
     return text
 
 
+
+def read_external_comparison(path, samples):
+    """Validate descriptive external evidence without assigning sample QC status."""
+    path = Path(path).resolve()
+    data = load_json(path)
+    if (not isinstance(data, dict) or type(data.get('schema_version')) is not int
+            or data['schema_version'] != 1 or data.get('status') != 'complete'
+            or data.get('comparison_type') != 'external_reference_comparison'):
+        raise ValueError('External comparison requires a complete schema_version=1 external_reference_comparison')
+
+    def text(value, label):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError('External comparison requires nonempty text: ' + label)
+        return value
+
+    def records(value, label):
+        if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
+            raise ValueError('External comparison requires a list of records: ' + label)
+        return value
+
+    def scalar(value):
+        if value is None or isinstance(value, str):
+            return
+        if type(value) in (int, float) and math.isfinite(value):
+            return
+        raise ValueError('External comparison values must be finite numbers, text or null')
+
+    sample = text(data.get('sample'), 'sample')
+    if sample not in samples:
+        raise ValueError('External comparison sample is absent from QC/family inputs: ' + sample)
+    text(data.get('title'), 'title')
+    for key in ('description', 'limitations'):
+        values = data.get(key)
+        if not isinstance(values, list):
+            raise ValueError('External comparison requires a text list: ' + key)
+        for value in values:
+            text(value, key)
+    for item in records(data.get('summary'), 'summary'):
+        if set(item) != {'metric', 'value'}:
+            raise ValueError('External comparison summary requires metric and value')
+        text(item['metric'], 'metric')
+        scalar(item['value'])
+    for item in records(data.get('tables'), 'tables'):
+        text(item.get('title'), 'table title')
+        columns = records(item.get('columns'), 'columns')
+        if not columns:
+            raise ValueError('External comparison table requires columns')
+        keys = []
+        for column in columns:
+            if set(column) != {'key', 'label'}:
+                raise ValueError('External comparison columns require key and label')
+            keys.append(text(column['key'], 'column key'))
+            text(column['label'], 'column label')
+        if len(set(keys)) != len(keys):
+            raise ValueError('External comparison column keys must be unique')
+        for row in records(item.get('rows'), 'rows'):
+            if set(row) != set(keys):
+                raise ValueError('External comparison row keys must match its columns')
+            for value in row.values():
+                scalar(value)
+    for item in records(data.get('sources'), 'sources'):
+        if set(item) != {'label', 'url'}:
+            raise ValueError('External comparison sources require label and url')
+        text(item['label'], 'source label')
+        url = text(item['url'], 'source url')
+        parsed = urlsplit(url)
+        if (parsed.scheme not in ('http', 'https') or not parsed.netloc
+                or parsed.username is not None or parsed.password is not None
+                or any(char.isspace() or ord(char) < 32 for char in url)):
+            raise ValueError('External comparison source URL must be an absolute http(s) URL without credentials')
+    sources = [fingerprint(path)]
+    for item in records(data.get('artifacts'), 'artifacts'):
+        if set(item) != {'label', 'path'}:
+            raise ValueError('External comparison artifacts require label and path')
+        text(item['label'], 'artifact label')
+        raw_path = text(item['path'], 'artifact path')
+        if '://' in raw_path or '\x00' in raw_path:
+            raise ValueError('External comparison artifact must be a local file')
+        artifact = Path(raw_path)
+        artifact = (artifact if artifact.is_absolute() else path.parent / artifact).resolve()
+        if not artifact.is_file():
+            raise ValueError('External comparison artifact is missing: ' + str(artifact))
+        item['path'] = str(artifact)
+        sources.append(fingerprint(artifact))
+    return data, sources
+
+
+def external_comparison_html(comparison, output_dir):
+    if comparison is None:
+        return ''
+    text = ('<section id="external-reference-comparison"><h2>External reference comparison</h2>'
+            '<h3>' + escaped(comparison['title']) + '</h3><p>Sample: <strong>' +
+            escaped(comparison['sample']) + '</strong>.</p>'
+            '<div class="notice">Consensus sequences and published sites do not establish a complete mtDNA truth set, '
+            'a clinical detection limit or trio accuracy. Existing caller filters, QC measurements and family eligibility are unchanged.</div>')
+    text += ''.join('<p>' + escaped(value) + '</p>' for value in comparison['description'])
+    text += record_table(comparison['summary'], [('metric', 'Comparison measure'), ('value', 'Result')])
+    for item in comparison['tables']:
+        text += '<h3>' + escaped(item['title']) + '</h3>' + record_table(item['rows'], [(column['key'], column['label']) for column in item['columns']])
+    text += '<ul>' + ''.join('<li>' + escaped(value) + '</li>' for value in comparison['limitations']) + '</ul>'
+    source_links = ['<a href="' + escaped(item['url']) + '">' + escaped(item['label']) + '</a>' for item in comparison['sources']]
+    artifact_links = ['<a href="' + escaped(relative_link(item['path'], output_dir)) + '">' + escaped(item['label']) + '</a>' for item in comparison['artifacts']]
+    if source_links:
+        text += '<p>Published sources: ' + ' · '.join(source_links) + '</p>'
+    if artifact_links:
+        text += '<p>Comparison files: ' + ' · '.join(artifact_links) + '</p>'
+    return text + '</section>'
+
+
 def nominal_support_html(details):
     coverage = details.get('coverage', {})
     rows = coverage.get('nominal_binomial_support', [])
@@ -344,8 +453,8 @@ def quality_sensitivity_html(path):
                 ('vafs', 'Allele fraction'), ('delta_pp', 'Change (percentage points)')]))
 
 
-def render_html(rows, links, output_dir, benchmark=None):
-    sections = [benchmark_html(benchmark, output_dir)]
+def render_html(rows, links, output_dir, benchmark=None, external_comparison=None):
+    sections = [benchmark_html(benchmark, output_dir), external_comparison_html(external_comparison, output_dir)]
     for group, title in [('coverage', 'Coverage and depth breadth'), ('library', 'Read and library measurements'), ('assessments', 'Independent assessments')]:
         columns = [key for key, _, category, _ in FIELDS if category == group]
         if group == 'assessments':
@@ -365,7 +474,7 @@ def render_html(rows, links, output_dir, benchmark=None):
             ''.join(sections) + '<h2>Interpretation</h2><ul>' + ''.join('<li>' + escaped(text) + '</li>' for text in LIMITATIONS) + '</ul></html>')
 
 
-def build_report(qc_jsons, family_summaries, output_prefix, benchmark_json=None):
+def build_report(qc_jsons, family_summaries, output_prefix, benchmark_json=None, external_comparison_json=None):
     prefix = Path(output_prefix).absolute()
     prefix.parent.mkdir(parents=True, exist_ok=True)
     rows, links, sources = read_inputs(qc_jsons, family_summaries)
@@ -377,7 +486,14 @@ def build_report(qc_jsons, family_summaries, output_prefix, benchmark_json=None)
     benchmark = load_json(benchmark_json) if benchmark_json else None
     if benchmark_json:
         sources.append(fingerprint(benchmark_json))
-    report = render_html(rows, links, prefix.parent, benchmark)
+    external_comparison = None
+    if external_comparison_json:
+        sample_ids = {item['sample'] for item in links.values()}
+        for name in family_summaries:
+            sample_ids.update(item['sample'] for item in load_json(name)['sample_qc'])
+        external_comparison, comparison_sources = read_external_comparison(external_comparison_json, sample_ids)
+        sources.extend(comparison_sources)
+    report = render_html(rows, links, prefix.parent, benchmark, external_comparison)
     headers = {key: dict(title=label + (' (fraction)' if unit == '%' else ''), description=label + (' (fraction 0–1)' if unit == '%' else ''), scale=False, format='{:,.4f}') for key, label, _, unit in FIELDS}
     headers.update({key: dict(title=key.replace('_', ' ').capitalize(), scale=False) for key in TEXT_FIELDS})
     multiqc = dict(id='trioscompass_mtdna_read_qc', section_name='mtDNA read and coverage QC', plot_type='table',
@@ -404,10 +520,11 @@ def main():
     parser.add_argument('--family-summaries', nargs='+', default=[])
     parser.add_argument('--output-prefix', required=True)
     parser.add_argument('--benchmark-json', help='Optional SMaHT benchmark receipt; unavailable results remain explicitly unavailable')
+    parser.add_argument('--external-comparison-json', help='Optional completed descriptive comparison with an external consensus or published sites; does not change QC or calls')
     args = parser.parse_args()
     if not args.qc_jsons and not args.family_summaries:
         parser.error('Provide --qc-jsons and/or --family-summaries')
-    result = build_report(args.qc_jsons, args.family_summaries, args.output_prefix, args.benchmark_json)
+    result = build_report(args.qc_jsons, args.family_summaries, args.output_prefix, args.benchmark_json, args.external_comparison_json)
     print(json.dumps(dict(status=result['status'], samples=result['samples'])))
 
 

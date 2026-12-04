@@ -35,6 +35,25 @@ class QcReportTests(unittest.TestCase):
         path.write_text(json.dumps(dict(family=family, sample_qc=[row])))
         return path
 
+
+    def comparison(self, sample='mixture', **updates):
+        artifact = self.root / 'comparison evidence.tsv'
+        artifact.write_text('allele\tstatus\n73A>G\tconcordant\n')
+        data = dict(schema_version=1, status='complete', comparison_type='external_reference_comparison',
+                    sample=sample, title='HG002 HPRC comparison',
+                    description=['Comparison of preserved calls with published reference evidence.'],
+                    summary=[dict(metric='Compared sites', value=1)],
+                    tables=[dict(title='Published sites', columns=[dict(key='allele', label='Allele'),
+                                dict(key='vaf', label='Measured VAF')],
+                                 rows=[dict(allele='73A>G', vaf='99.9876%')])],
+                    limitations=['Sample material may differ.'],
+                    sources=[dict(label='Publication', url='https://example.org/paper')],
+                    artifacts=[dict(label='Allele evidence', path=artifact.name)])
+        data.update(updates)
+        path = self.root / 'comparison.json'
+        path.write_text(json.dumps(data))
+        return path
+
     def test_standalone_mixture_keeps_zero_distinct_from_unknown(self):
         qc = self.qc(duplicate_fraction=0, breadth_ge_500=1)
         prefix = self.root / 'report' / 'mixture'
@@ -193,6 +212,83 @@ class QcReportTests(unittest.TestCase):
         path = self.root / 'old.variants.tsv'
         path.write_text('pos\tref\talt\n73\tA\tG\n')
         self.assertIn('not measured', REPORT.quality_sensitivity_html(path))
+
+
+    def test_external_comparison_preserves_qc_and_records_local_artifacts(self):
+        qc = self.qc(mtcn=800)
+        family = self.family(mtcn=800, qc_reasons='mtcn_out_of_range')
+        comparison = self.comparison()
+        before, after = self.root / 'before', self.root / 'report' / 'after'
+        REPORT.build_report([qc], [family], before)
+        receipt = REPORT.build_report([qc], [family], after, external_comparison_json=comparison)
+        for suffix in ('.tsv', '_mqc.json'):
+            self.assertEqual(Path(str(before) + suffix).read_bytes(), Path(str(after) + suffix).read_bytes())
+        rendered = after.with_suffix('.html').read_text()
+        self.assertIn('External reference comparison', rendered)
+        self.assertIn('99.9876%', rendered)
+        self.assertIn('a complete mtDNA truth set', rendered)
+        self.assertIn('clinical detection limit or trio accuracy', rendered)
+        self.assertIn('../comparison%20evidence.tsv', rendered)
+        fingerprints = {item['path']: item['sha256'] for item in receipt['inputs']}
+        for path in (comparison, self.root / 'comparison evidence.tsv'):
+            self.assertEqual(fingerprints[str(path.resolve())], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertIn('UNKNOWN', Path(str(after) + '_mqc.json').read_text())
+
+    def test_external_comparison_uses_exact_samples_in_family_only_inputs(self):
+        family = self.family(sample='colon:sample', family='FAM')
+        comparison = self.comparison(sample='colon:sample')
+        REPORT.build_report([], [family], self.root / 'family_report', external_comparison_json=comparison)
+        comparison = self.comparison(sample='sample')
+        with self.assertRaisesRegex(ValueError, 'sample is absent'):
+            REPORT.build_report([], [family], self.root / 'wrong_family_report', external_comparison_json=comparison)
+        self.assertFalse((self.root / 'wrong_family_report.html').exists())
+
+    def test_external_comparison_rejects_incomplete_or_malformed_receipts(self):
+        qc = self.qc()
+        malformed = [dict(status='running'), dict(schema_version=True),
+                     dict(sample='different'), dict(comparison_type='truth_benchmark'),
+                     dict(description='not a list'), dict(summary=[dict(metric='VAF', value=float('inf'))]),
+                     dict(summary=[dict(metric='VAF', value={'nested': 1})]),
+                     dict(tables=[dict(title='sites', columns=[dict(key='vaf', label='VAF')], rows=[dict(typo=1)])]),
+                     dict(tables=[dict(title='sites', columns=[dict(key='a', label='A'), dict(key='a', label='B')], rows=[])])]
+        for index, change in enumerate(malformed):
+            with self.subTest(change=change):
+                comparison = self.comparison(**change)
+                prefix = self.root / ('malformed' + str(index))
+                with self.assertRaises(ValueError):
+                    REPORT.build_report([qc], [], prefix, external_comparison_json=comparison)
+                self.assertFalse(prefix.with_suffix('.html').exists())
+
+    def test_external_comparison_escapes_text_and_rejects_unsafe_source_urls(self):
+        qc = self.qc()
+        comparison = self.comparison(title='<script>bad</script>',
+            description=['<img src=x onerror=alert(1)>'],
+            summary=[dict(metric='<b>metric</b>', value='<script>value</script>')],
+            tables=[dict(title='<i>table</i>', columns=[dict(key='allele', label='<u>column</u>')],
+                         rows=[dict(allele='<script>allele</script>')])],
+            limitations=['<script>limit</script>'],
+            sources=[dict(label='<img>source', url='https://example.org/?a=1&b=2')])
+        prefix = self.root / 'escaped_comparison'
+        REPORT.build_report([qc], [], prefix, external_comparison_json=comparison)
+        rendered = prefix.with_suffix('.html').read_text()
+        self.assertNotIn('<script>', rendered)
+        self.assertNotIn('<img', rendered)
+        self.assertIn('&lt;script&gt;bad&lt;/script&gt;', rendered)
+        self.assertIn('https://example.org/?a=1&amp;b=2', rendered)
+        for url in ('javascript:alert(1)', '//example.org/paper', 'ftp://example.org/paper',
+                    'https://name:password@example.org/paper', 'https://example.org/\npaper'):
+            comparison = self.comparison(sources=[dict(label='Publication', url=url)])
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, 'source URL'):
+                REPORT.build_report([qc], [], self.root / 'invalid_source', external_comparison_json=comparison)
+        self.assertFalse((self.root / 'invalid_source.html').exists())
+
+    def test_external_comparison_requires_existing_local_artifact_files(self):
+        qc = self.qc()
+        for path in ('missing.tsv', str(self.root), 'https://example.org/data.tsv'):
+            comparison = self.comparison(artifacts=[dict(label='Evidence', path=path)])
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'artifact'):
+                REPORT.build_report([qc], [], self.root / 'invalid_artifact', external_comparison_json=comparison)
+        self.assertFalse((self.root / 'invalid_artifact.html').exists())
 
 
 if __name__ == '__main__':
