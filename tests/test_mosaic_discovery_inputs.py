@@ -1,0 +1,82 @@
+"""Indexed input regressions for padded alleles and per-sample phase markers."""
+from contextlib import ExitStack
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import pysam
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workflow/scripts"))
+import mosaic_snv as mosaic
+
+
+class DiscoveryInputTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.directory = Path(work.name)
+
+    def classify_inputs(self, records, start=0, end=400):
+        header = ("##fileformat=VCFv4.2\n##contig=<ID=chr1,length=400>\n"
+                  '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+                  '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">\n'
+                  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t")
+        with ExitStack() as stack:
+            readers = []
+            for source, lines in records.items():
+                samples = mosaic.ROLES[:1] if source == "M2" else mosaic.ROLES
+                vcf = self.directory / (source + ".vcf")
+                with vcf.open("w") as out:
+                    out.write(header + "\t".join(samples) + "\n")
+                    for pos, ref, alt, *calls in lines:
+                        out.write("\t".join(["chr1", str(pos), ".", ref, alt, ".", ".", ".", "GT:AD", *calls]) + "\n")
+                indexed = pysam.tabix_index(str(vcf), preset="vcf", force=True)
+                readers.append((source, stack.enter_context(pysam.VariantFile(indexed))))
+            selected, anchors = mosaic.read_inputs("chr1", start, end, readers, mosaic.ROLES, 400, mosaic.HET_RHO)
+        return dict(selected), anchors
+
+    def test_single_substitution_in_padded_record_owns_normalized_core(self):
+        # Both records have an indel as the first ALT. Preserve the second ALT's AD.
+        records = {"M2": [(100, "AT", "A,GT", "0/2:60,0,20"),
+                          (100, "ATC", "A,ACC", "0/2:60,0,20")],
+                   "HC": [(100, "ATC", "A,ACC", "0/2:41,0,39", "0/0:80,0,0", "0/0:70,0,0")]}
+        first, _ = self.classify_inputs(records, 0, 100)
+        second, anchors = self.classify_inputs(records, 100, 200)
+        self.assertEqual(list(first), [(99, "A", "G")])
+        self.assertEqual(list(second), [(100, "T", "C")])
+        self.assertEqual(second[100, "T", "C"].nominations(), ["HC", "M2"])
+        self.assertEqual(anchors[0][100], ("T", "C"))
+        for alt in ("A", "GGC", "ATC", "<NON_REF>"):
+            self.assertIsNone(mosaic.normalized_snv(99, "ATC", alt))
+
+    def test_conflicting_genotypes_are_sample_specific_and_ignore_no_calls(self):
+        het, ref, hom, missing = "0/1:40,40", "0/0:80,0", "1/1:0,80", "./.:.,."
+        records = {"DV": [(60, "A", "C", het, het, het), (70, "A", "C", het, ref, ref),
+                          (80, "A", "C", het, ref, ref), (90, "AT", "GT", het, ref, ref)],
+                   "HC": [(60, "A", "C", ref, hom, missing),
+                          (70, "A", "C", het, ref, ref), (70, "A", "G", ref, ref, ref),
+                          (80, "A", "G", het, ref, ref), (90, "A", "G", ref, ref, ref)]}
+        for streams in (records, dict(reversed(records.items()))):
+            _, (child, father, mother) = self.classify_inputs(streams)
+            self.assertNotIn(59, child)  # heterozygous vs homozygous reference
+            self.assertNotIn(59, father)  # heterozygous vs homozygous alternate
+            self.assertEqual(mother[59], ("A", "C"))  # second caller has no genotype
+            self.assertEqual(child[69], ("A", "C"))  # split sibling ALT has dosage zero
+            self.assertNotIn(79, child)  # distinct heterozygous ALT in each caller
+            self.assertNotIn(89, child)  # homozygous conflict across padded representations
+
+    def test_mutect_explicit_zero_cannot_nominate_but_missing_ad_is_distinct(self):
+        records = {"M2": [(31, "A", "C,G", "0/1:75,5,0"), (32, "A", "T", "0/0:0,0"),
+                          (33, "A", "G", "0/1:.,."), (34, "A", "C,G", "0/1:75,5,0")],
+                   "HC": [(34, "A", "G", "0/1:40,40", "0/0:80,0", "0/0:80,0")]}
+        sites, _ = self.classify_inputs(records)
+        self.assertEqual(set(sites), {(30, "A", "C"), (32, "A", "G"), (33, "A", "C"), (33, "A", "G")})
+        rescued = sites[33, "A", "G"]
+        self.assertEqual(rescued.nominations(), ["HC"])
+        self.assertEqual(rescued.mutect_status, "zero_alt_support")
+        self.assertEqual(sites[32, "A", "G"].mutect_status, "eligible")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -64,6 +64,36 @@ class MosaicTests(unittest.TestCase):
         self.assertEqual(mosaic.family_state([child, high_parent, ref_parent], 2), "inherited")
         self.assertEqual(mosaic.family_state([child, low_parent, ref_parent], 1), "unknown")
 
+    def test_configurable_pass_guards_and_transmitted_child_quality(self):
+        clear, background = measures(80, 0), measures(80, 1)
+        low_child = measures(80, 4)
+        self.assertEqual(mosaic.classify([low_child, background, clear])[1], "PASS")
+        call = mosaic.classify([low_child, background, clear], min_child_alt=5, max_parental_alt=0)
+        self.assertEqual(call, ("child_mosaic", "REVIEW", "weak_alt_support,parental_alt_above_limit"))
+        self.assertEqual(mosaic.classify([measures(80, 5), clear, clear], min_child_alt=5, max_parental_alt=0)[1], "PASS")
+        child, mom = measures(80, 40), measures(80, 8)
+        self.assertEqual(mosaic.classify([child, clear, mom], max_parent_depths=(50, 80))[1], "PASS")
+        call = mosaic.classify([child, clear, mom], require_parent_phase=True, max_parent_depths=(90, 79.9))
+        self.assertEqual(call, ("maternal_mosaic", "REVIEW", "parent_phase_required,high_parent_depth"))
+        child.update(alt_reverse=0, alt_forward=40, alt_end=40, alt_noisy=40)
+        self.assertEqual(mosaic.classify([child, clear, mom]),
+                         ("maternal_mosaic", "REVIEW", "child_single_strand,child_read_context"))
+
+    def test_measured_parent_depth_limits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "coverage.tsv"
+            path.write_text("sample\tautosomal_median_depth\nmom\t77\ndad\t75.5\ndad\t75.5\n")
+            self.assertEqual(mosaic.parent_depth_limits(path, ["dad", "mom"], 1.5), (113.25, 115.5))
+            with self.assertRaisesRegex(ValueError, "Missing.*unknown"):
+                mosaic.parent_depth_limits(path, ["mom", "unknown"], 1.5)
+            with path.open("a") as out:
+                out.write("dad\t99\n")
+            with self.assertRaisesRegex(ValueError, "Conflicting.*dad"):
+                mosaic.parent_depth_limits(path, ["dad", "mom"], 1.5)
+            path.write_text("sample\tautosomal_median_depth\nmom\tNA\ndad\t75.5\n")
+            with self.assertRaisesRegex(ValueError, "Invalid.*mom"):
+                mosaic.parent_depth_limits(path, ["dad", "mom"], 1.5)
+
     def test_discovery_and_collapsing_overlapping_mates(self):
         import pysam
         with tempfile.TemporaryDirectory() as tmp:

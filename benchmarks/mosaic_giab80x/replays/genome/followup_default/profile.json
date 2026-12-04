@@ -1,0 +1,265 @@
+{
+  "label": "followup_genome",
+  "candidates": 739719,
+  "settings": {
+    "min_child_alt": 5,
+    "max_parental_alt": 0,
+    "require_parent_phase": true,
+    "het_rho": 0.005,
+    "min_parent_balance_z": 3,
+    "max_parent_depth_ratio": 1.5,
+    "parent_median_depth": {
+      "father": 77.187672,
+      "mother": 76.582828
+    },
+    "parent_max_depth": {
+      "father": 115.781508,
+      "mother": 114.87424200000001
+    }
+  },
+  "pass_by_role": {
+    "all": {
+      "child": {
+        "default_pass": 1134,
+        "five_alt": 640,
+        "zero_parent_alt": 754,
+        "profile_pass": 455
+      },
+      "father": {
+        "default_pass": 766,
+        "phase": 181,
+        "depth": 576,
+        "z": 652,
+        "phase_and_depth": 123,
+        "profile_pass": 26
+      },
+      "mother": {
+        "default_pass": 600,
+        "phase": 141,
+        "depth": 530,
+        "z": 500,
+        "phase_and_depth": 121,
+        "profile_pass": 29
+      }
+    },
+    "chr15_20_24Mb": {
+      "child": {
+        "default_pass": 2,
+        "five_alt": 1,
+        "zero_parent_alt": 0,
+        "profile_pass": 0
+      },
+      "father": {
+        "default_pass": 122,
+        "phase": 31,
+        "depth": 22,
+        "z": 118,
+        "phase_and_depth": 8,
+        "profile_pass": 5
+      },
+      "mother": {
+        "default_pass": 38,
+        "phase": 9,
+        "depth": 14,
+        "z": 34,
+        "phase_and_depth": 6,
+        "profile_pass": 3
+      }
+    }
+  },
+  "phase_coverage": {
+    "all_candidates": {
+      "child": {
+        "alleles": 739719,
+        "eligible_marker": 266348,
+        "eligible_marker_fraction": 0.3600664576683849,
+        "phase_informative": 116026,
+        "phase_informative_fraction": 0.15685145305176695,
+        "partial": 68010,
+        "complete": 48016
+      },
+      "father": {
+        "alleles": 739719,
+        "eligible_marker": 248002,
+        "eligible_marker_fraction": 0.3352651479818688,
+        "phase_informative": 87424,
+        "phase_informative_fraction": 0.11818541905777734,
+        "partial": 56669,
+        "complete": 30755
+      },
+      "mother": {
+        "alleles": 739719,
+        "eligible_marker": 250455,
+        "eligible_marker_fraction": 0.33858127207764027,
+        "phase_informative": 89739,
+        "phase_informative_fraction": 0.12131498582569868,
+        "partial": 58151,
+        "complete": 31588
+      }
+    },
+    "all_parental_pass": {
+      "child": {
+        "alleles": 1366,
+        "eligible_marker": 809,
+        "eligible_marker_fraction": 0.5922401171303074,
+        "phase_informative": 628,
+        "phase_informative_fraction": 0.45973645680819913,
+        "partial": 0,
+        "complete": 628
+      },
+      "father": {
+        "alleles": 1366,
+        "eligible_marker": 461,
+        "eligible_marker_fraction": 0.3374816983894583,
+        "phase_informative": 181,
+        "phase_informative_fraction": 0.13250366032210834,
+        "partial": 181,
+        "complete": 0
+      },
+      "mother": {
+        "alleles": 1366,
+        "eligible_marker": 451,
+        "eligible_marker_fraction": 0.3301610541727672,
+        "phase_informative": 141,
+        "phase_informative_fraction": 0.10322108345534407,
+        "partial": 141,
+        "complete": 0
+      }
+    },
+    "assigned_parent_pass": {
+      "father": {
+        "alleles": 766,
+        "eligible_marker": 290,
+        "eligible_marker_fraction": 0.3785900783289817,
+        "phase_informative": 181,
+        "phase_informative_fraction": 0.2362924281984334,
+        "partial": 181,
+        "complete": 0
+      },
+      "mother": {
+        "alleles": 600,
+        "eligible_marker": 248,
+        "eligible_marker_fraction": 0.41333333333333333,
+        "phase_informative": 141,
+        "phase_informative_fraction": 0.235,
+        "partial": 141,
+        "complete": 0
+      }
+    }
+  },
+  "verified_against_actual_profile": null,
+  "child_calibration": {
+    "default": {
+      "scored_calls": 187,
+      "scored_matches": 79,
+      "scored_unmatched": 108,
+      "precision": 0.42245989304812837,
+      "truth_alleles": 85,
+      "recovered_truth": 79,
+      "recall": 0.9294117647058824,
+      "recall_by_orthogonal_vaf": {
+        "<5%": {
+          "recovered_truth": 2,
+          "truth_alleles": 2,
+          "recall": 1.0
+        },
+        "5-<10%": {
+          "recovered_truth": 31,
+          "truth_alleles": 35,
+          "recall": 0.8857142857142857
+        },
+        "10-<20%": {
+          "recovered_truth": 46,
+          "truth_alleles": 47,
+          "recall": 0.9787234042553191
+        },
+        "20-30%": {
+          "recovered_truth": 0,
+          "truth_alleles": 1,
+          "recall": 0.0
+        },
+        ">30%": {
+          "recovered_truth": 0,
+          "truth_alleles": 0,
+          "recall": null
+        }
+      },
+      "precision_by_observed_vaf": {
+        "5-<10%": {
+          "scored_matches": 13,
+          "scored_calls": 103,
+          "scored_unmatched": 90,
+          "precision": 0.1262135922330097
+        },
+        "10-<20%": {
+          "scored_matches": 64,
+          "scored_calls": 80,
+          "scored_unmatched": 16,
+          "precision": 0.8
+        },
+        "20-30%": {
+          "scored_matches": 2,
+          "scored_calls": 4,
+          "scored_unmatched": 2,
+          "precision": 0.5
+        }
+      }
+    },
+    "profile": {
+      "scored_calls": 93,
+      "scored_matches": 77,
+      "scored_unmatched": 16,
+      "precision": 0.8279569892473119,
+      "truth_alleles": 85,
+      "recovered_truth": 77,
+      "recall": 0.9058823529411765,
+      "recall_by_orthogonal_vaf": {
+        "<5%": {
+          "recovered_truth": 2,
+          "truth_alleles": 2,
+          "recall": 1.0
+        },
+        "5-<10%": {
+          "recovered_truth": 30,
+          "truth_alleles": 35,
+          "recall": 0.8571428571428571
+        },
+        "10-<20%": {
+          "recovered_truth": 45,
+          "truth_alleles": 47,
+          "recall": 0.9574468085106383
+        },
+        "20-30%": {
+          "recovered_truth": 0,
+          "truth_alleles": 1,
+          "recall": 0.0
+        },
+        ">30%": {
+          "recovered_truth": 0,
+          "truth_alleles": 0,
+          "recall": null
+        }
+      },
+      "precision_by_observed_vaf": {
+        "5-<10%": {
+          "scored_matches": 12,
+          "scored_calls": 26,
+          "scored_unmatched": 14,
+          "precision": 0.46153846153846156
+        },
+        "10-<20%": {
+          "scored_matches": 63,
+          "scored_calls": 65,
+          "scored_unmatched": 2,
+          "precision": 0.9692307692307692
+        },
+        "20-30%": {
+          "scored_matches": 2,
+          "scored_calls": 2,
+          "scored_unmatched": 0,
+          "precision": 1.0
+        }
+      }
+    }
+  }
+}

@@ -447,3 +447,13 @@ that verified environment; workflow execution requires no pip/Conda installation
 ## Nuclear mosaic SNVs
 
 Set `mosaic.enable: true` to include autosomal child and transmitted-parent mosaic SNVs. `mosaic_all` runs that branch using the existing pedigree, indexed alignments and upstream trio callsets. See [MOSAIC.md](../MOSAIC.md) for input templates, outputs and scoring assumptions.
+
+`min_child_alt` sets the minimum alternate fragments in the child (4–200, default 4). `max_parental_alt` sets the maximum in each parent for child mosaic PASS (0 or 1, default 1). For example, `min_child_alt: 5` and `max_parental_alt: 0` select the five-fragment, zero-parental-support rule. Candidates that fail an additional PASS criterion remain available in REVIEW.
+
+For transmitted-parent calls, `require_parent_phase: true` requires partial-haplotype support in the transmitting parent. `min_parent_balance_z: 3` additionally requires a parental allele-balance z score of at least 3 even when phasing supports the call. `max_parent_depth_ratio: 1.5` limits carrier fragment depth to 1.5 times the sample’s median autosomal depth. These three requirements are optional and can be used together. The depth reference comes from chromosome-coverage QC (median of the 22 autosomal mean depths). Set `parent_depth_table` to a tab-delimited path with columns `sample` and `autosomal_median_depth` to supply these sample-specific measurements from the same alignments when running without that QC. The comparison uses measured fragment depth at the site and chromosome-level read depth as a coverage proxy.
+
+For an existing family VCF, the following `bcftools` expression selects the same five-fragment, zero-parental-support subset of child PASS calls. Confirm that the sample order is child, father, mother using `bcftools query -l`. The archived GIAB VCF returns 450 genome-wide calls with bcftools 1.21.
+
+```bash
+bcftools view -f PASS -i 'INFO/CLASS="child_mosaic" && FMT/AD[0:1]>=5 && FMT/AD[1:1]=0 && FMT/AD[2:1]=0' family.vcf.gz
+```

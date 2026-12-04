@@ -2,7 +2,7 @@
 
 The published run used HG002 as the child, HG003 as the father and HG004 as the mother. To reproduce its read evidence, use the selected public flowcells, per-sample downsampling fractions and seed in the [alignment input manifest](../inputs.tsv). Independently downsampled alignments can produce different VAFs and calls.
 
-The archived numerical results describe commit `74c5a93`. To reproduce that caller, use a checkout of that revision for the workflow commands. Running the current caller on the same inputs is a comparison with the archived results. The replay and audit scripts can be invoked from the current checkout.
+The archived numerical results describe commit `74c5a93`. To reproduce that caller, use a checkout of that revision for the workflow commands. Running the current caller on the same inputs is a comparison with the archived results. The replay and audit scripts can be invoked from the current checkout. The complete paired reclassifications and their measured effects on PASS calls are available in the [whole-genome replay report](../replays/README.md).
 
 ## Prepare the trio
 

@@ -32,6 +32,17 @@ def make_vcf(path, sample, sites, indexed=False):
 
 
 class ChildScoringTest(unittest.TestCase):
+    def test_raw_padded_snv_matches_correct_genotype_allele(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'input.vcf'
+            path.write_text('##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n'
+                            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+                            '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tchild\n'
+                            'chr1\t10\t.\tGA\tG,GT\t50\tPASS\t.\tGT\t0/2\n')
+            with pysam.VariantFile(pysam.tabix_index(str(path), preset='vcf')) as source:
+                self.assertEqual(score.observed_genotype(source, ('chr1',11,'A','T'), 'child'), (1,1,'0/2'))
+                self.assertEqual(score.observed_genotype(source, ('chr1',10,'G','T'), 'child'), (0,0,'.'))
+
     def test_end_to_end_masks_and_vaf(self):
         with tempfile.TemporaryDirectory() as tmp:
             run=Path(tmp)

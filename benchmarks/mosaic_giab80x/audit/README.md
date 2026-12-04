@@ -60,3 +60,13 @@ To regenerate the supplemental phase table after reproducing the original eight-
 ```bash
 python3 benchmarks/mosaic_giab80x/audit/audit.py --extract-spike-phase "$SPIKE_RUN/classified"
 ```
+
+## Audit a new genome-wide classification
+
+Supply a three-sample GIAB VCF and the matching directory produced by `score_child.py`. This mode checks child PASS allele identities and counts against the fresh score tables, and reports the new child thresholds and parental burdens. The retrospective external comparison and regional spike-in labels belong to the archived experiment and run through the separate `--check` command above. [Paired whole-genome replays](../replays/README.md)
+
+```bash
+python3 benchmarks/mosaic_giab80x/audit/audit.py \
+    --genome-callset "$run_dir/results/GIAB.vcf.gz" \
+    --child-score-dir "$run_dir/results/child_score"
+```

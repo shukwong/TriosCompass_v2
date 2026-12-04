@@ -74,6 +74,11 @@ mosaic:
   enable: false
   shard_bp: 10000000
   callable_mask: true
+  min_child_alt: 4
+  max_parental_alt: 1
+  require_parent_phase: false
+  max_parent_depth_ratio: null
+  min_parent_balance_z: null
 phasing:
   enable: false
   window_size: 10000

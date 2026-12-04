@@ -32,9 +32,9 @@ def balance_z(depth, alt):
     return (depth / 2 - alt) / math.sqrt(depth * 0.25 * (1 + (depth - 1) * 0.005))
 
 
-def pass_calls():
+def pass_calls(path):
     """The archived VCF is biallelic. Use integer fragment counts to avoid rounded AF."""
-    with gzip.open(BENCH / "callset/GIAB.vcf.gz", "rt") as stream:
+    with gzip.open(path, "rt") as stream:
         for line in stream:
             if line.startswith("#CHROM"):
                 if line.rstrip().split("\t")[9:] != SAMPLES:
@@ -53,9 +53,9 @@ def pass_calls():
             yield (chrom, pos, ref, alt), classification, counts
 
 
-def audit_child(children):
-    truth = {key(row) for row in table("child/child_per_truth.tsv")}
-    queries = {key(row): row for row in table("child/child_queries.tsv.gz") if row["tier"] == "PASS"}
+def audit_child(children, score_dir):
+    truth = {key(row) for row in table(score_dir / "child_per_truth.tsv")}
+    queries = {key(row): row for row in table(score_dir / "child_queries.tsv.gz") if row["tier"] == "PASS"}
     if queries.keys() != children.keys():
         raise ValueError("Exact child PASS allele keys differ between VCF and scored queries")
     scored = set()
@@ -82,10 +82,12 @@ def audit_child(children):
     one_parent = {s for s, (_, f, m) in children.items() if f[1] + m[1] == 1}
     # In this callset a child PASS inside either region mask is inside both.
     callable_sites = {s for s, row in queries.items() if row['coverage_callable'] == '1'}
-    summary = json.loads((BENCH / 'child/child_score_summary.json').read_text())
+    summary = json.loads((score_dir / 'child_score_summary.json').read_text())
     bp_inside = summary['GIAB_callable_intersection_bp']
     bp_outside = summary['coverage_callable_bp'] - bp_inside
-    density_ratio = (len(callable_sites - inside) / bp_outside) / (len(callable_sites & inside) / bp_inside)
+    in_count = len(callable_sites & inside)
+    density_ratio = (round(len(callable_sites - inside) * bp_inside / (bp_outside * in_count), 2)
+                     if bp_outside and bp_inside and in_count else None)
     support_inside = {}
     for n in (4, 5):
         equal = {s for s in inside if children[s][0][1] == n}
@@ -95,12 +97,12 @@ def audit_child(children):
                 genome_wide_exactly_four_alt=sum(c[0][1] == 4 for c in children.values()),
                 inside_giab_by_exact_child_alt=support_inside,
                 callable_bp_inside_giab=bp_inside, callable_bp_outside_giab=bp_outside,
-                callable_pass_density_outside_over_inside=round(density_ratio, 2),
+                callable_pass_density_outside_over_inside=density_ratio,
                 one_parent_alt_scored_matches=len(one_parent & scored & truth),
                 one_parent_alt_scored_unmatched=len((one_parent & scored) - truth), thresholds=thresholds)
 
 
-def audit_parents(parents):
+def audit_parents(parents, score_dir):
     bins = {name: [] for name in ('z_lt3', 'z_3_to_lt4', 'z_ge4')}
     vafs = []
     roles = Counter()
@@ -110,14 +112,14 @@ def audit_parents(parents):
         bins[name].append((depth, alt/depth, chrom == 'chr15' and 20000000 <= int(pos) - 1 < 24000000))
         roles[role] += 1
         vafs.append(alt/depth)
-    inside = sum(int(row['count']) for row in table('child/genome_wide_burdens.tsv')
+    inside = sum(int(row['count']) for row in table(score_dir / 'genome_wide_burdens.tsv')
                  if row['scope'] == 'GIAB_BED' and row['tier'] == 'PASS' and row['classification'] in PARENTS)
-    bands = {name: dict(n=len(calls), median_parent_depth=median(x[0] for x in calls),
-                        median_parent_vaf=round(median(x[1] for x in calls), 4),
+    bands = {name: dict(n=len(calls), median_parent_depth=median(x[0] for x in calls) if calls else None,
+                        median_parent_vaf=round(median(x[1] for x in calls), 4) if calls else None,
                         parent_depth_above_115=sum(x[0] > 115 for x in calls),
                         chr15_20_to_24_Mb=sum(x[2] for x in calls)) for name, calls in bins.items()}
     return dict(genome_wide_pass=len(parents), by_parent=roles, inside_giab=inside,
-                outside_giab=len(parents)-inside, median_parent_vaf=round(median(vafs), 4),
+                outside_giab=len(parents)-inside, median_parent_vaf=round(median(vafs), 4) if vafs else None,
                 parent_vaf_below_10pct=sum(v < 0.1 for v in vafs), balance_groups=bands)
 
 
@@ -190,13 +192,21 @@ def main():
     parser.add_argument('--check', action='store_true', help='Compare fresh results to the published audit')
     parser.add_argument('--extract-spike-phase', type=Path, metavar='CLASSIFIED_DIR',
                         help='Instead export the supplemental phase TSV from original regional evidence')
+    parser.add_argument('--genome-callset', type=Path, help='Audit a fresh three-sample GIAB mosaic VCF')
+    parser.add_argument('--child-score-dir', type=Path, help='Matching score_child.py output directory')
     args = parser.parse_args()
+    if bool(args.genome_callset) != bool(args.child_score_dir):
+        parser.error('--genome-callset and --child-score-dir must be supplied together')
+    if args.genome_callset and (args.check or args.extract_spike_phase):
+        parser.error('a fresh genome audit is a separate mode from the archived checks')
     if args.extract_spike_phase:
         extract_phase(args.extract_spike_phase)
         return
     children = {}
     parents = []
-    for site, cls, counts in pass_calls():
+    source_vcf = args.genome_callset or BENCH / 'callset/GIAB.vcf.gz'
+    score_dir = args.child_score_dir.resolve() if args.child_score_dir else BENCH / 'child'
+    for site, cls, counts in pass_calls(source_vcf):
         if cls == 'child_mosaic':
             if site in children:
                 raise ValueError(f'Duplicate child PASS at {site}')
@@ -204,8 +214,9 @@ def main():
         elif cls in PARENTS:
             dp, alt = counts[1 if cls == 'paternal_mosaic' else 2]
             parents.append((site, PARENTS[cls], dp, alt))
-    results = dict(child=audit_child(children), parental=audit_parents(parents),
-                   spike_in=audit_spikes(), external=audit_external())
+    results = dict(child=audit_child(children, score_dir), parental=audit_parents(parents, score_dir))
+    if not args.genome_callset:
+        results.update(spike_in=audit_spikes(), external=audit_external())
     if args.check:
         if results != json.loads((HERE/'results.json').read_text()):
             raise SystemExit('Retrospective counts differ from the packaged audit')

@@ -1,0 +1,292 @@
+{
+  "label": "followup_regional",
+  "candidates": 1075,
+  "settings": {
+    "min_child_alt": 5,
+    "max_parental_alt": 0,
+    "require_parent_phase": true,
+    "het_rho": 0.005,
+    "min_parent_balance_z": 3,
+    "max_parent_depth_ratio": 1.5,
+    "parent_median_depth": {
+      "father": 77.187672,
+      "mother": 76.582828
+    },
+    "parent_max_depth": {
+      "father": 115.781508,
+      "mother": 114.87424200000001
+    }
+  },
+  "pass_by_role": {
+    "all": {
+      "child": {
+        "default_pass": 24,
+        "five_alt": 24,
+        "zero_parent_alt": 24,
+        "profile_pass": 24
+      },
+      "father": {
+        "default_pass": 144,
+        "phase": 35,
+        "depth": 136,
+        "z": 132,
+        "phase_and_depth": 34,
+        "profile_pass": 22
+      },
+      "mother": {
+        "default_pass": 137,
+        "phase": 43,
+        "depth": 130,
+        "z": 123,
+        "phase_and_depth": 42,
+        "profile_pass": 28
+      }
+    },
+    "chr15_20_24Mb": {
+      "child": {
+        "default_pass": 0,
+        "five_alt": 0,
+        "zero_parent_alt": 0,
+        "profile_pass": 0
+      },
+      "father": {
+        "default_pass": 0,
+        "phase": 0,
+        "depth": 0,
+        "z": 0,
+        "phase_and_depth": 0,
+        "profile_pass": 0
+      },
+      "mother": {
+        "default_pass": 0,
+        "phase": 0,
+        "depth": 0,
+        "z": 0,
+        "phase_and_depth": 0,
+        "profile_pass": 0
+      }
+    }
+  },
+  "phase_coverage": {
+    "all_candidates": {
+      "child": {
+        "alleles": 1075,
+        "eligible_marker": 341,
+        "eligible_marker_fraction": 0.3172093023255814,
+        "phase_informative": 191,
+        "phase_informative_fraction": 0.17767441860465116,
+        "partial": 15,
+        "complete": 176
+      },
+      "father": {
+        "alleles": 1075,
+        "eligible_marker": 290,
+        "eligible_marker_fraction": 0.26976744186046514,
+        "phase_informative": 74,
+        "phase_informative_fraction": 0.06883720930232558,
+        "partial": 43,
+        "complete": 31
+      },
+      "mother": {
+        "alleles": 1075,
+        "eligible_marker": 206,
+        "eligible_marker_fraction": 0.19162790697674417,
+        "phase_informative": 66,
+        "phase_informative_fraction": 0.061395348837209304,
+        "partial": 48,
+        "complete": 18
+      }
+    },
+    "all_parental_pass": {
+      "child": {
+        "alleles": 281,
+        "eligible_marker": 96,
+        "eligible_marker_fraction": 0.3416370106761566,
+        "phase_informative": 77,
+        "phase_informative_fraction": 0.27402135231316727,
+        "partial": 0,
+        "complete": 77
+      },
+      "father": {
+        "alleles": 281,
+        "eligible_marker": 79,
+        "eligible_marker_fraction": 0.28113879003558717,
+        "phase_informative": 35,
+        "phase_informative_fraction": 0.12455516014234876,
+        "partial": 35,
+        "complete": 0
+      },
+      "mother": {
+        "alleles": 281,
+        "eligible_marker": 69,
+        "eligible_marker_fraction": 0.24555160142348753,
+        "phase_informative": 43,
+        "phase_informative_fraction": 0.15302491103202848,
+        "partial": 43,
+        "complete": 0
+      }
+    },
+    "assigned_parent_pass": {
+      "father": {
+        "alleles": 144,
+        "eligible_marker": 43,
+        "eligible_marker_fraction": 0.2986111111111111,
+        "phase_informative": 35,
+        "phase_informative_fraction": 0.24305555555555555,
+        "partial": 35,
+        "complete": 0
+      },
+      "mother": {
+        "alleles": 137,
+        "eligible_marker": 57,
+        "eligible_marker_fraction": 0.41605839416058393,
+        "phase_informative": 43,
+        "phase_informative_fraction": 0.31386861313868614,
+        "partial": 43,
+        "complete": 0
+      }
+    }
+  },
+  "verified_against_actual_profile": 1075,
+  "spike_calibration": {
+    "correct_parent_by_target": [
+      {
+        "source_parent": "father",
+        "target_vaf": 0.02,
+        "n": 48,
+        "default_pass": 2,
+        "phase": 0,
+        "depth": 1,
+        "z": 2,
+        "phase_and_depth": 0,
+        "profile_pass": 0,
+        "pass_or_review": 23
+      },
+      {
+        "source_parent": "father",
+        "target_vaf": 0.05,
+        "n": 48,
+        "default_pass": 32,
+        "phase": 6,
+        "depth": 28,
+        "z": 32,
+        "phase_and_depth": 5,
+        "profile_pass": 5,
+        "pass_or_review": 45
+      },
+      {
+        "source_parent": "father",
+        "target_vaf": 0.1,
+        "n": 48,
+        "default_pass": 46,
+        "phase": 4,
+        "depth": 44,
+        "z": 46,
+        "phase_and_depth": 4,
+        "profile_pass": 4,
+        "pass_or_review": 48
+      },
+      {
+        "source_parent": "father",
+        "target_vaf": 0.2,
+        "n": 48,
+        "default_pass": 48,
+        "phase": 12,
+        "depth": 47,
+        "z": 48,
+        "phase_and_depth": 12,
+        "profile_pass": 12,
+        "pass_or_review": 48
+      },
+      {
+        "source_parent": "father",
+        "target_vaf": 0.35,
+        "n": 48,
+        "default_pass": 15,
+        "phase": 13,
+        "depth": 15,
+        "z": 3,
+        "phase_and_depth": 13,
+        "profile_pass": 1,
+        "pass_or_review": 42
+      },
+      {
+        "source_parent": "mother",
+        "target_vaf": 0.02,
+        "n": 48,
+        "default_pass": 4,
+        "phase": 2,
+        "depth": 4,
+        "z": 4,
+        "phase_and_depth": 2,
+        "profile_pass": 2,
+        "pass_or_review": 23
+      },
+      {
+        "source_parent": "mother",
+        "target_vaf": 0.05,
+        "n": 48,
+        "default_pass": 24,
+        "phase": 4,
+        "depth": 22,
+        "z": 24,
+        "phase_and_depth": 3,
+        "profile_pass": 3,
+        "pass_or_review": 44
+      },
+      {
+        "source_parent": "mother",
+        "target_vaf": 0.1,
+        "n": 48,
+        "default_pass": 43,
+        "phase": 8,
+        "depth": 41,
+        "z": 43,
+        "phase_and_depth": 8,
+        "profile_pass": 8,
+        "pass_or_review": 48
+      },
+      {
+        "source_parent": "mother",
+        "target_vaf": 0.2,
+        "n": 48,
+        "default_pass": 44,
+        "phase": 14,
+        "depth": 42,
+        "z": 44,
+        "phase_and_depth": 14,
+        "profile_pass": 14,
+        "pass_or_review": 47
+      },
+      {
+        "source_parent": "mother",
+        "target_vaf": 0.35,
+        "n": 48,
+        "default_pass": 21,
+        "phase": 15,
+        "depth": 20,
+        "z": 7,
+        "phase_and_depth": 15,
+        "profile_pass": 1,
+        "pass_or_review": 44
+      }
+    ],
+    "controls": 120,
+    "controls_parental_pass": {
+      "default_pass": 0,
+      "phase": 0,
+      "depth": 0,
+      "z": 0,
+      "phase_and_depth": 0,
+      "profile_pass": 0
+    },
+    "off_design_parental_pass": {
+      "default_pass": 2,
+      "phase": 0,
+      "depth": 2,
+      "z": 2,
+      "phase_and_depth": 0,
+      "profile_pass": 0
+    }
+  }
+}

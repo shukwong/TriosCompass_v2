@@ -1,0 +1,152 @@
+[
+  {
+    "before": "74c5a93",
+    "after": "fda649c",
+    "autosomes": {
+      "child": {
+        "before": 1126,
+        "after": 1131,
+        "kept": 1126,
+        "gained": 5,
+        "lost": 0
+      },
+      "father": {
+        "before": 793,
+        "after": 799,
+        "kept": 789,
+        "gained": 10,
+        "lost": 4
+      },
+      "mother": {
+        "before": 621,
+        "after": 628,
+        "kept": 616,
+        "gained": 12,
+        "lost": 5
+      }
+    },
+    "chr15_20_24Mb": {
+      "child": {
+        "before": 2,
+        "after": 2,
+        "kept": 2,
+        "gained": 0,
+        "lost": 0
+      },
+      "father": {
+        "before": 124,
+        "after": 124,
+        "kept": 124,
+        "gained": 0,
+        "lost": 0
+      },
+      "mother": {
+        "before": 38,
+        "after": 38,
+        "kept": 38,
+        "gained": 0,
+        "lost": 0
+      }
+    }
+  },
+  {
+    "before": "fda649c",
+    "after": "followup_default",
+    "autosomes": {
+      "child": {
+        "before": 1131,
+        "after": 1134,
+        "kept": 1131,
+        "gained": 3,
+        "lost": 0
+      },
+      "father": {
+        "before": 799,
+        "after": 766,
+        "kept": 763,
+        "gained": 3,
+        "lost": 36
+      },
+      "mother": {
+        "before": 628,
+        "after": 600,
+        "kept": 592,
+        "gained": 8,
+        "lost": 36
+      }
+    },
+    "chr15_20_24Mb": {
+      "child": {
+        "before": 2,
+        "after": 2,
+        "kept": 2,
+        "gained": 0,
+        "lost": 0
+      },
+      "father": {
+        "before": 124,
+        "after": 122,
+        "kept": 122,
+        "gained": 0,
+        "lost": 2
+      },
+      "mother": {
+        "before": 38,
+        "after": 38,
+        "kept": 38,
+        "gained": 0,
+        "lost": 0
+      }
+    }
+  },
+  {
+    "before": "74c5a93",
+    "after": "followup_default",
+    "autosomes": {
+      "child": {
+        "before": 1126,
+        "after": 1134,
+        "kept": 1126,
+        "gained": 8,
+        "lost": 0
+      },
+      "father": {
+        "before": 793,
+        "after": 766,
+        "kept": 753,
+        "gained": 13,
+        "lost": 40
+      },
+      "mother": {
+        "before": 621,
+        "after": 600,
+        "kept": 582,
+        "gained": 18,
+        "lost": 39
+      }
+    },
+    "chr15_20_24Mb": {
+      "child": {
+        "before": 2,
+        "after": 2,
+        "kept": 2,
+        "gained": 0,
+        "lost": 0
+      },
+      "father": {
+        "before": 124,
+        "after": 122,
+        "kept": 122,
+        "gained": 0,
+        "lost": 2
+      },
+      "mother": {
+        "before": 38,
+        "after": 38,
+        "kept": 38,
+        "gained": 0,
+        "lost": 0
+      }
+    }
+  }
+]

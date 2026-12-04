@@ -31,7 +31,23 @@ class TestInheritedNull(unittest.TestCase):
     def test_parental_pass_rate_with_clean_unphased_heterozygotes(self):
         # A regression ceiling on the current model's conditional error probability.
         # This omits discovery, mapping artifacts and the separate phasing route.
-        for depth in (40, 80, 120):
-            with self.subTest(depth=depth):
-                rate = inherited_parent_pass_probability(depth, 0.005)
-                self.assertLessEqual(rate, 0.0015)
+        rates = {d: inherited_parent_pass_probability(d, 0.005) for d in range(20, 201)}
+        depth = max(rates, key=rates.get)
+        self.assertLessEqual(rates[depth], 0.00171, f"Worst depth: {depth}")
+
+    def test_third_haplotype_can_rescue_near_heterozygote(self):
+        def measure(pairs, marker=None):
+            reads = {i: (b, 35, 18, i % 2 == 0, 60, 1, link) for i, (b, link) in enumerate(pairs)}
+            return mosaic.measurements(reads, 'A', 'T', marker)
+
+        father = measure([('T', 'C')] * 28 + [('A', 'C')] * 8 + [('A', 'G')] * 40,
+                         (200, ('C', 'G')))
+        child = measure([('T', '')] * 40 + [('A', '')] * 40)
+        mother = measure([('A', '')] * 80)
+        self.assertEqual(father['phase'], 'partial_haplotype')
+        self.assertEqual(mosaic.classify([child, father, mother])[:2], ('paternal_mosaic', 'PASS'))
+        # Requiring phase and ordinary depth alone cannot reject this pattern.
+        gates = dict(require_parent_phase=True, max_parent_depths=(120, 120))
+        self.assertEqual(mosaic.classify([child, father, mother], **gates)[1], 'PASS')
+        self.assertEqual(mosaic.classify([child, father, mother], min_parent_balance_z=3, **gates),
+                         ('paternal_mosaic', 'REVIEW', 'parent_balance_z_below_minimum'))

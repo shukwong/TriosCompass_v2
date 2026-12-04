@@ -30,6 +30,7 @@ METRICS = ("dp", "ref", "alt", "other", "vaf", "ci_low", "ci_high", "alt_forward
 HEADER = ["chrom", "pos", "ref", "alt", "sources", "classification", "tier", "reason"]
 HEADER += [f"{role}_{field}" for role in ROLES for field in METRICS]
 HEADER += ["mutect_filters", "mutect_status", "dv_state", "hc_state"]
+HEADER += [role + "_marker_pos" for role in ROLES]
 
 
 def balance_z(n, alt, rho=HET_RHO):
@@ -94,33 +95,81 @@ class AlleleEvidence:
         return sorted(routes)
 
 
+def normalized_snv(start, ref, alt):
+    """Reduce a padded one-base substitution, preserving the original FORMAT/AD index."""
+    if len(ref) != len(alt):
+        return None
+    if len(ref) == 1:
+        if ref != alt and ref in BASES and alt in BASES:
+            return start, ref, alt
+        return None
+    for offset, (r, a) in enumerate(zip(ref, alt)):
+        if r != a:
+            if r in BASES and a in BASES and ref[offset + 1:] == alt[offset + 1:]:
+                return start + offset, r, a
+            break
+    return None
+
+
+def record_marker(sample, ix, key, source, anchors, calls):
+    gt = sample.get("GT") or ()
+    if len(gt) != 2 or None in gt:
+        return
+    pos, ref, alt = key
+    pair = (ref, alt)
+    # A split multi-allelic record can have 0/0 on a sibling ALT. Store dosages
+    # per allele and caller so that this does not veto its 0/1 marker record.
+    if ix not in gt:
+        state = "absent"
+    elif 0 in gt:
+        state = "ref_alt"
+    else:
+        state = "non_ref_genotype"
+    calls[pos][source].add((pair, state))
+    if is_anchor(sample, ix):
+        anchors[pos] = pair
+
+
+def concordant_markers(anchors, calls):
+    confirmed = {}
+    for pos, pair in anchors.items():
+        # A missing call casts no vote. Every caller providing a diploid GT at
+        # this position must support the same REF/ALT and no other called ALT.
+        if all((pair, "ref_alt") in votes and
+               all(state == ("ref_alt" if allele == pair else "absent") for allele, state in votes)
+               for votes in calls[pos].values()):
+            confirmed[pos] = pair
+    return confirmed
+
+
 def read_inputs(contig, lo, hi, streams, ids, contig_len, rho):
     evidence = defaultdict(AlleleEvidence)
     anchors = [dict() for _ in ROLES]
+    marker_calls = [defaultdict(lambda: defaultdict(set)) for _ in ROLES]
     for name, vcf in streams:
         if contig not in vcf.header.contigs:
             continue
         pad = 0 if name == "M2" else 180
+        # Indexed fetch includes records whose REF spans the left boundary.
+        # Assign core ownership below using the actual substituted base.
         for rec in vcf.fetch(contig, max(0, lo - pad), min(contig_len, hi + pad)):
-            if rec.ref not in BASES:
-                continue
             samples = [rec.samples[s] for s in (ids[:1] if name == "M2" else ids)]
             for ix, alt in enumerate(rec.alts or (), 1):
-                if alt not in BASES or alt == rec.ref:
+                key = normalized_snv(rec.start, rec.ref, alt)
+                if key is None:
                     continue
                 if name != "M2":
-                    for anchor, sample in zip(anchors, samples):
-                        if is_anchor(sample, ix):
-                            pair = (rec.ref, alt)
-                            # Do not phase through discordant marker genotypes across callers.
-                            if anchor.setdefault(rec.start, pair) != pair:
-                                anchor[rec.start] = None
-                if not lo <= rec.start < hi:
+                    for sample, anchor, calls in zip(samples, anchors, marker_calls):
+                        record_marker(sample, ix, key, name, anchor, calls)
+                if not lo <= key[0] < hi:
                     continue
-                data = evidence[rec.start, rec.ref, alt]
+                data = evidence[key]
                 if name == "M2":
                     _, n, a = genotype(samples[0], ix)
-                    if n == 0 or a is None or a / n <= 0.50:
+                    if a == 0:
+                        if data.mutect_status == "absent":
+                            data.mutect_status = "zero_alt_support"
+                    elif n == 0 or a is None or a / n <= 0.50:
                         data.mutect_status = "eligible"
                     elif data.mutect_status != "eligible":
                         data.mutect_status = "above_child_af_cutoff"
@@ -131,8 +180,7 @@ def read_inputs(contig, lo, hi, streams, ids, contig_len, rho):
                     if prior == "unknown" or state == "candidate":
                         data.family_states[name] = state
     selected = [(key, data) for key, data in sorted(evidence.items()) if data.nominations()]
-    anchors = [{pos: pair for pos, pair in anchor.items() if pair is not None} for anchor in anchors]
-    return selected, anchors
+    return selected, [concordant_markers(anchor, calls) for anchor, calls in zip(anchors, marker_calls)]
 
 
 def nearest_anchor(pos, positions, alleles):
@@ -253,10 +301,10 @@ def measurements(observations, ref, alt, marker):
         sum(v[5] > 3 for v in alt_reads), phase)))
 
 
-def quality_reasons(person, error):
+def quality_reasons(person, error, min_alt=MIN_ALT):
     a = person["alt"]
     why = []
-    if a < MIN_ALT or error_llr(person["dp"], a, error) < 8:
+    if a < min_alt or error_llr(person["dp"], a, error) < 8:
         why.append("weak_alt_support")
     if not (person["alt_forward"] and person["alt_reverse"]):
         why.append("single_strand")
@@ -272,7 +320,8 @@ def mosaic_shape(e, strict, rho):
             balance_z(e["dp"], e["alt"], rho) >= (3.0 if strict else 1.6))
 
 
-def classify(people, rho=HET_RHO, error=ERROR_RATE):
+def classify(people, rho=HET_RHO, error=ERROR_RATE, *, min_child_alt=MIN_ALT, max_parental_alt=1,
+             require_parent_phase=False, max_parent_depths=None, min_parent_balance_z=None):
     child, father, mother = people
     if any(p["dp"] < 8 or p["dp"] >= 2000 for p in people):
         return "unresolved", "REVIEW", "insufficient_or_extreme_depth"
@@ -301,6 +350,13 @@ def classify(people, rho=HET_RHO, error=ERROR_RATE):
         if mosaic_shape(child, False, rho):
             flags.append("borderline_child_balance")
         flags.extend(quality_reasons(parent, error))
+        flags.extend("child_" + reason for reason in quality_reasons(child, error))
+        if require_parent_phase and parent["phase"] != "partial_haplotype":
+            flags.append("parent_phase_required")
+        if max_parent_depths is not None and parent["dp"] > max_parent_depths[i]:
+            flags.append("high_parent_depth")
+        if min_parent_balance_z is not None and balance_z(parent["dp"], parent["alt"], rho) < min_parent_balance_z:
+            flags.append("parent_balance_z_below_minimum")
         label = ("paternal_mosaic", "maternal_mosaic")[i]
     elif paternal <= 1 and maternal <= 1 and max(father["vaf"], mother["vaf"]) <= 0.05:
         if not mosaic_shape(child, False, rho):
@@ -310,7 +366,9 @@ def classify(people, rho=HET_RHO, error=ERROR_RATE):
         label = "child_mosaic"
         if not mosaic_shape(child, True, rho):
             flags.append("borderline_child_balance")
-        flags.extend(quality_reasons(child, error))
+        flags.extend(quality_reasons(child, error, min_alt=min_child_alt))
+        if max(paternal, maternal) > max_parental_alt:
+            flags.append("parental_alt_above_limit")
         if paternal and maternal:
             flags.append("background_both_parents")
     else:
@@ -320,12 +378,54 @@ def classify(people, rho=HET_RHO, error=ERROR_RATE):
     return label, ("REVIEW" if flags else "PASS"), (",".join(flags) if flags else "passed")
 
 
+def parent_depth_limits(path, parents, ratio):
+    """Return absolute carrier depth cutoffs in father/mother order from the QC table."""
+    depths = {}
+    with open(path, newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        if not {"sample", "autosomal_median_depth"}.issubset(reader.fieldnames or []):
+            raise ValueError("Parent depth table requires sample and autosomal_median_depth columns")
+        for row in reader:
+            sample = row["sample"]
+            if sample not in parents:
+                continue
+            try:
+                depth = float(row["autosomal_median_depth"])
+            except (TypeError, ValueError):
+                raise ValueError(f"Invalid autosomal median depth for {sample}") from None
+            if not math.isfinite(depth) or depth <= 0:
+                raise ValueError(f"Invalid autosomal median depth for {sample}")
+            if depths.setdefault(sample, depth) != depth:
+                raise ValueError(f"Conflicting autosomal median depths for {sample}")
+    missing = set(parents) - depths.keys()
+    if missing:
+        raise ValueError("Missing autosomal median depth for " + ", ".join(sorted(missing)))
+    return tuple(ratio * depths[parent] for parent in parents)
+
+
 def run(args):
     roles = [getattr(args, role + "_id") for role in ROLES]
     rho = getattr(args, "het_rho", HET_RHO)
     error = getattr(args, "error_rate", ERROR_RATE)
     if not (0 <= rho < 1 and 0 < error < 0.5):
         raise ValueError("Expected het_rho in [0,1) and error_rate in (0,0.5)")
+    min_child_alt = getattr(args, "min_child_alt", MIN_ALT)
+    max_parental_alt = getattr(args, "max_parental_alt", 1)
+    require_parent_phase = getattr(args, "require_parent_phase", False)
+    ratio = getattr(args, "max_parent_depth_ratio", None)
+    depth_table = getattr(args, "parent_depth_table", None)
+    min_parent_z = getattr(args, "min_parent_balance_z", None)
+    if type(min_child_alt) is not int or not MIN_ALT <= min_child_alt <= MAX_DP:
+        raise ValueError(f"Expected min_child_alt between {MIN_ALT} and {MAX_DP}")
+    if type(max_parental_alt) is not int or max_parental_alt not in (0, 1):
+        raise ValueError("Expected max_parental_alt of 0 or 1")
+    if (ratio is None) != (depth_table is None):
+        raise ValueError("Specify max_parent_depth_ratio and parent_depth_table together")
+    if ratio is not None and (not math.isfinite(ratio) or ratio <= 0):
+        raise ValueError("Expected positive finite max_parent_depth_ratio")
+    if min_parent_z is not None and (not math.isfinite(min_parent_z) or min_parent_z < 0):
+        raise ValueError("Expected nonnegative finite min_parent_balance_z")
+    depth_limits = parent_depth_limits(depth_table, roles[1:], ratio) if depth_table is not None else None
     if len(set(roles)) != 3:
         raise ValueError("Expected three distinct pedigree sample IDs")
     with ExitStack() as stack:
@@ -384,12 +484,18 @@ def run(args):
                     markers = {p: nearest_anchor(p, nearby, anchor) for p in positions}
                     observations = evidence_at_sites(bam, chrom, positions, markers)
                     for ((pos, ref, alt), _), people in zip(batch, trio_by_allele):
-                        people.append(measurements(observations[pos], ref, alt, markers[pos]))
+                        marker = markers[pos]
+                        person = measurements(observations[pos], ref, alt, marker)
+                        person["marker_pos"] = marker[0] + 1 if marker is not None else "."
+                        people.append(person)
                     del observations
                 for ((pos, ref, alt), data), people in zip(batch, trio_by_allele):
                     if bases[pos - lo] != ref:
                         raise ValueError(f"Reference mismatch at {chrom}:{pos + 1} ({ref})")
-                    cls, tier, reason = classify(people, rho, error)
+                    cls, tier, reason = classify(
+                        people, rho, error, min_child_alt=min_child_alt, max_parental_alt=max_parental_alt,
+                        require_parent_phase=require_parent_phase, max_parent_depths=depth_limits,
+                        min_parent_balance_z=min_parent_z)
                     row = dict(chrom=chrom, pos=pos + 1, ref=ref, alt=alt, sources=",".join(data.nominations()),
                                classification=cls, tier=tier, reason=reason,
                                mutect_filters=",".join(data.mutect_filters) or ".", mutect_status=data.mutect_status,
@@ -413,6 +519,17 @@ def main():
                         help="Prespecified heterozygote beta-binomial overdispersion (default 0.005)")
     parser.add_argument("--error-rate", type=float, default=ERROR_RATE,
                         help="Prespecified per-ALT fragment error probability (default 0.001)")
+    parser.add_argument("--min-child-alt", type=int, default=MIN_ALT,
+                        help="Minimum child ALT fragments for child mosaic PASS (4–200, default 4)")
+    parser.add_argument("--max-parental-alt", type=int, choices=(0, 1), default=1,
+                        help="Maximum ALT fragments in each parent for child mosaic PASS (default 1)")
+    parser.add_argument("--require-parent-phase", action="store_true",
+                        help="Require partial parental haplotype evidence for transmitted-parent PASS")
+    parser.add_argument("--max-parent-depth-ratio", type=float,
+                        help="Maximum carrier fragment depth / sample autosomal median depth for parental PASS")
+    parser.add_argument("--parent-depth-table", help="TSV with sample and autosomal_median_depth columns")
+    parser.add_argument("--min-parent-balance-z", type=float,
+                        help="Additional minimum parental imbalance z for PASS, including phase-supported calls")
     args = parser.parse_args()
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)

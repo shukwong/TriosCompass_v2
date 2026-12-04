@@ -114,6 +114,29 @@ class FragmentEvidenceTests(unittest.TestCase):
         self.assertEqual((child["alt"], child["alt_end"]), (8, 8))
         self.assertEqual(mosaic.classify([child, parent, parent]), ("child_mosaic", "REVIEW", "read_context"))
 
+    def test_mate_phase_can_demote_or_promote_a_parent_call(self):
+        def unphased(alt_fragments):
+            bases = {i: ("T" if i < alt_fragments else "A", 35, 20, i % 2 == 0, 60, 0, "")
+                     for i in range(80)}
+            return mosaic.measurements(bases, "A", "T", None)
+
+        child, mother = unphased(40), unphased(0)
+        marker = (175, ("C", "G"))
+        for n_alt, third, before, after in [(21, 0, ("paternal_mosaic", "PASS"), ("inherited", "REJECT")),
+                                             (28, 8, ("paternal_mosaic", "REVIEW"), ("paternal_mosaic", "PASS"))]:
+            with self.subTest(n_alt=n_alt, third_haplotype_fragments=third):
+                records = []
+                for i in range(76):
+                    allele = "T" if i < n_alt else "A"
+                    anchor = "C" if i < n_alt + third else "G"
+                    first, second = (99, 147) if i % 2 == 0 else (83, 163)
+                    records.append(self.make_read(str(i), 80, "41M", 41, {20: allele}, flag=first))
+                    records.append(self.make_read(str(i), 155, "41M", 41, {20: anchor}, flag=second))
+                obs = self.observations(records, 100, marker)
+                for link, expected in [(None, before), (marker, after)]:
+                    parent = mosaic.measurements(obs, "A", "T", link)
+                    self.assertEqual(mosaic.classify([child, parent, mother])[:2], expected)
+
     def test_mate_only_markers_and_discordant_overlapping_mates(self):
         pairs = [("T", "C")] * 3 + [("A", "C")] * 3 + [("A", "G")] * 3
         records = []

@@ -20,7 +20,8 @@ class MosaicWorkflowTests(unittest.TestCase):
     dryrun = fixtures.WorkflowConfigurationTests.dryrun
 
     def test_native_dag_and_padded_mutect(self):
-        self.config["mosaic"] = {"enable": True, "shard_bp": 600}
+        self.config["mosaic"] = {"enable": True, "shard_bp": 600, "require_parent_phase": True,
+                                 "min_parent_balance_z": 3, "max_parent_depth_ratio": 1.5}
         _, out = self.dryrun(targets=("mosaic_all",))
         for rule in ("mosaic_discover_child", "mosaic_callable", "mosaic_classify",
                      "mosaic_family", "parental_sex_gate", "gatk_genotype_gvcf_pb", "glnexus_dv"):
@@ -28,6 +29,10 @@ class MosaicWorkflowTests(unittest.TestCase):
         for coord in ("chr1:1-600", "chr1:601-1000"):
             self.assertIn("-L " + coord, out)
         self.assertIn("--interval-padding 100", out)
+        self.assertIn("--require-parent-phase", out)
+        self.assertIn("--min-parent-balance-z 3", out)
+        self.assertIn("--max-parent-depth-ratio 1.5", out)
+        self.assertIn("--parent-depth-table output/chromosome_coverage/sex_checks.tsv", out)
         self.assertNotIn("rule dnm_vcf_summary:", out)
 
     @unittest.skipUnless(importlib.util.find_spec("pysam") and shutil.which("samtools"),
@@ -76,6 +81,10 @@ class MosaicWorkflowTests(unittest.TestCase):
             "dv_vcf": candidates("dv", ["kid", "dad", "mom"], False),
             "hc_vcf": candidates("hc", ["kid", "dad", "mom"], False),
         }
+        table = self.work / "parent coverage.tsv"
+        table.write_text("sample\tautosomal_median_depth\ndad\t70\nmom\t80\n")
+        self.config["mosaic"].update(min_child_alt=9, max_parental_alt=0, max_parent_depth_ratio=1.5,
+                                     parent_depth_table=str(table))
         self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
         self.config["containers"] = {}
         config = self.work / "smoke.yml"
@@ -90,13 +99,18 @@ class MosaicWorkflowTests(unittest.TestCase):
         self.assertEqual(summary["n_shards"], 2)
         self.assertEqual(summary["coverage_callable_bp"], 100)
         self.assertEqual(summary["total_evidence"], 1)
+        self.assertEqual(summary["configuration"]["min_child_alt"], 9)
+        self.assertEqual(summary["configuration"]["max_parental_alt"], 0)
+        self.assertEqual(summary["configuration"]["parent_depth_table"], str(table))
         with gzip.open(str(prefix) + ".callable.bed.gz", "rt") as infile:
             self.assertEqual(infile.read(), "chr1\t450\t550\n")
         with gzip.open(str(prefix) + ".evidence.tsv.gz", "rt") as infile:
             row, = csv.DictReader(infile, delimiter="\t")
         self.assertEqual((row["child_alt"], row["classification"]), ("8", "child_mosaic"))
+        self.assertEqual(row["child_marker_pos"], ".")
         with pysam.VariantFile(str(prefix) + ".vcf.gz") as vcf:
             row, = vcf.fetch("chr1", 500, 501)
             self.assertEqual(row.samples["kid"]["AD"], (52, 8))
             self.assertEqual(row.info["CLASS"], "child_mosaic")
-            self.assertEqual(list(row.filter), ["PASS"])
+            self.assertEqual(list(row.filter), ["REVIEW"])
+            self.assertIn("weak_alt_support", row.info["REASON"])

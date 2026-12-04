@@ -6,7 +6,9 @@ import sys
 sys.path.insert(0, os.path.dirname(workflow.source_path("../scripts/mosaic_regions.py")))
 from mosaic_regions import region as mosaic_region, shards as mosaic_regions
 
-_mosaic_allowed = {"enable", "shard_bp", "mutect_vcf", "dv_vcf", "hc_vcf", "callable_mask", "error_rate", "het_rho"}
+_mosaic_allowed = {"enable", "shard_bp", "mutect_vcf", "dv_vcf", "hc_vcf", "callable_mask", "error_rate", "het_rho",
+                   "min_child_alt", "max_parental_alt", "require_parent_phase", "max_parent_depth_ratio",
+                   "parent_depth_table", "min_parent_balance_z"}
 if set(_mosaic) - _mosaic_allowed:
     raise ValueError("Unknown mosaic options: " + ", ".join(sorted(set(_mosaic) - _mosaic_allowed)))
 _mosaic_bp = _mosaic.get("shard_bp", 10000000)
@@ -21,6 +23,42 @@ for _key, _value in (("error_rate", _mosaic_error), ("het_rho", _mosaic_rho)):
     if (type(_value) not in (int, float) or not math.isfinite(_value) or not 0 <= _value < 1
             or (_key == "error_rate" and not 0 < _value < 0.5)):
         raise ValueError(f"Invalid mosaic.{_key}")
+_mosaic_pass = {
+    "min_child_alt": _mosaic.get("min_child_alt", 4),
+    "max_parental_alt": _mosaic.get("max_parental_alt", 1),
+    "require_parent_phase": _mosaic.get("require_parent_phase", False),
+    "max_parent_depth_ratio": _mosaic.get("max_parent_depth_ratio"),
+    "min_parent_balance_z": _mosaic.get("min_parent_balance_z"),
+    "parent_depth_table": _mosaic.get("parent_depth_table"),
+}
+if type(_mosaic_pass["min_child_alt"]) is not int or not 4 <= _mosaic_pass["min_child_alt"] <= 200:
+    raise ValueError("mosaic.min_child_alt must be an integer from 4 to 200")
+if type(_mosaic_pass["max_parental_alt"]) is not int or _mosaic_pass["max_parental_alt"] not in (0, 1):
+    raise ValueError("mosaic.max_parental_alt must be 0 or 1")
+if type(_mosaic_pass["require_parent_phase"]) is not bool:
+    raise ValueError("mosaic.require_parent_phase must be a boolean")
+_mosaic_pass_args = ["--min-child-alt", str(_mosaic_pass["min_child_alt"]),
+                     "--max-parental-alt", str(_mosaic_pass["max_parental_alt"])]
+if _mosaic_pass["require_parent_phase"]:
+    _mosaic_pass_args.append("--require-parent-phase")
+for _option in ("min_parent_balance_z", "max_parent_depth_ratio"):
+    _value = _mosaic_pass[_option]
+    if _value is not None:
+        if (type(_value) not in (float, int) or not math.isfinite(_value) or _value < 0
+                or (_option == "max_parent_depth_ratio" and _value == 0)):
+            raise ValueError(f"Invalid mosaic.{_option}")
+        _mosaic_pass_args.extend(["--" + _option.replace("_", "-"), str(_value)])
+_mosaic_depth_table = _mosaic_pass["parent_depth_table"]
+if _mosaic_depth_table is not None:
+    if not isinstance(_mosaic_depth_table, str) or not _mosaic_depth_table.strip():
+        raise ValueError("mosaic.parent_depth_table must be a path to the per-sample autosomal depth TSV")
+    if _mosaic_pass["max_parent_depth_ratio"] is None:
+        raise ValueError("mosaic.parent_depth_table requires mosaic.max_parent_depth_ratio")
+elif _mosaic_pass["max_parent_depth_ratio"] is not None:
+    if not _coverage_settings.get("enable", True):
+        raise ValueError("Set mosaic.parent_depth_table or enable chromosome coverage QC for max_parent_depth_ratio")
+    _mosaic_depth_table = str(rules.chromosome_coverage_report.output.sex_checks)
+    _mosaic_pass["parent_depth_table"] = _mosaic_depth_table
 if not fam_ids:
     raise ValueError("mosaic requires at least one complete family PED")
 _mosaic_root = output_dir + "/mosaic"
@@ -150,11 +188,15 @@ rule mosaic_classify:
     input:
         script=_mosaic_model_script, ref=genome, fai=genome_fai, gate=chromosome_coverage_gate,
         bams=_mosaic_bams, indexes=_mosaic_indexes,
+        depth_table=[_mosaic_depth_table] if _mosaic_depth_table is not None else [],
         mutect=lambda w: _mosaic_path(w, "mutect"), m2_index=lambda w: _mosaic_vindex(w, "mutect"),
         dv=lambda w: _mosaic_path(w, "dv"), dv_index=lambda w: _mosaic_vindex(w, "dv"),
         hc=lambda w: _mosaic_path(w, "hc"), hc_index=lambda w: _mosaic_vindex(w, "hc")
     output: _mosaic_evidence
-    params: roles=_mosaic_roles, region=lambda w: mosaic_region(w.shard), rho=_mosaic_rho, error=_mosaic_error
+    params:
+        roles=_mosaic_roles, region=lambda w: mosaic_region(w.shard), rho=_mosaic_rho, error=_mosaic_error,
+        pass_args=_mosaic_pass_args,
+        depth_args=lambda w, input: ["--parent-depth-table", *input.depth_table] if input.depth_table else []
     resources: mem_mb=3000, runtime=480
     conda: _mosaic_python_env
     container: _mosaic_image
@@ -165,7 +207,8 @@ rule mosaic_classify:
             --child-id {params.roles[0]:q} --father-id {params.roles[1]:q} --mother-id {params.roles[2]:q} \
             --child-bam {input.bams[0]:q} --father-bam {input.bams[1]:q} --mother-bam {input.bams[2]:q} \
             --child-index {input.indexes[0]:q} --father-index {input.indexes[1]:q} --mother-index {input.indexes[2]:q} \
-            --mutect {input.mutect:q} --dv {input.dv:q} --hc {input.hc:q} --het-rho {params.rho} --error-rate {params.error} --output {output:q} > {log:q} 2>&1
+            --mutect {input.mutect:q} --dv {input.dv:q} --hc {input.hc:q} --het-rho {params.rho} --error-rate {params.error} \
+            {params.pass_args:q} {params.depth_args:q} --output {output:q} > {log:q} 2>&1
         """
 
 
@@ -200,7 +243,7 @@ rule mosaic_family:
         roles=_mosaic_roles, prefix=_mosaic_family,
         provenance=lambda w: json.dumps({"family_bams": dict(zip(("child", "father", "mother"), _mosaic_bams(w))),
                                          "candidate_vcfs": _mosaic_vcf, "shard_bp": _mosaic_bp,
-                                         "error_rate": _mosaic_error, "het_rho": _mosaic_rho}),
+                                         "error_rate": _mosaic_error, "het_rho": _mosaic_rho, **_mosaic_pass}),
         coverage=lambda w, input: ["--callable-beds", *input.beds] if input.beds else []
     resources: mem_mb=3000, runtime=240
     conda: _mosaic_python_env

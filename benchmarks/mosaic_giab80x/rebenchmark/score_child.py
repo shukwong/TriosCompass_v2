@@ -155,13 +155,17 @@ def observed_genotype(vcf, key, sample):
     chrom, pos, ref, alt = key
     hit, carrier, detail = False, False, []
     for v in vcf.fetch(chrom, pos-1, pos):
-        if v.pos != pos or v.ref != ref or alt not in (v.alts or ()):
+        offset = pos - v.pos
+        if not 0 <= offset < len(v.ref) or v.ref[offset] != ref:
+            continue
+        # Upstream callers can retain shared context on an SNV in a mixed record.
+        target = v.ref[:offset] + alt + v.ref[offset + 1:]
+        if target not in (v.alts or ()):
             continue
         hit = True
         call = v.samples[sample]
         gt = call.get("GT") or ()
-        ix = v.alts.index(alt) + 1
-        carrier |= ix in gt
+        carrier |= (v.alts.index(target) + 1) in gt
         detail.append("/".join("." if g is None else str(g) for g in gt) or ".")
     return int(hit), int(carrier), ",".join(detail) or "."
 

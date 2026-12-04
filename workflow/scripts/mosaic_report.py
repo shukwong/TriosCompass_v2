@@ -44,7 +44,7 @@ def create_header(reference, family, sample_ids):
     header.info.add("CLASS", 1, "String", "Trio classification")
     header.info.add("REASON", ".", "String", "Reasons for the evidence tier")
     header.info.add("SOURCE", ".", "String", "Discovery routes that nominated this allele")
-    header.info.add("M2STATUS", 1, "String", "Raw child Mutect2 allele status: absent, eligible, or above_child_af_cutoff")
+    header.info.add("M2STATUS", 1, "String", "Raw child Mutect2 allele status: absent, eligible, above_child_af_cutoff, or zero_alt_support")
     header.info.add("M2FILTER", ".", "String", "Filter labels supplied by the input Mutect2 VCF when present; native discovery is unfiltered")
     for tag, fields in FORMAT.items():
         header.formats.add(tag, *fields)
