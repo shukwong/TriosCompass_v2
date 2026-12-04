@@ -357,10 +357,10 @@ def read_external_comparison(path, samples):
     return data, sources
 
 
-def external_comparison_html(comparison, output_dir):
+def external_comparison_html(comparison, output_dir, section_id='external-reference-comparison'):
     if comparison is None:
         return ''
-    text = ('<section id="external-reference-comparison"><h2>External reference comparison</h2>'
+    text = ('<section id="' + escaped(section_id) + '" data-comparison-sample="' + escaped(comparison['sample']) + '"><h2>External reference comparison</h2>'
             '<h3>' + escaped(comparison['title']) + '</h3><p>Sample: <strong>' +
             escaped(comparison['sample']) + '</strong>.</p>'
             '<div class="notice">Consensus sequences and published sites do not establish a complete mtDNA truth set, '
@@ -454,7 +454,11 @@ def quality_sensitivity_html(path):
 
 
 def render_html(rows, links, output_dir, benchmark=None, external_comparison=None):
-    sections = [benchmark_html(benchmark, output_dir), external_comparison_html(external_comparison, output_dir)]
+    comparisons = external_comparison if isinstance(external_comparison, list) else ([external_comparison] if external_comparison is not None else [])
+    sections = [benchmark_html(benchmark, output_dir)]
+    for index, comparison in enumerate(comparisons, start=1):
+        anchor = 'external-reference-comparison' + (f'-{index}' if index > 1 else '')
+        sections.append(external_comparison_html(comparison, output_dir, anchor))
     for group, title in [('coverage', 'Coverage and depth breadth'), ('library', 'Read and library measurements'), ('assessments', 'Independent assessments')]:
         columns = [key for key, _, category, _ in FIELDS if category == group]
         if group == 'assessments':
@@ -486,14 +490,27 @@ def build_report(qc_jsons, family_summaries, output_prefix, benchmark_json=None,
     benchmark = load_json(benchmark_json) if benchmark_json else None
     if benchmark_json:
         sources.append(fingerprint(benchmark_json))
-    external_comparison = None
+    comparisons = []
     if external_comparison_json:
+        if isinstance(external_comparison_json, (str, os.PathLike)):
+            comparison_paths = [external_comparison_json]
+        elif isinstance(external_comparison_json, (list, tuple)):
+            comparison_paths = list(external_comparison_json)
+        else:
+            raise ValueError('External comparison input must be a path or a list of paths')
+        if any(not isinstance(path, (str, os.PathLike)) for path in comparison_paths):
+            raise ValueError('External comparison input must contain only paths')
+        resolved = [Path(path).resolve() for path in comparison_paths]
+        if len(set(resolved)) != len(resolved):
+            raise ValueError('Duplicate external comparison receipt path')
         sample_ids = {item['sample'] for item in links.values()}
         for name in family_summaries:
             sample_ids.update(item['sample'] for item in load_json(name)['sample_qc'])
-        external_comparison, comparison_sources = read_external_comparison(external_comparison_json, sample_ids)
-        sources.extend(comparison_sources)
-    report = render_html(rows, links, prefix.parent, benchmark, external_comparison)
+        for path in resolved:
+            comparison, comparison_sources = read_external_comparison(path, sample_ids)
+            comparisons.append(comparison)
+            sources.extend(comparison_sources)
+    report = render_html(rows, links, prefix.parent, benchmark, comparisons)
     headers = {key: dict(title=label + (' (fraction)' if unit == '%' else ''), description=label + (' (fraction 0–1)' if unit == '%' else ''), scale=False, format='{:,.4f}') for key, label, _, unit in FIELDS}
     headers.update({key: dict(title=key.replace('_', ' ').capitalize(), scale=False) for key in TEXT_FIELDS})
     multiqc = dict(id='trioscompass_mtdna_read_qc', section_name='mtDNA read and coverage QC', plot_type='table',
@@ -520,7 +537,7 @@ def main():
     parser.add_argument('--family-summaries', nargs='+', default=[])
     parser.add_argument('--output-prefix', required=True)
     parser.add_argument('--benchmark-json', help='Optional SMaHT benchmark receipt; unavailable results remain explicitly unavailable')
-    parser.add_argument('--external-comparison-json', help='Optional completed descriptive comparison with an external consensus or published sites; does not change QC or calls')
+    parser.add_argument('--external-comparison-json', nargs='+', help='One or more completed descriptive comparisons with external consensus sequences or published sites; does not change QC or calls')
     args = parser.parse_args()
     if not args.qc_jsons and not args.family_summaries:
         parser.error('Provide --qc-jsons and/or --family-summaries')

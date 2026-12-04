@@ -3,6 +3,9 @@ import csv
 import hashlib
 import importlib.util
 import json
+from html.parser import HTMLParser
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -289,6 +292,95 @@ class QcReportTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'artifact'):
                 REPORT.build_report([qc], [], self.root / 'invalid_artifact', external_comparison_json=comparison)
         self.assertFalse((self.root / 'invalid_artifact.html').exists())
+
+
+    def test_multiple_external_comparisons_preserve_seven_sample_qc_and_distinct_sections(self):
+        samples = ['HG002', 'HG003', 'HG004', 'mixture', 'NA12878', 'NA12891', 'NA12892']
+        qcs = [self.qc(sample=sample, mtcn=100 + index) for index, sample in enumerate(samples)]
+        comparisons = []
+        evidence_labels = ['Preserved HG002 consensus', 'NA12878 MitoRS', 'NA12878 Sanger']
+        for index, (sample, label) in enumerate(zip(['HG002', 'NA12878', 'NA12878'], evidence_labels)):
+            path = self.comparison(sample=sample, title='External evidence',
+                                   summary=[dict(metric='Evidence source', value=label)])
+            target = self.root / ('comparison_' + str(index) + '.json')
+            path.rename(target)
+            comparisons.append(target)
+        before, after = self.root / 'seven_before', self.root / 'seven_after'
+        REPORT.build_report(qcs, [], before)
+        receipt = REPORT.build_report(qcs, [], after, external_comparison_json=comparisons)
+        for suffix in ('.tsv', '_mqc.json'):
+            self.assertEqual(Path(str(before) + suffix).read_bytes(), Path(str(after) + suffix).read_bytes())
+        self.assertEqual(len(receipt['samples']), 7)
+
+        class Sections(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.sections = []
+                self.current = None
+
+            def handle_starttag(self, tag, attrs):
+                if tag == 'section':
+                    self.current = dict(attrs)
+                    self.current['text'] = []
+                    self.sections.append(self.current)
+
+            def handle_endtag(self, tag):
+                if tag == 'section':
+                    self.current = None
+
+            def handle_data(self, text):
+                if self.current is not None:
+                    self.current['text'].append(text)
+
+        parsed = Sections()
+        parsed.feed(after.with_suffix('.html').read_text())
+        self.assertEqual([item['id'] for item in parsed.sections],
+                         ['external-reference-comparison', 'external-reference-comparison-2', 'external-reference-comparison-3'])
+        self.assertEqual([item['data-comparison-sample'] for item in parsed.sections], ['HG002', 'NA12878', 'NA12878'])
+        for section, expected in zip(parsed.sections, evidence_labels):
+            self.assertIn(expected, section['text'])
+            for other in set(evidence_labels) - {expected}:
+                self.assertNotIn(other, section['text'])
+        recorded_inputs = {item['path']: item['sha256'] for item in receipt['inputs']}
+        for path in comparisons:
+            self.assertEqual(recorded_inputs[str(path.resolve())], hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_single_external_comparison_path_and_list_are_equivalent(self):
+        qc, comparison = self.qc(), self.comparison()
+        a, b = self.root / 'single_path', self.root / 'single_list'
+        REPORT.build_report([qc], [], a, external_comparison_json=comparison)
+        REPORT.build_report([qc], [], b, external_comparison_json=[comparison])
+        for suffix in ('.html', '.tsv', '_mqc.json'):
+            self.assertEqual(Path(str(a) + suffix).read_bytes(), Path(str(b) + suffix).read_bytes())
+
+    def test_multiple_external_comparisons_fail_before_writing_on_invalid_later_input(self):
+        qc = self.qc(sample='NA12878')
+        valid = self.comparison(sample='NA12878')
+        first = self.root / 'first.json'
+        valid.rename(first)
+        invalid = self.comparison(sample='NA12878_extra')
+        for paths, message in [([first, invalid], 'sample is absent'),
+                               ([first, str(first)], 'Duplicate external comparison'),
+                               ([first, None], 'only paths')]:
+            with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, message):
+                REPORT.build_report([qc], [], self.root / 'invalid_multiple', external_comparison_json=paths)
+            self.assertFalse((self.root / 'invalid_multiple.html').exists())
+
+    def test_cli_accepts_multiple_external_comparison_paths(self):
+        qc1, qc2 = self.qc(sample='HG002'), self.qc(sample='NA12878')
+        first = self.comparison(sample='HG002')
+        saved = self.root / 'hg002.json'
+        first.rename(saved)
+        second = self.comparison(sample='NA12878')
+        prefix = self.root / 'cli_multiple'
+        result = subprocess.run([sys.executable, str(SCRIPT), '--qc-jsons', str(qc1), str(qc2),
+                                 '--output-prefix', str(prefix), '--external-comparison-json', str(saved), str(second)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = prefix.with_suffix('.html').read_text()
+        self.assertEqual(rendered.count('<section id="external-reference-comparison"'), 1)
+        self.assertEqual(rendered.count('<section id="external-reference-comparison-2"'), 1)
+        self.assertEqual(json.loads(result.stdout)['samples'], ['HG002', 'NA12878'])
 
 
 if __name__ == '__main__':
