@@ -17,7 +17,11 @@ import score
 sys.path.insert(0, str(score.REPLAYS))
 from run_marker_regions import CALLER, SAMPLES, VCFS, digest
 
-REPORTER = CALLER.with_name("mosaic_report.py")
+CODE_COMMIT = "851b4d8b4edaebef166f18e85e6c1d0647922b0e"
+CODE_DIGESTS = {
+    "classifier_sha256": "7e5828d4c3281e7273ddd9ed9605f9ee5fc2ac827458775f28288f23434d9369",
+    "reporter_sha256": "899e98b89778bef99e500485954ef8666ca77698c3179fb6266318def18c502e",
+}
 QC = HERE.parent / "trio_qc.tsv"
 ARCHIVE = score.REPLAYS / "regions/marker_veto_z5/manifest.json"
 BASELINE = score.REPLAYS / "marker_gq_support/regions_z5/evidence.tsv.gz"
@@ -33,11 +37,23 @@ def measure(inputs, reference, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     archive = json.loads(ARCHIVE.read_text())
     expected = archive["input_sha256"]
-    code_hashes = {"classifier_sha256": digest(CALLER), "reporter_sha256": digest(REPORTER)}
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp).resolve()
         result = work / "results"
         result.mkdir()
+        # Run both programs from the same historical snapshot, including the
+        # reporter's local import of mosaic_snv. Keep the offline checker usable
+        # in shallow checkouts by pinning the two source digests above.
+        for name, field in (("mosaic_snv.py", "classifier_sha256"), ("mosaic_report.py", "reporter_sha256")):
+            source = CALLER.with_name(name)
+            pinned = work / name
+            if digest(source) == CODE_DIGESTS[field]:
+                pinned.write_bytes(source.read_bytes())
+            else:
+                pinned.write_bytes(subprocess.check_output(
+                    ["git", "show", f"{CODE_COMMIT}:workflow/scripts/{name}"], cwd=HERE))
+            if digest(pinned) != CODE_DIGESTS[field]:
+                raise ValueError(f"Source differs from the pinned benchmark code: {name}")
         for name, sha in expected.items():
             if name == "parent_qc_depth.tsv":
                 continue
@@ -64,18 +80,16 @@ def measure(inputs, reference, output):
             chrom, begin, end = line.split()
             region = f"{chrom}:{int(begin)+1}-{end}"
             shard = f"{chrom}.{begin}.{end}.tsv.gz"
-            subprocess.run([sys.executable, CALLER, *common, *reads, *FLAGS, "--region", region,
+            subprocess.run([sys.executable, work / "mosaic_snv.py", *common, *reads, *FLAGS, "--region", region,
                             "--output", shard], check=True, cwd=work)
             shards.append(shard)
         configuration = {"min_parent_balance_z": 5, "max_parent_depth_ratio": 1.5,
                          "parent_relative_depth_mode": "pairwise", "min_parent_alt_mapq": 50}
-        subprocess.run([sys.executable, REPORTER, *common, "--family", OUT, "--shards", *shards,
+        subprocess.run([sys.executable, work / "mosaic_report.py", *common, "--family", OUT, "--shards", *shards,
                         "--trio-depth-table", QC.name, "--provenance-json", json.dumps(configuration),
                         "--output-prefix", result / OUT], check=True, cwd=work)
-        if code_hashes != {"classifier_sha256": digest(CALLER), "reporter_sha256": digest(REPORTER)}:
-            raise ValueError("Production code changed during replay")
         manifest = {
-            **code_hashes,
+            "code_commit": CODE_COMMIT, **CODE_DIGESTS,
             "classifier_overrides": FLAGS, "sample_ids": SAMPLES,
             "reference": reference.name, "reference_sha256": archive["reference_sha256"],
             "reference_fai_sha256": archive["reference_fai_sha256"],
@@ -89,6 +103,8 @@ def measure(inputs, reference, output):
 
 def check(output):
     manifest = json.loads((output / "manifest.json").read_text())
+    if manifest.get("code_commit") != CODE_COMMIT or any(manifest.get(k) != v for k, v in CODE_DIGESTS.items()):
+        raise ValueError("Recorded caller or reporter identity differs from the pinned benchmark code")
     archive = json.loads(ARCHIVE.read_text())
     expected_inputs = {k: v for k, v in archive["input_sha256"].items() if k != "parent_qc_depth.tsv"}
     if (manifest["input_sha256"] != {**expected_inputs, QC.name: digest(QC)} or

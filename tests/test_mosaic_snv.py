@@ -96,6 +96,29 @@ class MosaicTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "coverage medians"):
             mosaic.classify(trio, parent_relative_depth_mode="mean")
 
+    def test_point_and_interval_depth_modes(self):
+        # Identical observed and expected ratios at two depths; the higher
+        # counts can resolve the difference from one.
+        for child_dp, parent_dp, interval_tier in [(30, 20, "PASS"), (150, 100, "REVIEW")]:
+            trio = (measures(child_dp, child_dp // 2), measures(child_dp, 0), measures(parent_dp, 4))
+            trio[2]["phase"] = "partial_haplotype"
+            for mode in ("mean", "pairwise"):
+                fixed = mosaic.classify(trio, parent_relative_depth_mode=mode, trio_depth_medians=(1, 1, 1))
+                ci_mode = mode + "_ci"
+                ci = mosaic.classify(trio, parent_relative_depth_mode=ci_mode, trio_depth_medians=(1, 1, 1))
+                self.assertEqual(fixed[1], "REVIEW")
+                self.assertEqual(ci[1], interval_tier)
+                if interval_tier == "REVIEW":
+                    self.assertEqual(ci[2], f"parent_normalized_{ci_mode}_depth_outlier")
+        # The ratio outside the window and CI excluding one must be for the same relative.
+        self.assertFalse(mosaic.relative_depth_outlier((0.65, 1.3), ((0.4, 1.1), (1.05, 1.75))))
+        self.assertFalse(mosaic.relative_depth_outlier((0.65,), ((0.4, 1.0),)))
+        for ratio, ci, flag in [(0.69, (0.5, 0.9), True), (0.70, (0.5, 0.9), False),
+                                (1.40, (1.2, 1.9), False), (1.41, (1.2, 1.9), True),
+                                (1.41, (1.0, 1.9), False)]:
+            self.assertEqual(mosaic.relative_depth_outlier((ratio,), (ci,)), flag)
+        self.assertTrue(mosaic.relative_depth_outlier((0.65, 1.3), ((0.4, 0.99), (1.05, 1.75))))
+
     def test_measured_parent_depth_limits(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "coverage.tsv"
@@ -165,6 +188,15 @@ class MosaicTests(unittest.TestCase):
                 setattr(args, role + "_id", sid)
                 setattr(args, role + "_bam", bams[sid])
                 setattr(args, role + "_index", None)
+            # A direct shard needs no calibration input when its depth gate is off.
+            table = root / "incomplete.tsv"
+            table.write_text("sample\tautosomal_median_depth\nkid\t80\n")
+            args.trio_depth_table = table
+            args.parent_relative_depth_mode = "mean_ci"
+            with self.assertRaisesRegex(ValueError, "Missing autosomal median"):
+                mosaic.run(args)
+            args.parent_relative_depth_mode = "off"
+            args.handle = handle = io.StringIO()
             mosaic.run(args)
             rows = list(csv.DictReader(io.StringIO(handle.getvalue()), delimiter="\t"))
             self.assertEqual([(r["pos"], r["classification"], r["tier"]) for r in rows],

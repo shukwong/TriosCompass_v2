@@ -1,0 +1,25 @@
+{
+  "nominations": 739719,
+  "baseline_class_tier_reason_verified": 739719,
+  "evidence_sha256": "f437e87da7a78002b20c7f3527a697ff6df600ebe76f08ff08ff2e89231f0b6b",
+  "archived_caller_sha256": "68681e10c0404496979cbe296c6fb563c5b8fab39e4a372b5140a92c77d77505",
+  "parental_pass": 1366,
+  "parental_pass_with_needed_nominated_position": 242,
+  "required_child_complete": 196,
+  "required_carrier_partial": 50,
+  "any_mosaic_or_unresolved_marker": 199,
+  "any_noninherited_marker": 200,
+  "links_with_multiple_nominated_alleles": 2,
+  "deleting_phase_by_marker_position": {
+    "all_nominated": {
+      "inherited_to_review": 5896,
+      "gained_pass_all_classes": 71,
+      "gained_pass_parental": 71
+    },
+    "noninherited_nominated": {
+      "inherited_to_review": 797,
+      "gained_pass_all_classes": 37,
+      "gained_pass_parental": 37
+    }
+  }
+}

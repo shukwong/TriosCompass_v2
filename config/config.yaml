@@ -79,7 +79,7 @@ mosaic:
   require_parent_phase: false
   max_parent_depth_ratio: null
   min_parent_balance_z: null
-  parent_relative_depth_mode: "off"
+  parent_relative_depth_mode: "off"  # mean, pairwise, mean_ci or pairwise_ci
   min_parent_alt_mapq: null
   trio_depth_table: null
 phasing:

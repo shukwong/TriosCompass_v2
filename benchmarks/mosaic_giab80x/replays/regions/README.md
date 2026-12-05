@@ -1,6 +1,8 @@
 # Eight-region parental spike-in replays
 
-The one-caller GQ replay restored 18 of 19 lost carrier markers and all eight broad PASS calls lost at 35% target VAF. Broad PASS reached 279/480 simulated transmissions. The parental z ≥ 5 profile reached 162/480, with 161 retained by the normalized mean-depth and ALT MAPQ gate or 153 by its pairwise counterpart. [Marker remeasurement](../marker_gq_support/README.md) · [By-parent, by-VAF gate comparison](../coverage_gates/README.md)
+Checking each required marker against the nominated alleles retained every regional call at its prior classification and tier. Under z ≥ 5 and ALT MAPQ ≥50, interval-aware pairwise depth recovered one additional 5%-target paternal transmission (154/480 correct-parent PASS). [Latest allele-level replay](../candidate_marker_audit/README.md) · [Depth-window calibration](../coverage_gates/interval/README.md)
+
+The `851b4d8` one-caller GQ replay restored 18 of 19 lost carrier markers and all eight broad PASS calls lost at 35% target VAF. Broad PASS reached 279/480 simulated transmissions. The parental z ≥ 5 profile reached 162/480, with 161 retained by the normalized mean-depth and ALT MAPQ gate or 153 by its pairwise counterpart. [Marker remeasurement](../marker_gq_support/README.md) · [By-parent, by-VAF gate comparison](../coverage_gates/README.md)
 
 The historical runs below used the same eight GRCh38 blocks, three edited sample BAMs, upstream VCFs and 600 truth labels. The full candidate evidence from each block was concatenated in BED order. Each gzip file has a header and one row per remeasured allele. The raw data let a reader distinguish a designed control, a transmission missed during nomination, and a call elsewhere in the 6 Mb. [Common design and labels](../../parental/truth.tsv) · [Input generation](../../rebenchmark/SPIKES.md)
 

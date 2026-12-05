@@ -1,0 +1,112 @@
+{
+  "python": "3.9.15",
+  "pysam": "0.21.0",
+  "classifier_sha256": "8725e3439c2c0e5686dbb7e25bab3624aec5c7683459884d8302a8ac7d4aa0de",
+  "replay_input_sha256": {
+    "reference": "93157a161863464c9435062fd67c173fdaf99cb8b32f1455018361387ffa5564",
+    "reference_fai": "edefd93c489dc1baefad312f40388089f8db5cf6dcc3ba0955669ead274e8b6b",
+    "parent_qc": "081b8d0c774fc5b1196c05ab8df047b98338545b76b6142eb8a4d2c4e54c3a40"
+  },
+  "regions_1based": {
+    "genome_z5": [
+      "chr5:51331728-51332034",
+      "chr5:54199214-54199528",
+      "chr5:176035848-176036148",
+      "chr6:74097453-74097753",
+      "chr6:86795099-86795399",
+      "chr9:11995353-11995653",
+      "chr11:25714041-25714341",
+      "chr12:22845-23260",
+      "chr15:20258764-20259064",
+      "chr15:22239501-22239801",
+      "chr15:22273234-22273534",
+      "chr17:18463558-18463858",
+      "chr20:26482019-26482319",
+      "chr21:13871273-13871573",
+      "chr22:22384037-22384337",
+      "chr22:22573516-22573816",
+      "chr22:22707836-22708136",
+      "chr22:23319162-23319462"
+    ],
+    "regions_default": [
+      "chr1:35000001-35750000",
+      "chr2:35000001-35750000",
+      "chr3:66000001-66750000",
+      "chr5:65000001-65750000",
+      "chr7:45000001-45750000",
+      "chr10:85000001-85750000",
+      "chr14:65000001-65750000",
+      "chr20:35000001-35750000"
+    ],
+    "regions_z5": [
+      "chr1:35000001-35750000",
+      "chr2:35000001-35750000",
+      "chr3:66000001-66750000",
+      "chr5:65000001-65750000",
+      "chr7:45000001-45750000",
+      "chr10:85000001-85750000",
+      "chr14:65000001-65750000",
+      "chr20:35000001-35750000"
+    ]
+  },
+  "output_sha256": {
+    "genome_z5.tsv.gz": "5c211bdf42d45bb663652c70b702a88ed603e983260c887c426fc035f8ba5736",
+    "regions_default.tsv.gz": "68157845e99a2a41cb2defcfa8fcd8fb56a6dbf53a376b2628894ed297577be2",
+    "regions_z5.tsv.gz": "a289e260021247f5b77500b496f04b551e762f2578664e354657f712b616e2ab"
+  },
+  "regional_input_sha256": {
+    "blocks.bed": "1ee7ac5651a110be1ae091099bbb71c5777cd11b4b1e10a6a55128887196eae4",
+    "truth.tsv": "221b5a8f3df4485bff49fc51bc1d3b889482b0314f90aaac4c8dbaf5685fb3e5",
+    "child.bam": "2846197e0541e26a8e7309cbcd744f970cebe9ab7c74832a7bd18a10aefd74f2",
+    "child.bam.bai": "5f991d9ff28e621083f6ad015d03ba5b86bd233c7bb86f1a9ef6a433fd5dd4bb",
+    "father.bam": "95ec050b2ffa05f28c554044f9a6155f9133e2b8832818ce1633b70d488dd400",
+    "father.bam.bai": "c5e5a38c7478fb22ca55b444f9b74cd161ae8c6d7333196141e6a83287ae2b2f",
+    "mother.bam": "ae8f9557ace034b5ebd3d866cc310cd8ee9287df190a050df2acae84be696df5",
+    "mother.bam.bai": "d7e11ff1df747d6bad45ca7b27d98af9fdc70e4fbe8c000cb08f8f4587cc5c8c",
+    "family.dv.vcf.gz": "e6b246f255e0b706677dc8c2c6db8c180bc2820a16b5c5de60e946cb6a725cb2",
+    "family.dv.vcf.gz.tbi": "c406649be505076346b32945b5bc90c6d331bedd4d1f8b1c59aff107bc135729",
+    "family.hc.vcf.gz": "63e6bbad8411f10c9194a0f7751c18c9844c13d8c41d9b45e3c5e4e1ed12f361",
+    "family.hc.vcf.gz.tbi": "8ca270b35c5cf2ea402e6429bfad0601e5f8f441e37667360202d00451b95ace",
+    "child.mutect.vcf.gz": "537252295a8ef4693538b94a0545519283bc97751aa171c2a78d9b83ba16dc8c",
+    "child.mutect.vcf.gz.tbi": "519085a55ae3601d2f9ac68230165b650a02ac4cc385c417404a00757d22ab12"
+  },
+  "genome_bams": [
+    {
+      "sample": "HG002_NA24385_son",
+      "name": "HG002_NA24385_son_80X.bam",
+      "bytes": 178146137376,
+      "index_sha256": "2de0295963019b3c5919e2296c080734c24fef814a3db08e75b68974d5ca4489"
+    },
+    {
+      "sample": "HG003_NA24149_father",
+      "name": "HG003_NA24149_father_80X.bam",
+      "bytes": 179950435631,
+      "index_sha256": "5de00e780bb01ef8da3453c3209cee5f7e5d9219d8bda79985dde3e651667743"
+    },
+    {
+      "sample": "HG004_NA24143_mother",
+      "name": "HG004_NA24143_mother_80X.bam",
+      "bytes": 181256304139,
+      "index_sha256": "2b754453bfbba7d419c757f3e0807e99c9cfb65b32309ff29e70f786d031f978"
+    }
+  ],
+  "genome_joint_vcf_sha256": {
+    "GIAB.dv_combined.vcf.gz": "193112c70c04d0a5c46d8bbccbe8032e14d14c0cede89dc583544ef77ab323fe",
+    "GIAB.genotype_gvcf.g.vcf.gz": "16dc738b13aa28ccb732074e54970b9e1c5f5f3809bb6abd6b228462fe82b83d"
+  },
+  "genome_screen_evidence_sha256": "3e9a2f1776f63cab75c328c41a306ca196316223cbec8f6e3be388456dff40eb",
+  "genome_mutect_core_sha256": {
+    "chr5.50000001.60000000.vcf.gz": "aec504badbd91fa68d3a5f6fa7bbc96969b5456e467230c1b86cddda96503d97",
+    "chr5.170000001.180000000.vcf.gz": "9eb9695a979cbf82e69a2c79cdf6886ddbfd48f275749e730e6b735fe0a8cafa",
+    "chr6.70000001.80000000.vcf.gz": "10159e7fbdce03f9f311284b081b4ed2d326298278fdba3695eaeeba82d93aa8",
+    "chr6.80000001.90000000.vcf.gz": "ce5e4e50aaa7b74bbb6e91a178b2528f92ebc3711373ee7eb77b5d9764f96e71",
+    "chr9.10000001.20000000.vcf.gz": "d303363b6eef404d2b7726a81c57bbddecb1084bff559906cd7fd4b745104851",
+    "chr11.20000001.30000000.vcf.gz": "3ad44119939f18eba27b33cbd65ed48465dc977984312cad165ddf2966d45120",
+    "chr12.1.10000000.vcf.gz": "500ce06fac85ca4a36c0384116311f69029abbe479c059edded0bfc80fcb4ebf",
+    "chr15.20000001.30000000.vcf.gz": "af192c5b2fe6fe88db2c4cd9036264ee1e895d61cb14fa37880f661019555134",
+    "chr17.10000001.20000000.vcf.gz": "2d0746e768e4cf390c63253f8be3ffb5f019964270d4fec65a1c8bc421f1a998",
+    "chr20.20000001.30000000.vcf.gz": "03a4c891fb2e455cd03d84e64a02630193ae34d63a58aaf014d033985f986d5b",
+    "chr21.10000001.20000000.vcf.gz": "9481a53c6465b956149a37e110cdcb4dc6bc7d58d1ed54880796cac950e4c1ba",
+    "chr22.20000001.30000000.vcf.gz": "23da53db8989ccb6dc44d704125f6fa798cc31fdc3c075c02b24d67548b465f6"
+  }
+}

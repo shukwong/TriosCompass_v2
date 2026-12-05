@@ -1,19 +1,19 @@
-dataset	sample	chrom	pos	markers_in_window	ref_transmitted	ref_other_homolog	ref_conflict	ref_unlinked	alt_transmitted	alt_other_homolog	alt_conflict	alt_unlinked	other_transmitted	other_other_homolog	other_conflict	other_unlinked
-ONT_UL	HG002	chr11	25714191	58	0	1	0	0	0	0	4	0	0	0	0	0
-ONT_UL	HG002	chr6	86795249	22	2	1	0	0	1	0	0	0	0	0	0	0
-ONT_UL	HG002	chr9	11995503	35	2	4	5	1	7	0	6	2	0	0	0	0
-ONT_UL	HG004	chr11	25714191	58	0	3	1	0	0	1	1	0	0	0	0	0
-ONT_UL	HG004	chr6	86795249	22	2	3	3	0	0	0	0	0	0	0	0	0
-ONT_UL	HG004	chr9	11995503	35	14	24	10	3	2	0	1	0	0	0	0	0
-Revio	HG002	chr11	25714191	58	1	10	0	0	14	1	0	0	0	0	0	0
-Revio	HG002	chr6	86795249	22	4	16	0	0	10	0	0	0	0	0	0	0
-Revio	HG002	chr9	11995503	35	0	19	0	0	19	0	0	0	0	0	0	0
-Revio	HG004	chr11	25714191	58	6	10	0	0	3	0	1	0	0	0	0	0
-Revio	HG004	chr6	86795249	22	9	21	0	0	4	0	0	0	0	0	0	0
-Revio	HG004	chr9	11995503	35	18	9	1	0	0	0	0	0	0	0	0	0
-SequelII	HG002	chr11	25714191	58	1	18	0	0	24	0	0	0	0	0	0	0
-SequelII	HG002	chr6	86795249	22	6	31	0	0	36	0	0	0	0	0	0	0
-SequelII	HG002	chr9	11995503	35	0	28	0	0	35	0	0	0	0	0	0	0
-SequelII	HG004	chr11	25714191	58	11	26	0	0	9	0	0	0	0	0	0	0
-SequelII	HG004	chr6	86795249	22	22	42	0	0	11	0	0	0	0	0	0	0
-SequelII	HG004	chr9	11995503	35	21	29	0	0	17	0	0	0	0	0	0	0
+dataset	sample	chrom	pos	markers_in_window	ref_transmitted	ref_other_homolog	ref_conflict	ref_unlinked	alt_transmitted	alt_other_homolog	alt_conflict	alt_unlinked	other_transmitted	other_other_homolog	other_conflict	other_unlinked	ref_transmitted_both_flanks	alt_transmitted_both_flanks
+ONT_UL	HG002	chr11	25714191	58	0	1	0	0	0	0	4	0	0	0	0	0	0	0
+ONT_UL	HG002	chr6	86795249	22	2	1	0	0	1	0	0	0	0	0	0	0	2	1
+ONT_UL	HG002	chr9	11995503	35	2	4	5	1	7	0	6	2	0	0	0	0	1	6
+ONT_UL	HG004	chr11	25714191	58	0	3	1	0	0	1	1	0	0	0	0	0	0	0
+ONT_UL	HG004	chr6	86795249	22	2	3	3	0	0	0	0	0	0	0	0	0	2	0
+ONT_UL	HG004	chr9	11995503	35	14	24	10	3	2	0	1	0	0	0	0	0	7	2
+Revio	HG002	chr11	25714191	58	1	10	0	0	14	1	0	0	0	0	0	0	0	10
+Revio	HG002	chr6	86795249	22	4	16	0	0	10	0	0	0	0	0	0	0	4	10
+Revio	HG002	chr9	11995503	35	0	19	0	0	19	0	0	0	0	0	0	0	0	14
+Revio	HG004	chr11	25714191	58	6	10	0	0	3	0	1	0	0	0	0	0	5	3
+Revio	HG004	chr6	86795249	22	9	21	0	0	4	0	0	0	0	0	0	0	9	3
+Revio	HG004	chr9	11995503	35	18	9	1	0	0	0	0	0	0	0	0	0	14	0
+SequelII	HG002	chr11	25714191	58	1	18	0	0	24	0	0	0	0	0	0	0	1	20
+SequelII	HG002	chr6	86795249	22	6	31	0	0	36	0	0	0	0	0	0	0	5	25
+SequelII	HG002	chr9	11995503	35	0	28	0	0	35	0	0	0	0	0	0	0	0	23
+SequelII	HG004	chr11	25714191	58	11	26	0	0	9	0	0	0	0	0	0	0	10	9
+SequelII	HG004	chr6	86795249	22	22	42	0	0	11	0	0	0	0	0	0	0	15	8
+SequelII	HG004	chr9	11995503	35	21	29	0	0	17	0	0	0	0	0	0	0	15	11

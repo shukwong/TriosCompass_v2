@@ -84,14 +84,19 @@ class MosaicReportingTests(unittest.TestCase):
 
             # A partial autosomal QC table can arise in regional workflows.
             depth_table = Path(tmp) / "partial.tsv"
-            depth_table.write_text("sample\tautosomal_median_depth\nkid\tNA\ndad\t30\nmom\t30\n")
             args.trio_depth_table = depth_table
-            with self.assertLogs(level="WARNING") as logs:
-                report.gather(args, prefix)
-            self.assertTrue(any("Normalized parental site depth unavailable" in msg for msg in logs.output))
-            summary = json.loads(prefix.with_suffix(".summary.json").read_text())
-            self.assertIsNone(summary["trio_autosomal_median_depth"])
-            self.assertIn("kid", summary["trio_depth_unavailable_reason"])
+            for sample_rows in ("kid\tNA", "kid\t-1", "kid\t80\nkid\t81"):
+                depth_table.write_text("sample\tautosomal_median_depth\n" + sample_rows + "\ndad\t30\nmom\t30\n")
+                args.provenance_json = ""
+                with self.assertLogs(level="WARNING") as logs:
+                    report.gather(args, prefix)
+                self.assertTrue(any("Normalized parental site depth unavailable" in msg for msg in logs.output))
+                summary = json.loads(prefix.with_suffix(".summary.json").read_text())
+                self.assertIsNone(summary["trio_autosomal_median_depth"])
+                self.assertIn("kid", summary["trio_depth_unavailable_reason"])
+                args.provenance_json = json.dumps({"parent_relative_depth_mode": "pairwise_ci"})
+                with self.assertRaisesRegex(ValueError, "kid"):
+                    report.gather(args, prefix)
             with pysam.VariantFile(str(prefix) + ".vcf.gz") as vcf:
                 call = next(vcf)
                 self.assertNotIn("PARENT_NORM_DP", call.info)
@@ -140,6 +145,10 @@ class MosaicReportingTests(unittest.TestCase):
         expected = report.mean_ratio_interval(30, 80, 80 / 30)
         for name, endpoint in zip(report.NORM_CI_FIELDS, expected):
             self.assertAlmostEqual(row[name], endpoint)
+        for names, expected in zip((report.PAIR_CI_FIELDS[:2], report.PAIR_CI_FIELDS[2:]),
+                                   (report.mean_ratio_interval(30, 60, 2), report.mean_ratio_interval(30, 30, 1))):
+            for name, endpoint in zip(names, expected):
+                self.assertAlmostEqual(row[name], endpoint)
         report.annotate_context(row, {}, (30, 30, 30))
         for name, raw in zip(report.NORM_CI_FIELDS, report.CI_FIELDS):
             self.assertAlmostEqual(row[name], row[raw])

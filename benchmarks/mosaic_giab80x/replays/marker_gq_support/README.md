@@ -35,7 +35,7 @@ Remeasuring the 391 eligible candidates yielded **21 parental PASS** (13 paterna
 | chr5:51,331,878 T>A | 9/70 | 51,331,884 | complete haplotype | uninformative | REVIEW → PASS |
 | chr22:23,319,312 G>A | 4/46 | 23,319,273 | complete haplotype | uninformative | REVIEW → PASS |
 
-Both candidates had previously received `borderline_child_balance`. The recovered child phase now supports transmission. Both paternal ALT medians are MAPQ 40, below the optional MAPQ 50 reporting threshold. [Per-allele rechecks](paternal_rechecks.tsv) · [Coverage and mapping quality gate benchmark](../coverage_gates/)
+Both candidates had previously received `borderline_child_balance`. At chr5:51,331,878, the marker at 51,331,884 is a second paternal mosaic candidate, and the child phase at each site uses the other site. This establishes co-occurrence across six bases but gives no independent evidence for transmission. The chr22 marker at 23,319,273 is absent from the archived genome-wide nomination table. Both paternal ALT medians are MAPQ 40, below the optional MAPQ 50 reporting threshold. [Per-allele rechecks](paternal_rechecks.tsv) · [Coverage and mapping quality gate benchmark](../coverage_gates/)
 
 ## Reproduction
 

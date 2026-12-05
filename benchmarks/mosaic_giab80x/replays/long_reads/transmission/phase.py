@@ -22,7 +22,7 @@ MARKER_FIELDS = ["chrom", "focal_pos", "marker_pos", "ref", "alt", "maternal_all
 READ_FIELDS = ["dataset", "sample", "chrom", "pos", "molecule", "calls"]
 SUMMARY_FIELDS = ["dataset", "sample", "chrom", "pos", "markers_in_window"] + [
     f"{allele}_{phase}" for allele in ALLELES for phase in PHASES
-]
+] + ["ref_transmitted_both_flanks", "alt_transmitted_both_flanks"]
 NEAREST_FIELDS = ["dataset", "sample", "chrom", "pos", "nearest_marker", "maternal_allele"] + [
     f"{allele}_{phase}" for allele in ALLELES for phase in ("transmitted", "other_homolog", "unlinked")
 ]
@@ -239,6 +239,7 @@ def summarize(markers, reads, focal):
         ref, alt = targets()[site]
         allele = "ref" if base == ref else "alt" if base == alt else "other"
         votes, nearest_votes, used = set(), set(), set()
+        upstream = downstream = False
         for call in ([] if row["calls"] == "." else row["calls"].split(",")):
             pos, base, bq = call.split(":")
             pos = int(pos)
@@ -249,9 +250,14 @@ def summarize(markers, reads, focal):
             if base in (marker["ref"], marker["alt"]):
                 label = "transmitted" if base == marker["maternal_allele"] else "other_homolog"
                 votes.add(label)
+                upstream |= pos < site[1]
+                downstream |= pos > site[1]
                 if pos == nearest[site]:
                     nearest_votes.add(label)
-        groups[group][f"{allele}_{classify(votes)}"] += 1
+        assignment = classify(votes)
+        groups[group][f"{allele}_{assignment}"] += 1
+        if allele in ("ref", "alt") and assignment == "transmitted" and upstream and downstream:
+            groups[group][f"{allele}_transmitted_both_flanks"] += 1
         nearest_counts[group][f"{allele}_{classify(nearest_votes)}"] += 1
     if seen != set(focal):
         raise ValueError("Read ledger does not cover all high-quality focal observations")

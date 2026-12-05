@@ -22,7 +22,7 @@ class MosaicWorkflowTests(unittest.TestCase):
     def test_native_dag_and_padded_mutect(self):
         self.config["mosaic"] = {"enable": True, "shard_bp": 600, "require_parent_phase": True,
                                  "min_parent_balance_z": 3, "max_parent_depth_ratio": 1.5,
-                                 "parent_relative_depth_mode": "mean", "min_parent_alt_mapq": 50}
+                                 "parent_relative_depth_mode": "mean_ci", "min_parent_alt_mapq": 50}
         _, out = self.dryrun(targets=("mosaic_all",))
         for rule in ("mosaic_discover_child", "mosaic_callable", "mosaic_classify",
                      "mosaic_family", "parental_sex_gate", "gatk_genotype_gvcf_pb", "glnexus_dv"):
@@ -35,7 +35,7 @@ class MosaicWorkflowTests(unittest.TestCase):
         self.assertIn("--max-parent-depth-ratio 1.5", out)
         self.assertIn("--parent-depth-table output/chromosome_coverage/sex_checks.tsv", out)
         self.assertIn("--trio-depth-table output/chromosome_coverage/sex_checks.tsv", out)
-        self.assertIn("--parent-relative-depth-mode mean", out)
+        self.assertIn("--parent-relative-depth-mode mean_ci", out)
         self.assertIn("--min-parent-alt-mapq 50", out)
         self.assertNotIn("rule dnm_vcf_summary:", out)
 
@@ -114,7 +114,7 @@ class MosaicWorkflowTests(unittest.TestCase):
         trio_table.write_text("sample\tautosomal_median_depth\nmom\t60\ndad\t60\nkid\t120\n")
         self.config["mosaic"].update(min_child_alt=9, max_parental_alt=0, max_parent_depth_ratio=1.5,
                                      parent_depth_table=str(table), trio_depth_table=str(trio_table),
-                                     parent_relative_depth_mode="pairwise", min_parent_alt_mapq=50)
+                                     parent_relative_depth_mode="pairwise_ci", min_parent_alt_mapq=50)
         self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
         self.config["containers"] = {}
         config = self.work / "smoke.yml"
@@ -131,7 +131,7 @@ class MosaicWorkflowTests(unittest.TestCase):
         self.assertEqual(summary["total_evidence"], 2)
         self.assertEqual(summary["trio_autosomal_median_depth"], {"kid": 120, "dad": 60, "mom": 60})
         self.assertEqual(summary["parent_context_review_reasons"],
-                         {"parent_normalized_pairwise_depth_outlier": 1, "parent_alt_mapq_below_minimum": 1})
+                         {"parent_normalized_pairwise_ci_depth_outlier": 1, "parent_alt_mapq_below_minimum": 1})
         self.assertEqual(summary["configuration"]["min_child_alt"], 9)
         self.assertEqual(summary["configuration"]["max_parental_alt"], 0)
         self.assertEqual(summary["configuration"]["parent_depth_table"], str(table))
@@ -149,7 +149,10 @@ class MosaicWorkflowTests(unittest.TestCase):
             self.assertEqual(parent.info["CLASS"], "maternal_mosaic")
             self.assertEqual(list(parent.filter), ["REVIEW"])
             self.assertEqual(set(parent.info["REASON"]),
-                             {"parent_normalized_pairwise_depth_outlier", "parent_alt_mapq_below_minimum"})
+                             {"parent_normalized_pairwise_ci_depth_outlier", "parent_alt_mapq_below_minimum"})
+            child_low, child_high, opposite_low, opposite_high = parent.info["PARENT_NORM_PAIR_CI"]
+            self.assertTrue(1.0 < child_low < 2.0 < child_high)
+            self.assertTrue(opposite_low < 1.0 < opposite_high)
             self.assertAlmostEqual(parent.info["PARENT_NORM_DP"][0], 4/3, places=5)
             self.assertEqual(parent.info["PARENT_NORM_DP"][1:], (2., 1.))
             self.assertTrue(parent.info["PARENT_NORM_PAIR_OUTLIER"])

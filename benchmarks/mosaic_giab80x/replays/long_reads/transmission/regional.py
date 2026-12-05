@@ -13,7 +13,7 @@ ALLELE_FIELDS = ["window", "chrom", "pos", "ref", "alt"] + [
     f"{sample}_{field}" for sample in SAMPLES for field in ("alt", "dp")
 ] + ["mother_alt_mapq", "classification", "tier"]
 SUMMARY_FIELDS = ["window", "chrom", "start_1based", "end_inclusive", "bp", "nominated",
-                  "selected", "selected_without_depth_floor"]
+                  "selected", "selected_without_depth_floor", "selected_loose"]
 
 
 def tabular(fields, rows):
@@ -37,11 +37,16 @@ def windows():
 
 
 def calculate():
+    with (HERE / "markers.tsv").open() as stream:
+        markers = list(csv.DictReader(stream, delimiter="\t"))
+    marker_keys = {(r["chrom"], r["marker_pos"], r["ref"], r["alt"]) for r in markers}
+    marker_classes = {}
     intervals = windows()
     by_chrom = {}
     for label, (chrom, start, end) in intervals.items():
         by_chrom.setdefault(chrom, []).append((label, start, end))
     nominated, selected, no_floor = Counter(), Counter(), Counter()
+    loose = Counter()
     alleles = []
     with gzip.open(EVIDENCE, "rt") as src:
         header = next(src).rstrip("\n").split("\t")
@@ -55,10 +60,16 @@ def calculate():
                 continue
             nominated.update(labels)
             row = dict(zip(header, line.rstrip("\n").split("\t")))
+            key = tuple(row[k] for k in ("chrom", "pos", "ref", "alt"))
+            if key in marker_keys:
+                marker_classes[key] = row["classification"], row["tier"]
             c, f, m = (int(row[s + "_alt"]) for s in SAMPLES)
             cd, fd, md = (int(row[s + "_dp"]) for s in SAMPLES)
-            if (min(cd, fd, md) <= 0 or not 30 * cd <= 100 * c <= 70 * cd or
-                    f > 1 or 100 * f > 5 * fd or m < 2 or 100 * m > 30 * md):
+            if min(cd, fd, md) <= 0 or f > 1 or 100 * f > 5 * fd or 100 * m > 30 * md:
+                continue
+            if 25 * cd <= 100 * c <= 75 * cd and m >= 1:
+                loose.update(labels)
+            if not 30 * cd <= 100 * c <= 70 * cd or m < 2:
                 continue
             no_floor.update(labels)
             if min(cd, fd, md) < 20:
@@ -68,9 +79,17 @@ def calculate():
                 alleles.append(dict(window=name, **{key: row[key] for key in ALLELE_FIELDS[1:]}))
     summary = [dict(window=name, chrom=chrom, start_1based=start, end_inclusive=end, bp=end-start+1,
                     nominated=nominated[name], selected=selected[name],
-                    selected_without_depth_floor=no_floor[name])
+                    selected_without_depth_floor=no_floor[name], selected_loose=loose[name])
                for name, (chrom, start, end) in intervals.items()]
-    return {"regional_counts.tsv": tabular(SUMMARY_FIELDS, summary),
+    marker_fields = ["chrom", "focal_pos", "marker_pos", "ref", "alt", "classification", "tier"]
+    matched = []
+    for r in markers:
+        key = tuple(r[k] for k in ("chrom", "marker_pos", "ref", "alt"))
+        if key in marker_classes:
+            label, tier = marker_classes[key]
+            matched.append({**{k: r[k] for k in marker_fields[:5]}, "classification": label, "tier": tier})
+    return {"nominated_transmission_markers.tsv": tabular(marker_fields, matched),
+            "regional_counts.tsv": tabular(SUMMARY_FIELDS, summary),
             "regional_alleles.tsv": tabular(ALLELE_FIELDS, alleles)}
 
 

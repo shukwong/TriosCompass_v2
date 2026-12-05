@@ -66,5 +66,9 @@ jobs:
           python benchmarks/mosaic_giab80x/replays/coverage_gates/mapq_windows.py --check
           python benchmarks/mosaic_giab80x/replays/long_reads/transmission/phase.py --check
           python benchmarks/mosaic_giab80x/replays/long_reads/transmission/regional.py --check
+          python benchmarks/mosaic_giab80x/replays/coverage_gates/interval/audit.py --check
+          python benchmarks/mosaic_giab80x/replays/candidate_marker_audit/audit.py
+          python benchmarks/mosaic_giab80x/replays/candidate_marker_audit/historical.py
+          python benchmarks/mosaic_giab80x/replays/candidate_marker_audit/child_truth/check.py --check
       - name: Check patch whitespace
         run: git diff --check

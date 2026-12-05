@@ -44,8 +44,8 @@ if type(_mosaic_pass["require_parent_phase"]) is not bool:
 _mosaic_pass_args = ["--min-child-alt", str(_mosaic_pass["min_child_alt"]),
                      "--max-parental-alt", str(_mosaic_pass["max_parental_alt"])]
 _mosaic_relative_mode = _mosaic_pass["parent_relative_depth_mode"]
-if _mosaic_relative_mode not in ("off", "mean", "pairwise"):
-    raise ValueError("mosaic.parent_relative_depth_mode must be off, mean or pairwise")
+if _mosaic_relative_mode not in ("off", "mean", "pairwise", "mean_ci", "pairwise_ci"):
+    raise ValueError("mosaic.parent_relative_depth_mode must be off, mean, pairwise, mean_ci or pairwise_ci")
 if _mosaic_relative_mode != "off":
     _mosaic_pass_args.extend(["--parent-relative-depth-mode", _mosaic_relative_mode])
 _mosaic_alt_mq = _mosaic_pass["min_parent_alt_mapq"]

@@ -2,6 +2,9 @@
 from collections import Counter
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import json
+import subprocess
+from tempfile import TemporaryDirectory
 import sys
 import unittest
 
@@ -17,6 +20,19 @@ spec.loader.exec_module(profile)
 
 
 class ProfileSummaryTest(unittest.TestCase):
+    def test_live_replay_rejects_an_unverified_program(self):
+        replay = REPO / 'benchmarks/mosaic_giab80x/replays/coverage_gates/live'
+        original = json.loads((replay / 'results/manifest.json').read_text())
+        with TemporaryDirectory() as temp:
+            for key in ('code_commit', 'classifier_sha256', 'reporter_sha256'):
+                with self.subTest(key=key):
+                    manifest = {**original, key: '0' * len(original[key])}
+                    (Path(temp) / 'manifest.json').write_text(json.dumps(manifest))
+                    result = subprocess.run([sys.executable, str(replay / 'replay.py'),
+                                             '--check', '--output', temp], capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('differs from the pinned benchmark code', result.stderr)
+
     def test_pass_subset_matches_classifier(self):
         order = ('child', 'father', 'mother')
         medians = dict(father=77.187672, mother=76.582828)

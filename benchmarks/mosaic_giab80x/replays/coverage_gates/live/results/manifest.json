@@ -1,6 +1,7 @@
 {
+  "code_commit": "851b4d8b4edaebef166f18e85e6c1d0647922b0e",
   "classifier_sha256": "7e5828d4c3281e7273ddd9ed9605f9ee5fc2ac827458775f28288f23434d9369",
-  "reporter_sha256": "e1fd4c9ff3c0a3a4f83ebd6753c5079181cc4cef1df2226fc0b423068d4988e1",
+  "reporter_sha256": "899e98b89778bef99e500485954ef8666ca77698c3179fb6266318def18c502e",
   "classifier_overrides": [
     "--min-parent-balance-z",
     "5",

@@ -3,10 +3,11 @@ import argparse
 import bisect
 import csv
 import gzip
+import logging
 import math
 import os
 import tempfile
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,7 +22,9 @@ BLOCK = 65536
 EVIDENCE_BATCH = 8
 MAPQ = 30
 BASEQ = 20
+MARKER_BP = 150
 MIN_DP, MAX_DP = 20, 200
+DEPTH_MODES = ("off", "mean", "pairwise", "mean_ci", "pairwise_ci")
 MIN_ALT = 4
 ERROR_RATE = 0.001
 HET_RHO = 0.005
@@ -32,6 +35,8 @@ HEADER += [f"{role}_{field}" for role in ROLES for field in METRICS]
 HEADER += ["mutect_filters", "mutect_status", "dv_state", "hc_state"]
 HEADER += [role + "_marker_pos" for role in ROLES]
 HEADER += [f"{role}_{field}" for role in ROLES for field in ("marker_vetoes", "ref_mapq")]
+HEADER += [f"{role}_marker_{allele}" for role in ROLES for allele in ("ref", "alt")]
+HEADER += ["phase_required_roles", "phase_marker_outside_region_roles"]
 
 
 def balance_z(n, alt, rho=HET_RHO):
@@ -254,13 +259,13 @@ def read_inputs(contig, lo, hi, streams, ids, contig_len, rho, *, marker_vetoes=
 
 def nearby_vetoes(pos, positions, rejected):
     """All rejected marker positions within 150 bp, excluding the candidate itself."""
-    nearby = positions[bisect.bisect_left(positions, pos-150):bisect.bisect_right(positions, pos+150)]
+    nearby = positions[bisect.bisect_left(positions, pos-MARKER_BP):bisect.bisect_right(positions, pos+MARKER_BP)]
     return "|".join(f"{p+1}={','.join(sorted(rejected[p]))}" for p in nearby if p != pos) or "."
 
 
 def nearest_anchor(pos, positions, alleles):
     pivot = bisect.bisect_left(positions, pos)
-    adjacent = [p for p in positions[max(0, pivot - 1):pivot + 2] if p != pos and abs(p - pos) <= 150]
+    adjacent = [p for p in positions[max(0, pivot - 1):pivot + 2] if p != pos and abs(p - pos) <= MARKER_BP]
     if adjacent:
         marker = min(adjacent, key=lambda p: (abs(p - pos), p))
         return marker, alleles[marker]
@@ -407,9 +412,40 @@ def normalized_depth_ratios(depths, medians, carrier):
     return tuple(local[carrier] / value if value else None for value in (mean, local[0], local[other]))
 
 
-def relative_depth_outlier(ratios):
-    # The inclusive 0.7 and 1.4 boundaries can move by an ulp after normalization.
-    return any(r < 0.7 - 1e-12 or r > 1.4 + 1e-12 for r in ratios)
+def mean_ratio_interval(carrier_count, relative_count, exposure_scale):
+    """Wilson interval for the carrier share, transformed to a scaled depth ratio."""
+    total = carrier_count + relative_count
+    z = 1.96
+    midpoint = (carrier_count + z*z / 2) / (total + z*z)
+    half = z * math.sqrt(carrier_count * relative_count / total + z*z / 4) / (total + z*z)
+    return tuple(exposure_scale * p / (1 - p) for p in (max(0, midpoint - half), midpoint + half))
+
+
+def normalized_depth_intervals(depths, medians, carrier):
+    """Mean-relative and two pairwise 95% intervals; each requires a measured denominator."""
+    count = depths[carrier]
+    child, other = 0, 3 - carrier
+    weights = (1 / medians[child], 1 / medians[other])
+    weighted = depths[child] * weights[0] + depths[other] * weights[1]
+    mean_interval = None
+    if weighted:
+        # Match sum(d/m) and its Poisson variance sum(d/m²) to one scaled count.
+        variance = depths[child] * weights[0]**2 + depths[other] * weights[1]**2
+        effective_count = weighted**2 / variance
+        scale = 2 * weighted / (variance * medians[carrier])
+        mean_interval = mean_ratio_interval(count, effective_count, scale)
+    pairs = tuple(mean_ratio_interval(count, depths[i], medians[i] / medians[carrier])
+                  if depths[i] else None for i in (child, other))
+    return (mean_interval, *pairs)
+
+
+def relative_depth_outlier(ratios, intervals=None):
+    # The inclusive boundaries can move by an ulp after normalization.
+    for i, r in enumerate(ratios):
+        if r < 0.7 - 1e-12 or r > 1.4 + 1e-12:
+            if intervals is None or intervals[i][1] < 1 - 1e-12 or intervals[i][0] > 1 + 1e-12:
+                return True
+    return False
 
 
 def available_mapq(value):
@@ -458,11 +494,15 @@ def classify(people, rho=HET_RHO, error=ERROR_RATE, *, min_child_alt=MIN_ALT, ma
         if min_parent_balance_z is not None and balance_z(parent["dp"], parent["alt"], rho) < min_parent_balance_z:
             flags.append("parent_balance_z_below_minimum")
         if parent_relative_depth_mode != "off":
-            if trio_depth_medians is None or parent_relative_depth_mode not in ("mean", "pairwise"):
+            if trio_depth_medians is None or parent_relative_depth_mode not in DEPTH_MODES:
                 raise ValueError("Relative parental depth gating requires a mode and three coverage medians")
-            ratios = normalized_depth_ratios([p["dp"] for p in people], trio_depth_medians, i + 1)
-            selected = ratios[:1] if parent_relative_depth_mode == "mean" else ratios[1:]
-            if relative_depth_outlier(selected):
+            depths = [p["dp"] for p in people]
+            ratios = normalized_depth_ratios(depths, trio_depth_medians, i + 1)
+            contrasts = slice(0, 1) if parent_relative_depth_mode.startswith("mean") else slice(1, 3)
+            intervals = None
+            if parent_relative_depth_mode.endswith("_ci"):
+                intervals = normalized_depth_intervals(depths, trio_depth_medians, i + 1)[contrasts]
+            if relative_depth_outlier(ratios[contrasts], intervals):
                 flags.append(f"parent_normalized_{parent_relative_depth_mode}_depth_outlier")
         if min_parent_alt_mapq is not None:
             mq = available_mapq(parent.get("alt_mapq"))
@@ -489,6 +529,61 @@ def classify(people, rho=HET_RHO, error=ERROR_RATE, *, min_child_alt=MIN_ALT, ma
             return "inherited", "REJECT", "parent_supports_inheritance"
         return "unresolved", "REVIEW", "conflicting_trio_evidence"
     return label, ("REVIEW" if flags else "PASS"), (",".join(flags) if flags else "passed")
+
+
+def phase_required_roles(people, classification, tier, **options):
+    """Identify the people whose measured phase is necessary for this origin and PASS."""
+    if tier != "PASS":
+        return []
+    required = []
+    for index, (role, person) in enumerate(zip(ROLES, people)):
+        if person["phase"] == "uninformative":
+            continue
+        unphased = list(people)
+        unphased[index] = dict(person, phase="uninformative")
+        if classify(unphased, **options)[:2] != (classification, "PASS"):
+            required.append(role)
+    return required
+
+
+def guard_candidate_phase(rows):
+    """Demote dependent PASS calls using the exact nominated alleles in a sorted stream."""
+    pending = deque()
+    history = deque()
+    noninherited = set()
+
+    def finish(row):
+        chrom, pos = row["chrom"], int(row["pos"])
+        while history and (history[0][0] != chrom or history[0][1] < pos - MARKER_BP):
+            noninherited.remove(history.popleft())
+        # The same guard also runs at family gather, where a second role's
+        # chosen marker can come from a different shard. Keep both reasons.
+        if row["tier"] == "PASS" or row["reason"].startswith("candidate_phase_marker_"):
+            required = (row.get("phase_required_roles") or ".").split(",")
+            reasons = {r for r in row["reason"].split(",") if r.startswith("candidate_phase_marker_")}
+            for role in ROLES:
+                if role in required:
+                    marker = (chrom, int(row[role + "_marker_pos"]),
+                              row[role + "_marker_ref"], row[role + "_marker_alt"])
+                    if marker in noninherited:
+                        reasons.add("candidate_phase_marker_" + role)
+            if reasons:
+                row["tier"] = "REVIEW"
+                row["reason"] = ",".join("candidate_phase_marker_" + role for role in ROLES
+                                         if "candidate_phase_marker_" + role in reasons)
+        return row
+
+    for row in rows:
+        chrom, pos = row["chrom"], int(row["pos"])
+        while pending and (pending[0]["chrom"] != chrom or int(pending[0]["pos"]) < pos - MARKER_BP):
+            yield finish(pending.popleft())
+        if row["classification"] != "inherited":
+            allele = chrom, pos, row["ref"], row["alt"]
+            noninherited.add(allele)
+            history.append(allele)
+        pending.append(row)
+    while pending:
+        yield finish(pending.popleft())
 
 
 class MissingDepthMedian(ValueError):
@@ -530,7 +625,7 @@ def parent_depth_limits(path, parents, ratio):
     return tuple(ratio * median for median in sample_depth_medians(path, parents))
 
 
-def run(args):
+def classified_rows(args):
     roles = [getattr(args, role + "_id") for role in ROLES]
     rho = getattr(args, "het_rho", HET_RHO)
     error = getattr(args, "error_rate", ERROR_RATE)
@@ -545,11 +640,11 @@ def run(args):
     relative_mode = getattr(args, "parent_relative_depth_mode", "off")
     trio_table = getattr(args, "trio_depth_table", None)
     min_alt_mq = getattr(args, "min_parent_alt_mapq", None)
-    if relative_mode not in ("off", "mean", "pairwise") or (relative_mode != "off" and not trio_table):
-        raise ValueError("parent_relative_depth_mode requires off, or mean/pairwise with a trio_depth_table")
+    if relative_mode not in DEPTH_MODES or (relative_mode != "off" and not trio_table):
+        raise ValueError("Invalid parental relative depth mode or missing trio depth table for enabled gate")
     if min_alt_mq is not None and (type(min_alt_mq) is not int or not 0 <= min_alt_mq <= 254):
         raise ValueError("Expected min_parent_alt_mapq between 0 and 254")
-    trio_medians = sample_depth_medians(trio_table, roles) if trio_table else None
+    trio_medians = sample_depth_medians(trio_table, roles) if relative_mode != "off" else None
     if type(min_child_alt) is not int or not MIN_ALT <= min_child_alt <= MAX_DP:
         raise ValueError(f"Expected min_child_alt between {MIN_ALT} and {MAX_DP}")
     if type(max_parental_alt) is not int or max_parental_alt not in (0, 1):
@@ -597,11 +692,17 @@ def run(args):
                     raise ValueError(f"Missing {name} sample(s) from {required}")
                 if chrom not in vcf.header.contigs:
                     raise ValueError(f"Missing required contig {chrom} in {name} VCF header")
+                if name != "M2" and "GQ" not in vcf.header.formats:
+                    logging.warning("%s VCF %s does not declare FORMAT/GQ; markers need GQ >=20 "
+                                    "from another concordant caller", name, path)
                 streams.append((name, vcf))
         if not streams:
             raise ValueError("Specify at least one variant discovery input")
-        writer = csv.DictWriter(args.handle, fieldnames=HEADER, delimiter="\t", lineterminator="\n")
-        writer.writeheader()
+        options = dict(rho=rho, error=error, min_child_alt=min_child_alt,
+                       max_parental_alt=max_parental_alt, require_parent_phase=require_parent_phase,
+                       max_parent_depths=depth_limits, min_parent_balance_z=min_parent_z,
+                       parent_relative_depth_mode=relative_mode, trio_depth_medians=trio_medians,
+                       min_parent_alt_mapq=min_alt_mq)
         for lo in range(first - 1, last, BLOCK):
             hi = min(lo + BLOCK, last)
             vetoes = []
@@ -624,25 +725,33 @@ def run(args):
                         marker = markers[pos]
                         person = measurements(observations[pos], ref, alt, marker)
                         person["marker_pos"] = marker[0] + 1 if marker is not None else "."
+                        person["marker_ref"], person["marker_alt"] = marker[1] if marker is not None else (".", ".")
                         person["marker_vetoes"] = nearby_vetoes(pos, veto_pos, rejected)
                         people.append(person)
                     del observations
                 for ((pos, ref, alt), data), people in zip(batch, trio_by_allele):
                     if bases[pos - lo] != ref:
                         raise ValueError(f"Reference mismatch at {chrom}:{pos + 1} ({ref})")
-                    cls, tier, reason = classify(
-                        people, rho, error, min_child_alt=min_child_alt, max_parental_alt=max_parental_alt,
-                        require_parent_phase=require_parent_phase, max_parent_depths=depth_limits,
-                        min_parent_balance_z=min_parent_z, parent_relative_depth_mode=relative_mode,
-                        trio_depth_medians=trio_medians, min_parent_alt_mapq=min_alt_mq)
+                    cls, tier, reason = classify(people, **options)
+                    required = phase_required_roles(people, cls, tier, **options)
+                    outside = [role for role, person in zip(ROLES, people)
+                               if role in required and not first <= person["marker_pos"] <= last]
                     row = dict(chrom=chrom, pos=pos + 1, ref=ref, alt=alt, sources=",".join(data.nominations()),
                                classification=cls, tier=tier, reason=reason,
+                               phase_required_roles=",".join(required) or ".",
+                               phase_marker_outside_region_roles=",".join(outside) or ".",
                                mutect_filters=",".join(data.mutect_filters) or ".", mutect_status=data.mutect_status,
                                dv_state=data.family_states.get("DV", "absent"),
                                hc_state=data.family_states.get("HC", "absent"))
                     for role, person in zip(ROLES, people):
                         row.update({role + "_" + k: v for k, v in person.items()})
-                    writer.writerow(row)
+                    yield row
+
+
+def run(args):
+    writer = csv.DictWriter(args.handle, fieldnames=HEADER, delimiter="\t", lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(guard_candidate_phase(classified_rows(args)))
 
 
 def main():
@@ -667,8 +776,8 @@ def main():
     parser.add_argument("--max-parent-depth-ratio", type=float,
                         help="Maximum carrier fragment depth / sample autosomal median depth for parental PASS")
     parser.add_argument("--parent-depth-table", help="TSV with sample and autosomal_median_depth columns")
-    parser.add_argument("--parent-relative-depth-mode", choices=("off", "mean", "pairwise"), default="off",
-                        help="Require normalized carrier/relative depth ratios in [0.7, 1.4] for parental PASS")
+    parser.add_argument("--parent-relative-depth-mode", choices=DEPTH_MODES, default="off",
+                        help="Gate on normalized depth outside [0.7, 1.4]; *_ci also requires its 95%% interval to exclude 1")
     parser.add_argument("--trio-depth-table", help="Genome-wide QC medians for child, father and mother")
     parser.add_argument("--min-parent-alt-mapq", type=int,
                         help="Minimum known median carrier ALT MAPQ for parental PASS (0–254)")

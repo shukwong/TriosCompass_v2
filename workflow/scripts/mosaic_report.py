@@ -8,14 +8,13 @@ import hashlib
 import io
 import json
 import logging
-import math
 from pathlib import Path
 import tempfile
 from urllib.parse import quote
 
 import pysam
 
-from mosaic_snv import (MissingDepthMedian, available_mapq, normalized_depth_ratios,
+from mosaic_snv import (available_mapq, guard_candidate_phase, mean_ratio_interval, normalized_depth_intervals, normalized_depth_ratios,
                         relative_depth_outlier, sample_depth_medians)
 
 
@@ -35,10 +34,13 @@ REL_DP_FIELDS = ("parent_rel_dp", "parent_to_child_dp", "parent_to_other_parent_
 CI_FIELDS = ("parent_rel_dp_ci_low", "parent_rel_dp_ci_high")
 NORM_DP_FIELDS = ("parent_norm_dp", "parent_norm_to_child_dp", "parent_norm_to_other_parent_dp")
 NORM_CI_FIELDS = ("parent_norm_dp_ci_low", "parent_norm_dp_ci_high")
-GATE_REASONS = {"parent_normalized_mean_depth_outlier", "parent_normalized_pairwise_depth_outlier",
+PAIR_CI_FIELDS = ("parent_norm_to_child_dp_ci_low", "parent_norm_to_child_dp_ci_high",
+                  "parent_norm_to_other_parent_dp_ci_low", "parent_norm_to_other_parent_dp_ci_high")
+GATE_REASONS = {"parent_normalized_mean_ci_depth_outlier", "parent_normalized_pairwise_ci_depth_outlier",
+                "parent_normalized_mean_depth_outlier", "parent_normalized_pairwise_depth_outlier",
                 "parent_alt_mapq_unavailable", "parent_alt_mapq_below_minimum"}
 CONTEXT_FIELDS = ("parent_cluster", "parent_nearby", "ig_locus", "ig_locus_unverified", *REL_DP_FIELDS, *CI_FIELDS,
-                  "parent_depth_outlier", "parent_low_alt_mapq", *NORM_DP_FIELDS, *NORM_CI_FIELDS,
+                  "parent_depth_outlier", "parent_low_alt_mapq", *NORM_DP_FIELDS, *NORM_CI_FIELDS, *PAIR_CI_FIELDS,
                   "parent_norm_depth_outlier", "parent_norm_pair_outlier", "parent_alt_mapq_unavailable")
 CLUSTER_BP = 150
 TIERS = {"PASS", "REVIEW", "REJECT"}
@@ -117,6 +119,8 @@ def create_header(reference, family, sample_ids, ig_loci=()):
                     "Carrier depth divided by mean-relative, child and opposite-parent depth after dividing each site DP by its own genome-wide autosomal median")
     header.info.add("PARENT_NORM_DP_CI", 2, "Float",
                     "Approximate 95% sampling interval for normalized carrier to mean relative depth, assuming independent Poisson site counts and fixed sample medians")
+    header.info.add("PARENT_NORM_PAIR_CI", 4, "Float",
+                    "Marginal 95% intervals for normalized carrier/child (low,high) and carrier/opposite parent (low,high)")
     header.info.add("PARENT_NORM_DEPTH_OUTLIER", 0, "Flag", "Normalized mean-relative ratio outside [0.7, 1.4]")
     header.info.add("PARENT_NORM_PAIR_OUTLIER", 0, "Flag", "Either normalized pairwise ratio outside [0.7, 1.4]")
     header.info.add("PARENT_ALT_MAPQ_UNAVAILABLE", 0, "Flag", "No known ALT fragment MAPQ in the transmitting parent")
@@ -155,7 +159,8 @@ def write_variant(out, row, sample_ids):
     if row.get("ig_locus") not in (None, "", "."):
         rec.info["IG_LOCUS"] = row["ig_locus"]
     for tag, fields in (("PARENT_REL_DP", REL_DP_FIELDS), ("PARENT_REL_DP_CI", CI_FIELDS),
-                        ("PARENT_NORM_DP", NORM_DP_FIELDS), ("PARENT_NORM_DP_CI", NORM_CI_FIELDS)):
+                        ("PARENT_NORM_DP", NORM_DP_FIELDS), ("PARENT_NORM_DP_CI", NORM_CI_FIELDS),
+                        ("PARENT_NORM_PAIR_CI", PAIR_CI_FIELDS)):
         values = tuple(number(row.get(field)) for field in fields)
         if any(value is not None for value in values):
             rec.info[tag] = values
@@ -243,15 +248,6 @@ def annotate_parent_clusters(rows):
     yield from pending
 
 
-def mean_ratio_interval(carrier_count, relative_count, exposure_scale):
-    # Wilson interval for the carrier's count share, transformed to scaled odds.
-    total = carrier_count + relative_count
-    z = 1.96
-    midpoint = (carrier_count + z*z / 2) / (total + z*z)
-    half = z * math.sqrt(carrier_count * relative_count / total + z*z / 4) / (total + z*z)
-    return tuple(exposure_scale * p / (1 - p) for p in (max(0, midpoint - half), midpoint + half))
-
-
 def annotate_context(row, ig_loci, trio_depth_medians=None):
     """Add evidence for manual review, retaining the classifier's tier and reasons."""
     locus = ig_loci.get(row["chrom"])
@@ -281,14 +277,10 @@ def annotate_context(row, ig_loci, trio_depth_medians=None):
         row.update((field, value) for field, value in zip(NORM_DP_FIELDS, ratios) if value is not None)
         if ratios[0] is not None:
             row["parent_norm_depth_outlier"] = int(relative_depth_outlier(ratios[:1]))
-            # For the differently scaled relatives, match sum(d/m) and its
-            # Poisson variance sum(d/m²) to a single scaled Poisson count.
-            weights = (1 / trio_depth_medians[0], 1 / trio_depth_medians[3 - carrier])
-            weighted = child * weights[0] + other * weights[1]
-            variance = child * weights[0]**2 + other * weights[1]**2
-            effective_count = weighted**2 / variance
-            scale = 2 * weighted / (variance * trio_depth_medians[carrier])
-            row.update(zip(NORM_CI_FIELDS, mean_ratio_interval(depth, effective_count, scale)))
+        intervals = normalized_depth_intervals(depths, trio_depth_medians, carrier)
+        for interval, fields in zip(intervals, (NORM_CI_FIELDS, PAIR_CI_FIELDS[:2], PAIR_CI_FIELDS[2:])):
+            if interval is not None:
+                row.update(zip(fields, interval))
         if None not in ratios[1:]:
             row["parent_norm_pair_outlier"] = int(relative_depth_outlier(ratios[1:]))
     mq = median_mapq(row, role, "alt")
@@ -314,12 +306,18 @@ def gather(args, prefix):
     if len(set(sample_ids)) != 3:
         raise ValueError("Mosaic reporting requires three distinct sample IDs")
     trio_table = getattr(args, "trio_depth_table", None)
+    config = json.loads(args.provenance_json) if args.provenance_json else {}
+    depth_required = config.get("parent_relative_depth_mode", "off") != "off"
+    if depth_required and not trio_table:
+        raise ValueError("Enabled parental relative depth gate requires a trio depth table")
     medians = None
     missing_depth_reason = None
     if trio_table:
         try:
             medians = sample_depth_medians(trio_table, sample_ids)
-        except MissingDepthMedian as exc:
+        except (OSError, ValueError) as exc:
+            if depth_required:
+                raise
             missing_depth_reason = str(exc)
             logging.warning("Normalized parental site depth unavailable: %s", exc)
     ig_status = {}
@@ -328,6 +326,7 @@ def gather(args, prefix):
     rank = {name: i for i, name in enumerate(header.contigs)}
     counts = Counter()
     gate_reasons = Counter()
+    phase_guard_reasons = Counter()
     parent_depths = {"father": Counter(), "mother": Counter()}
 
     def ordered_rows():
@@ -369,9 +368,11 @@ def gather(args, prefix):
         fields = columns + [field for field in CONTEXT_FIELDS if field not in columns]
         writer = csv.DictWriter(table, fields, delimiter="\t", lineterminator="\n", restval=".")
         writer.writeheader()
-        for row in annotate_parent_clusters(ordered_rows()):
+        for row in annotate_parent_clusters(guard_candidate_phase(ordered_rows())):
             annotate_context(row, ig_loci, medians)
-            gate_reasons.update(GATE_REASONS.intersection(row["reason"].split(",")))
+            reasons = row["reason"].split(",")
+            gate_reasons.update(GATE_REASONS.intersection(reasons))
+            phase_guard_reasons.update(reason for reason in reasons if reason.startswith("candidate_phase_marker_"))
             writer.writerow(row)
             clustered += row["parent_cluster"]
             if row["tier"] == "PASS":
@@ -391,6 +392,10 @@ def gather(args, prefix):
         "trio_depth_table": str(trio_table) if trio_table else None,
         "trio_autosomal_median_depth": dict(zip(sample_ids, medians)) if medians else None,
         "parent_context_review_reasons": dict(sorted(gate_reasons.items())),
+        "candidate_phase_guard": {
+            "scope": "nominated_alleles_in_supplied_shards" if "phase_required_roles" in columns else "unavailable_legacy_shards",
+            "review_reasons": dict(sorted(phase_guard_reasons.items())),
+        },
         "counts": [{"tier": k[0], "classification": k[1], "count": n}
                    for k, n in sorted(counts.items())],
     }
@@ -404,7 +409,7 @@ def gather(args, prefix):
     if missing_depth_reason:
         totals["trio_depth_unavailable_reason"] = missing_depth_reason
     if args.provenance_json:
-        totals["configuration"] = json.loads(args.provenance_json)
+        totals["configuration"] = config
     if args.callable_beds:
         totals["coverage_callable_bp"] = merge_callable(args.callable_beds, str(prefix) + ".callable.bed.gz", rank)
         totals["coverage_callable_method"] = "samtools depth --input-fmt-option 'filter=mapq < 255' -s -q20 -Q30 -G0x800; per-person depth 20..200"
