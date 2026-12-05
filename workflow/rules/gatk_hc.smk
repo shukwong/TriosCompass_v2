@@ -80,6 +80,7 @@ rule gatk_genotype_gvcf_pb:
     output:
         vcf=output_dir+"/gatk_genotype_gvcf_pb/{fam}.genotype_gvcf.g.vcf",
         gz=output_dir+"/gatk_genotype_gvcf_pb/{fam}.genotype_gvcf.g.vcf.gz",
+        tbi=output_dir+"/gatk_genotype_gvcf_pb/{fam}.genotype_gvcf.g.vcf.gz.tbi",
     threads: config["threads"]["gatk_genotype_gvcf_pb"]
     resources:
         gpu=1

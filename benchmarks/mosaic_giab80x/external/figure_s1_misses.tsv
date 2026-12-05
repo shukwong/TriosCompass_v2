@@ -1,0 +1,3 @@
+figure_panel	embedded_figure_file	chrom	igv_start_1based	igv_end_1based_inclusive	unique_giab_matches_in_interval	truth_pos_1based	ref	alt	truth_vaf_orthogonal	truth_vaf_bin	trioscompass_tier	dragen_80x_outcome_inferred_from_figure	source_supplement
+Upper (A)	image16.png	chr7	153197301	153197341	1	153197322	G	A	0.08361486486486487	5-<10%	PASS	missed	media-1.docx (Supplementary Figure S1)
+Lower (B)	image17.png	chr11	123398638	123398775	1	123398707	C	A	0.048982667671439335	<5%	PASS	missed	media-1.docx (Supplementary Figure S1)

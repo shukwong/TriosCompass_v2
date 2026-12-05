@@ -44,5 +44,31 @@ jobs:
         run: |
           export IGV_REPORTS_TEST_JS="$RUNNER_TEMP/igv.3.5.2.min.js"
           python -m unittest discover -s tests -v
+      - name: Verify the mosaic scorer and published GIAB callset
+        shell: bash -el {0}
+        run: |
+          python -m unittest discover -s benchmarks/mosaic_giab80x/rebenchmark -p 'test_score_child.py' -v
+          python benchmarks/mosaic_giab80x/verify.py
+          python benchmarks/mosaic_giab80x/audit/audit.py --check
+          python benchmarks/mosaic_giab80x/replays/check_regions.py
+          python benchmarks/mosaic_giab80x/replays/check_genomes.py --check
+          python benchmarks/mosaic_giab80x/replays/profile.py --check-packaged
+          python benchmarks/mosaic_giab80x/replays/check_parent_z5.py --check
+          python benchmarks/mosaic_giab80x/replays/context_audit/audit.py --check
+          python benchmarks/mosaic_giab80x/replays/marker_veto_audit/audit.py --check
+          python benchmarks/mosaic_giab80x/replays/long_reads/count_reads.py --check
+          python benchmarks/mosaic_giab80x/replays/long_reads/igl_junctions.py --check
+          (cd benchmarks/mosaic_giab80x && sha256sum --check large-files-6a171b8.sha256)
+          python benchmarks/mosaic_giab80x/replays/context_audit/check_reference.py
+          python benchmarks/mosaic_giab80x/replays/marker_gq_support/audit.py
+          python benchmarks/mosaic_giab80x/replays/coverage_gates/score.py --check
+          python benchmarks/mosaic_giab80x/replays/coverage_gates/live/replay.py --check
+          python benchmarks/mosaic_giab80x/replays/coverage_gates/mapq_windows.py --check
+          python benchmarks/mosaic_giab80x/replays/long_reads/transmission/phase.py --check
+          python benchmarks/mosaic_giab80x/replays/long_reads/transmission/regional.py --check
+          python benchmarks/mosaic_giab80x/replays/coverage_gates/interval/audit.py --check
+          python benchmarks/mosaic_giab80x/replays/candidate_marker_audit/audit.py
+          python benchmarks/mosaic_giab80x/replays/candidate_marker_audit/historical.py
+          python benchmarks/mosaic_giab80x/replays/candidate_marker_audit/child_truth/check.py --check
       - name: Check patch whitespace
         run: git diff --check

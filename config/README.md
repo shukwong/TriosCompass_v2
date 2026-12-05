@@ -443,3 +443,33 @@ The IGV environment pins Python 3.11, pysam 0.23.3, and igv-reports 1.17.0.
 The 1.17.0 package was unavailable in the configured Conda channels, so the
 recipe installs that same pinned release through pip. The container packages
 that verified environment; workflow execution requires no pip/Conda installation.
+
+## Nuclear mosaic SNVs
+
+Set `mosaic.enable: true` to include autosomal child and transmitted-parent mosaic SNVs. `mosaic_all` runs that branch using the existing pedigree, indexed alignments and upstream trio callsets. See [MOSAIC.md](../MOSAIC.md) for input templates, outputs and scoring assumptions.
+
+`min_child_alt` sets the minimum alternate fragments in the child (4–200, default 4). `max_parental_alt` sets the maximum in each parent for child mosaic PASS (0 or 1, default 1). For example, `min_child_alt: 5` and `max_parental_alt: 0` select the five-fragment, zero-parental-support rule. Candidates that fail an additional PASS criterion remain available in REVIEW.
+
+For an 80× low-VAF parental shortlist, set `min_parent_balance_z: 5`, `max_parent_depth_ratio: 1.5` and `require_parent_phase: false`. This in-sample GIAB profile retains calls without an informative marker. The existing broad defaults keep the imbalance and depth options unset. The earlier profile with `require_parent_phase: true` and z ≥ 3 is available for comparisons that specifically require partial-haplotype evidence. [GIAB counts and sensitivity by VAF](../benchmarks/mosaic_giab80x/replays/README.md)
+
+The cap compares the transmitting parent’s usable fragment count with a sample-specific reference. By default the denominator comes from chromosome-coverage QC, the median of the 22 chromosome mean **read** depths. Set `parent_depth_table` to a TSV with `sample` and `autosomal_median_depth` to supply a different reference. Each completed family run writes `.parent_fragment_depth.tsv` in this format, with the median **fragment** depth over all nominated allele rows before tier selection. To use it, save the table from a prior broad run under an independent path and supply that path in the next configuration. A run covering multiple families needs one table containing all parents. Changing the measurement scale changes the effective cutoff and requires its own evaluation.
+
+For an existing family VCF, the following `bcftools` expression selects the same five-fragment, zero-parental-support subset of child PASS calls. Confirm that the sample order is child, father, mother using `bcftools query -l`. The archived GIAB VCF returns 450 genome-wide calls with bcftools 1.21.
+
+```bash
+bcftools view -f PASS -i 'INFO/CLASS="child_mosaic" && FMT/AD[0:1]>=5 && FMT/AD[1:1]=0 && FMT/AD[2:1]=0' family.vcf.gz
+```
+
+Optional parental gates apply within `mosaic`. Set `parent_relative_depth_mode: mean` to compare the carrier with the mean of both relatives, or `pairwise` to require both relative-specific ratios in 0.7–1.4. All three local depths are normalized to the respective sample’s autosomal coverage median before comparison. The alternatives `mean_ci` and `pairwise_ci` also require that an out-of-range comparison’s own approximate 95% interval exclude 1. At 60/30/30 coverage, the independent Poisson model gives conditional flag rates of 8.85% (`mean`), 3.60% (`mean_ci`), 22.84% (`pairwise`) and 6.69% (`pairwise_ci`) among depth-eligible sites. [Calibration by depth and by VAF](../benchmarks/mosaic_giab80x/replays/coverage_gates/interval/README.md) The default mode is `"off"`. The standard workflow uses chromosome-coverage QC. For relative-depth gating, an external `trio_depth_table` must supply positive finite `autosomal_median_depth` values keyed by `sample` for all three members. When relative-depth gating is off, shard classification can run without that table. If a supplied calibration is missing or malformed, broad family reporting logs the issue, records the reason in the summary and omits the normalized annotations. Enabled relative-depth gates require a valid calibration. This calibration is separate from the parent-only absolute depth cap. Set `min_parent_alt_mapq: 50` to require a known median carrier ALT MAPQ of at least 50 (default null). A call failing either enabled gate goes to REVIEW with a reason. The cluster and IG annotations remain available for family-level review. [GIAB gate comparison by parent and VAF](../benchmarks/mosaic_giab80x/replays/coverage_gates/README.md)
+
+For an archived VCF from `16cdf41`, this expression reproduces the historical raw-depth and ALT MAPQ recipe. It retains five of the 19 parental PASS alleles in the GIAB z ≥ 5 shortlist. `PARENT_REL_DP[1]` and `[2]` let you check whether the child and the other parent give different comparisons.
+
+```bash
+bcftools view -f PASS -i '(INFO/CLASS="paternal_mosaic" || INFO/CLASS="maternal_mosaic") && INFO/PARENT_REL_DP[0]>=0.7 && INFO/PARENT_REL_DP[0]<=1.4 && ((INFO/CLASS="paternal_mosaic" && FMT/AMQ[1:0]>=50) || (INFO/CLASS="maternal_mosaic" && FMT/AMQ[2:0]>=50))' family.vcf.gz
+```
+
+For a depth-aware review of individual sites, the following expression requires both a relative-depth flag and a sampling interval excluding equal carrier/relative depth. All nine relative-depth flags in the 19-call GIAB shortlist met this criterion. Windowed coverage and haplotype counts provide additional evidence for a segmental gain or loss. [GIAB context audit](../benchmarks/mosaic_giab80x/replays/context_audit/README.md)
+
+```bash
+bcftools view -f PASS -i 'INFO/PARENT_DEPTH_OUTLIER=1 && (INFO/PARENT_REL_DP_CI[1]<1 || INFO/PARENT_REL_DP_CI[0]>1)' family.vcf.gz
+```

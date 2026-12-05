@@ -69,6 +69,19 @@ call_dnm:
     min_dp: 30
     max_dp: 250
     min_PL: 20
+# Nuclear SNVs in child or transmitting parent. See MOSAIC.md.
+mosaic:
+  enable: false
+  shard_bp: 10000000
+  callable_mask: true
+  min_child_alt: 4
+  max_parental_alt: 1
+  require_parent_phase: false
+  max_parent_depth_ratio: null
+  min_parent_balance_z: null
+  parent_relative_depth_mode: "off"  # mean, pairwise, mean_ci or pairwise_ci
+  min_parent_alt_mapq: null
+  trio_depth_table: null
 phasing:
   enable: false
   window_size: 10000

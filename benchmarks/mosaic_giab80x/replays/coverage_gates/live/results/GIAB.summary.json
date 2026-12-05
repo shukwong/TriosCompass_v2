@@ -1,0 +1,97 @@
+{
+  "family": "GIAB",
+  "roles": {
+    "child": "HG002_NA24385_son",
+    "father": "HG003_NA24149_father",
+    "mother": "HG004_NA24143_mother"
+  },
+  "reference": "Homo_sapiens_assembly38.fasta",
+  "n_shards": 8,
+  "total_evidence": 1075,
+  "clustered_parental_pass": 0,
+  "parental_pass_near_pass_or_review": 2,
+  "verified_grch38_ig_loci": [
+    "IGH",
+    "IGK",
+    "IGL"
+  ],
+  "grch38_ig_verification": {
+    "IGK": {
+      "chr2": "verified"
+    },
+    "IGH": {
+      "chr14": "verified"
+    },
+    "IGL": {
+      "chr22": "verified"
+    }
+  },
+  "trio_depth_table": "trio_qc.tsv",
+  "trio_autosomal_median_depth": {
+    "HG002_NA24385_son": 77.468281,
+    "HG003_NA24149_father": 77.187672,
+    "HG004_NA24143_mother": 76.582828
+  },
+  "parent_context_review_reasons": {
+    "parent_alt_mapq_below_minimum": 10,
+    "parent_normalized_pairwise_depth_outlier": 27
+  },
+  "counts": [
+    {
+      "tier": "PASS",
+      "classification": "child_mosaic",
+      "count": 24
+    },
+    {
+      "tier": "PASS",
+      "classification": "maternal_mosaic",
+      "count": 75
+    },
+    {
+      "tier": "PASS",
+      "classification": "paternal_mosaic",
+      "count": 78
+    },
+    {
+      "tier": "REJECT",
+      "classification": "artifact",
+      "count": 140
+    },
+    {
+      "tier": "REJECT",
+      "classification": "constitutional_de_novo",
+      "count": 59
+    },
+    {
+      "tier": "REJECT",
+      "classification": "inherited",
+      "count": 120
+    },
+    {
+      "tier": "REVIEW",
+      "classification": "child_mosaic",
+      "count": 77
+    },
+    {
+      "tier": "REVIEW",
+      "classification": "maternal_mosaic",
+      "count": 156
+    },
+    {
+      "tier": "REVIEW",
+      "classification": "paternal_mosaic",
+      "count": 155
+    },
+    {
+      "tier": "REVIEW",
+      "classification": "unresolved",
+      "count": 191
+    }
+  ],
+  "configuration": {
+    "min_parent_balance_z": 5,
+    "max_parent_depth_ratio": 1.5,
+    "parent_relative_depth_mode": "pairwise",
+    "min_parent_alt_mapq": 50
+  }
+}

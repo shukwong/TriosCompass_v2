@@ -1,0 +1,82 @@
+{
+  "version": "followup_default",
+  "code": {
+    "base_commit": "fda649ca16adfa15434fc8a4a1cfa9032ae2fb13",
+    "frozen_module_sha256": {
+      "mosaic_report.py": "1932a1790286857ad20d671af8a6262910726eaf3f5e3b9d39ad262333b48654",
+      "mosaic_snv.py": "68681e10c0404496979cbe296c6fb563c5b8fab39e4a372b5140a92c77d77505",
+      "score_child.py": "5ea73253c606fadaa769bb20173eace74e5df9bdf5b7d37c4108a839e935caf1"
+    },
+    "method": "Classify existing trio BAMs and candidate VCFs; retain original Mutect2 discovery and region masks.",
+    "frozen_modules_commit": "2610686d9a000ce1d1a00903588d2f94ecd34cdc",
+    "snapshot_note": "The replay ran from worktree edits on base_commit. The three frozen module hashes match the files subsequently committed at frozen_modules_commit."
+  },
+  "inputs": {
+    "reference_fasta": "Homo_sapiens_assembly38.fasta",
+    "reference_fai_sha256": "edefd93c489dc1baefad312f40388089f8db5cf6dcc3ba0955669ead274e8b6b",
+    "bams": [
+      {
+        "sample": "HG002_NA24385_son",
+        "name": "HG002_NA24385_son_80X.bam",
+        "bytes": 178146137376,
+        "index_sha256": "2de0295963019b3c5919e2296c080734c24fef814a3db08e75b68974d5ca4489"
+      },
+      {
+        "sample": "HG003_NA24149_father",
+        "name": "HG003_NA24149_father_80X.bam",
+        "bytes": 179950435631,
+        "index_sha256": "5de00e780bb01ef8da3453c3209cee5f7e5d9219d8bda79985dde3e651667743"
+      },
+      {
+        "sample": "HG004_NA24143_mother",
+        "name": "HG004_NA24143_mother_80X.bam",
+        "bytes": 181256304139,
+        "index_sha256": "2b754453bfbba7d419c757f3e0807e99c9cfb65b32309ff29e70f786d031f978"
+      }
+    ],
+    "joint_vcf_sha256": {
+      "GIAB.dv_combined.vcf.gz": "193112c70c04d0a5c46d8bbccbe8032e14d14c0cede89dc583544ef77ab323fe",
+      "GIAB.genotype_gvcf.g.vcf.gz": "16dc738b13aa28ccb732074e54970b9e1c5f5f3809bb6abd6b228462fe82b83d"
+    },
+    "child_discovery": "GATK Mutect2 4.3.0.0 tumor-only of child on chr1-22, raw candidates, 100 bp padding, 10 Mb cores",
+    "mutect_files": 300,
+    "mutect_checksum_list_sha256": "acf3cb80867b01baa448c43beef9613fd585a5743aacdf5b549ec54246937ee0",
+    "mutect_checksum_list_format": "Sort VCF basenames lexically. For each file concatenate its compressed-byte SHA-256, two spaces, basename and newline before hashing the list.",
+    "source_benchmark_commit": "74c5a93dfef90d2b36337de02b364ac63de39fd9",
+    "cores": "../../../rebenchmark/shards.tsv",
+    "cores_sha256": "e0138dbdd77623ac0364dcbd9d0e6045f275bdacb2617d9fbee20e733422154c",
+    "number_of_cores": 300,
+    "shared_callable_bed": "../../../callset/GIAB.callable.bed.gz",
+    "shared_callable_uncompressed_sha256": "7a913b519a228f89beada743034de27458f638f9466830eda00820415d5db061",
+    "shared_callable_bp": 2638412351
+  },
+  "callset": {
+    "vcf_variant_records": 531633,
+    "vcf_variant_records_uncompressed_sha256": "add8632347cda17e25da6c378e51a7e3fa3dd7e871c5106c1f69286e524057cf",
+    "vcf_header_change": "##reference path reduced to its FASTA basename; original and packaged uncompressed variant records verified identical.",
+    "all_evidence_rows": 739719,
+    "all_evidence_uncompressed_sha256": "9af67159027b7da2687c1c6d61ef327fe2e1ab0e185e735ab515da79e2235f28"
+  },
+  "thresholds": {
+    "min_child_alt": 4,
+    "max_parental_alt": 1,
+    "require_parent_phase": false,
+    "max_parent_depth_ratio": null,
+    "min_parent_balance_z": null,
+    "het_rho": 0.005,
+    "error_rate": 0.001
+  },
+  "sha256": {
+    "GIAB.evidence.tsv.gz": "f437e87da7a78002b20c7f3527a697ff6df600ebe76f08ff08ff2e89231f0b6b",
+    "GIAB.vcf.gz": "918c6e0129dc86ca40e3bea1f833f34a21e13dbf134e272c4e913701e223c307",
+    "GIAB.vcf.gz.tbi": "aaa526f0692d619a3252a24c2a0909b289cc05f284377e8f08b11da8d5ac9486",
+    "audit.json": "48b03470fea61c2bb61223231d0de280303bf9843b363619b732607517338b72",
+    "child/child_per_truth.tsv": "2421cbe626fde3e614b8053dc1d06b902299ab7ae93fe7c24f26c1ee87ffe8bb",
+    "child/child_precision_by_vaf.tsv": "643280964911fa0fa7114463f472f20e5236f6ca251c2d5855e7e511e7384a69",
+    "child/child_queries.tsv.gz": "4a527a7baef15a64bd76726bc96cb6a76d1e52e4041dd74cfdfecc07f813def4",
+    "child/child_recall_by_vaf.tsv": "f30b51675b812a58af8814f5ac80ba91bf43ba334cfe90458c5b2e73f3dbbcc7",
+    "child/child_recall_published_vaf.tsv": "3250aadbd3001acb1075580d7f3231478dafeceab8a7fdd63f6ca48fbe71fdd2",
+    "child/child_score_summary.json": "576461f5dc55ba9c5afa4d0c7796fc7f70fcf3856350eeee5941a9565f44a8a7",
+    "child/genome_wide_burdens.tsv": "3d9e8ccc55aa8669f310d3d1b0198cf0da2330cd75a53837512bcc225bc5d5f6"
+  }
+}

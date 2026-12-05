@@ -1,0 +1,6 @@
+target_vaf	designed	previously_marked	marker_changed	pass_to_review
+0.02	96	30	0	0
+0.05	96	27	0	0
+0.1	96	24	1	0
+0.2	96	30	8	0
+0.35	96	35	10	8

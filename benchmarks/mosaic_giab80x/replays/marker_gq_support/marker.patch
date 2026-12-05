@@ -1,0 +1,30 @@
+--- mosaic_snv.py
++++ mosaic_snv.py
+@@ -70,3 +70,5 @@
+         reasons.append("allele_balance")
+-    if sample.get("GQ") is not None and sample["GQ"] < 20:
++    if sample.get("GQ") is None:
++        reasons.append("missing_gq")
++    elif sample["GQ"] < 20:
+         reasons.append("low_gq")
+@@ -166,2 +168,6 @@
+     for pos, pairs in anchors.items():
++        # Every called genotype and AD must agree. One balanced call with
++        # observed GQ >= 20 is sufficient, including when the other GQ is missing.
++        has_gq_support = False
++        gq_failures = set()
+         for source, votes in calls[pos].items():
+@@ -171,3 +177,7 @@
+                 if pair in pairs:
+-                    if state != "ref_alt":
++                    if state == "ref_alt":
++                        has_gq_support = True
++                    elif state in ("missing_gq", "low_gq"):
++                        gq_failures.add(f"{source}.{state}")
++                    else:
+                         reason = "competing_genotype" if state == "absent" else state
+@@ -176,2 +186,4 @@
+                     rejected[pos].add(f"{source}.competing_genotype")
++        if not has_gq_support and gq_failures:
++            rejected[pos].update(gq_failures)
+         if pos not in rejected:

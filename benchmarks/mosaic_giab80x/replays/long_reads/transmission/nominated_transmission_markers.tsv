@@ -1,0 +1,5 @@
+chrom	focal_pos	marker_pos	ref	alt	classification	tier
+chr11	25714191	25690934	C	G	inherited	REJECT
+chr11	25714191	25690989	C	T	inherited	REJECT
+chr11	25714191	25693169	T	C	inherited	REJECT
+chr11	25714191	25729081	G	C	inherited	REJECT

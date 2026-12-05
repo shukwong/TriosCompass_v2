@@ -1,0 +1,9 @@
+group	chrom	pos	ref	alt	carrier
+depth_mapq_survivor	chr6	86795249	T	C	HG004
+depth_mapq_survivor	chr9	11995503	T	C	HG004
+depth_mapq_survivor	chr11	25714191	A	T	HG004
+depth_mapq_survivor	chr15	20258914	C	T	HG003
+depth_mapq_survivor	chr15	22273384	C	T	HG003
+IGL_context	chr22	22384187	C	A	HG004
+IGL_context	chr22	22573666	C	T	HG004
+IGL_context	chr22	22707986	T	C	HG004

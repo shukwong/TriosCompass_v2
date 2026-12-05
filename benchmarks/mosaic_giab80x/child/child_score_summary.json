@@ -1,0 +1,22 @@
+{
+  "truth": 85,
+  "raw_discovered": 85,
+  "trio_remeasured": 85,
+  "child_pass": 79,
+  "child_pass_or_review": 85,
+  "coverage_callable_truth": 85,
+  "germline_consensus_overlap": 1,
+  "genome_wide_rows": 721755,
+  "genome_wide_child_calls": {
+    "PASS": 1126,
+    "PASS+REVIEW": 57038
+  },
+  "coverage_callable_bp": 2638412351,
+  "GIAB_bed_bp": 2457537458,
+  "GIAB_callable_intersection_bp": 2446228093,
+  "truth_VAF_orthogonal": "(Duplex+BGI+Element+Pacbio) alternate depths / total depths, excluding Illumina",
+  "truth_VAF_published": "x_ci/n_ci; includes 300x Illumina discovery reads for this HG002 batch",
+  "raw_discovery": "exact ALT in Mutect2 or exact ALT present in the child's upstream DV or HC GT",
+  "child_precision": "correct child class; restrict query to observed 5-30% VAF and indicated BED; exact allele matching",
+  "uncertainty": "95% Wilson intervals; empty denominators reported as a dot"
+}
