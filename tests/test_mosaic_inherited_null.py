@@ -51,3 +51,14 @@ class TestInheritedNull(unittest.TestCase):
         self.assertEqual(mosaic.classify([child, father, mother], **gates)[1], 'PASS')
         self.assertEqual(mosaic.classify([child, father, mother], min_parent_balance_z=3, **gates),
                          ('paternal_mosaic', 'REVIEW', 'parent_balance_z_below_minimum'))
+
+        # A more skewed third-haplotype mixture crosses z=3 with the same 8/76
+        # discordant REF fragments. The z=5 requirement still sends it to review.
+        father = measure([('T', 'C')] * 19 + [('A', 'C')] * 8 + [('A', 'G')] * 49,
+                         (200, ('C', 'G')))
+        self.assertEqual(father['phase'], 'partial_haplotype')
+        self.assertEqual(mosaic.classify([child, father, mother], min_parent_balance_z=3, **gates)[:2],
+                         ('paternal_mosaic', 'PASS'))
+        self.assertEqual(mosaic.classify([child, father, mother], min_parent_balance_z=5,
+                                         max_parent_depths=(120, 120)),
+                         ('paternal_mosaic', 'REVIEW', 'parent_balance_z_below_minimum'))

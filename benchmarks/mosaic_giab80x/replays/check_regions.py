@@ -1,6 +1,8 @@
 """Reconcile the eight-region replay evidence with the 600 designed GIAB spike-in alleles."""
 import csv
 import gzip
+import hashlib
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -57,9 +59,69 @@ def check_run(directory, truth):
     return {k: (r['classification'], r['tier']) for k, r in scored.items()}, off_design
 
 
+def check_marker_manifests(base):
+    manifests = {}
+    for profile in ('default', 'z5'):
+        directory = base / ('marker_veto_' + profile)
+        manifest = json.loads((directory / 'manifest.json').read_text())
+        tables = ('evidence.tsv.gz', 'per_site.tsv.gz', 'by_target_vaf.tsv', 'by_observed_vaf.tsv',
+                  'controls.tsv', 'all_region_calls.tsv', 'complete.json')
+        actual = {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in tables}
+        if manifest['result_sha256'] != actual or manifest['profile'] != profile:
+            raise ValueError(f'{profile}: regional result manifest differs from packaged tables')
+        for name in ('blocks.bed', 'truth.tsv'):
+            if manifest['input_sha256'][name] != hashlib.sha256((BENCH / 'parental' / name).read_bytes()).hexdigest():
+                raise ValueError(f'{profile}: {name} differs from the spike-in design')
+        manifests[profile] = manifest
+    default, z5 = manifests['default'], manifests['z5']
+    shared = ('classifier_sha256', 'scorer_sha256', 'reference_sha256', 'reference_fai_sha256', 'sample_ids')
+    if any(default[field] != z5[field] for field in shared):
+        raise ValueError('The marker replays used different scripts, references or samples')
+    qc_name = 'parent_qc_depth.tsv'
+    qc_hash = hashlib.sha256((base / qc_name).read_bytes()).hexdigest()
+    if z5['input_sha256'] != {**default['input_sha256'], qc_name: qc_hash}:
+        raise ValueError('The marker replays used different inputs')
+    options = ['--min-parent-balance-z', '5', '--max-parent-depth-ratio', '1.5', '--parent-depth-table', qc_name]
+    if default['classifier_overrides'] or z5['classifier_overrides'] != options:
+        raise ValueError('Marker replay settings differ from the documented parental profiles')
+
+
+def check_marker_changes(base, truth):
+    before, after, z5 = [alleles(rows(base / label / 'evidence.tsv.gz'))
+                         for label in ('followup_default', 'marker_veto_default', 'marker_veto_z5')]
+    if not before.keys() == after.keys() == z5.keys():
+        raise ValueError('Regional candidate alleles changed between marker replays')
+    changed = Counter()
+    for site, old in before.items():
+        new = after[site]
+        for field in ('marker_pos', 'phase'):
+            if any(old[role + '_' + field] != new[role + '_' + field] for role in ('child', 'father', 'mother')):
+                changed[field] += 1
+        if any(v != z5[site][k] for k, v in new.items() if k not in ('classification', 'tier', 'reason')):
+            raise ValueError(f'Observed fragment evidence differs between default and z5 at {site}')
+        if (old['classification'], old['tier']) == (new['classification'], new['tier']):
+            continue
+        if site in truth:
+            design = truth[site]
+            if (float(design['target_vaf']) != 0.35 or not design['scenario'].startswith('transmitted_')
+                    or PARENT.get(old['classification']) != design['source_parent']
+                    or old['classification'] != new['classification'] or (old['tier'], new['tier']) != ('PASS', 'REVIEW')):
+                raise ValueError(f'Unexpected designed marker-vote tier change at {site}')
+            changed[design['source_parent']] += 1
+        else:
+            if (old['classification'], old['tier'], new['classification'], new['tier']) != (
+                    'inherited', 'REJECT', 'paternal_mosaic', 'REVIEW'):
+                raise ValueError(f'Unexpected off-design marker-vote tier change at {site}')
+            changed['off_design'] += 1
+    if changed != {'marker_pos': 70, 'phase': 34, 'father': 2, 'mother': 6, 'off_design': 2}:
+        raise ValueError(f'Marker-vote comparison differs from the reported regional result: {changed}')
+
+
 def main():
     truth = alleles(rows(BENCH / 'parental/truth.tsv'))
     base = HERE / 'regions'
+    check_marker_manifests(base)
+    check_marker_changes(base, truth)
     # The original allele-level scores and the per-VAF table already live in parental/.
     original = alleles(rows(BENCH / 'parental/per_site.tsv'))
     raw = alleles(rows(base / 'original.evidence.tsv.gz'))
@@ -74,7 +136,8 @@ def main():
     reviewed_scores, reviewed_background = check_run(base / 'fda649c', truth)
     if reviewed_scores != original_scores or reviewed_background != background:
         raise ValueError('The fda649c replay changed designed outcomes or off-design parental alleles')
-    for name, expected in [('followup_default', (279, 2, 50)), ('followup_strict', (50, 0, 52))]:
+    for name, expected in [('followup_default', (279, 2, 50)), ('followup_strict', (50, 0, 52)),
+                           ('marker_veto_default', (271, 2, 52)), ('marker_veto_z5', (162, 0, 54))]:
         scored, off_design = check_run(base / name, truth)
         parental = Counter()
         for site, (label, tier) in scored.items():

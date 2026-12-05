@@ -31,7 +31,8 @@
         "depth": 136,
         "z": 132,
         "phase_and_depth": 34,
-        "profile_pass": 22
+        "profile_pass": 22,
+        "depth_and_z5": 85
       },
       "mother": {
         "default_pass": 137,
@@ -39,7 +40,8 @@
         "depth": 130,
         "z": 123,
         "phase_and_depth": 42,
-        "profile_pass": 28
+        "profile_pass": 28,
+        "depth_and_z5": 77
       }
     },
     "chr15_20_24Mb": {
@@ -55,7 +57,8 @@
         "depth": 0,
         "z": 0,
         "phase_and_depth": 0,
-        "profile_pass": 0
+        "profile_pass": 0,
+        "depth_and_z5": 0
       },
       "mother": {
         "default_pass": 0,
@@ -63,7 +66,8 @@
         "depth": 0,
         "z": 0,
         "phase_and_depth": 0,
-        "profile_pass": 0
+        "profile_pass": 0,
+        "depth_and_z5": 0
       }
     }
   },
@@ -148,6 +152,63 @@
     }
   },
   "verified_against_actual_profile": 1075,
+  "depth_and_z5_settings": {
+    "require_parent_phase": false,
+    "min_parent_balance_z": 5,
+    "max_parent_depth_ratio": 1.5,
+    "het_rho": 0.005
+  },
+  "parental_pass_context": {
+    "default_pass": {
+      "parental_pass": 281,
+      "nearby_parental_pass_150bp": 0,
+      "informative_carrier_phase": 78,
+      "ig_loci": {
+        "IGK": 0,
+        "IGH": 0,
+        "IGL": 0
+      }
+    },
+    "profile_pass": {
+      "parental_pass": 50,
+      "nearby_parental_pass_150bp": 0,
+      "informative_carrier_phase": 50,
+      "ig_loci": {
+        "IGK": 0,
+        "IGH": 0,
+        "IGL": 0
+      }
+    },
+    "depth_and_z5": {
+      "parental_pass": 162,
+      "nearby_parental_pass_150bp": 0,
+      "informative_carrier_phase": 28,
+      "ig_loci": {
+        "IGK": 0,
+        "IGH": 0,
+        "IGL": 0
+      }
+    }
+  },
+  "default_child_pass_ig_loci": {
+    "IGK": 0,
+    "IGH": 0,
+    "IGL": 0
+  },
+  "candidate_parental_depth": {
+    "father": {
+      "usable_fragment_median": 75.0,
+      "coverage_qc_read_median": 77.187672,
+      "max_usable_fragments": 115,
+      "max_to_usable_median": 1.54375344
+    },
+    "mother": {
+      "usable_fragment_median": 75.0,
+      "coverage_qc_read_median": 76.582828,
+      "max_usable_fragments": 114,
+      "max_to_usable_median": 1.53165656
+    }
+  },
   "spike_calibration": {
     "correct_parent_by_target": [
       {
@@ -160,6 +221,7 @@
         "z": 2,
         "phase_and_depth": 0,
         "profile_pass": 0,
+        "depth_and_z5": 1,
         "pass_or_review": 23
       },
       {
@@ -172,6 +234,7 @@
         "z": 32,
         "phase_and_depth": 5,
         "profile_pass": 5,
+        "depth_and_z5": 28,
         "pass_or_review": 45
       },
       {
@@ -184,6 +247,7 @@
         "z": 46,
         "phase_and_depth": 4,
         "profile_pass": 4,
+        "depth_and_z5": 43,
         "pass_or_review": 48
       },
       {
@@ -196,6 +260,7 @@
         "z": 48,
         "phase_and_depth": 12,
         "profile_pass": 12,
+        "depth_and_z5": 13,
         "pass_or_review": 48
       },
       {
@@ -208,6 +273,7 @@
         "z": 3,
         "phase_and_depth": 13,
         "profile_pass": 1,
+        "depth_and_z5": 0,
         "pass_or_review": 42
       },
       {
@@ -220,6 +286,7 @@
         "z": 4,
         "phase_and_depth": 2,
         "profile_pass": 2,
+        "depth_and_z5": 4,
         "pass_or_review": 23
       },
       {
@@ -232,6 +299,7 @@
         "z": 24,
         "phase_and_depth": 3,
         "profile_pass": 3,
+        "depth_and_z5": 22,
         "pass_or_review": 44
       },
       {
@@ -244,6 +312,7 @@
         "z": 43,
         "phase_and_depth": 8,
         "profile_pass": 8,
+        "depth_and_z5": 40,
         "pass_or_review": 48
       },
       {
@@ -256,6 +325,7 @@
         "z": 44,
         "phase_and_depth": 14,
         "profile_pass": 14,
+        "depth_and_z5": 11,
         "pass_or_review": 47
       },
       {
@@ -268,6 +338,7 @@
         "z": 7,
         "phase_and_depth": 15,
         "profile_pass": 1,
+        "depth_and_z5": 0,
         "pass_or_review": 44
       }
     ],
@@ -278,7 +349,8 @@
       "depth": 0,
       "z": 0,
       "phase_and_depth": 0,
-      "profile_pass": 0
+      "profile_pass": 0,
+      "depth_and_z5": 0
     },
     "off_design_parental_pass": {
       "default_pass": 2,
@@ -286,7 +358,8 @@
       "depth": 2,
       "z": 2,
       "phase_and_depth": 0,
-      "profile_pass": 0
+      "profile_pass": 0,
+      "depth_and_z5": 0
     }
   }
 }

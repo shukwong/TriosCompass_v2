@@ -1,6 +1,6 @@
 """Gather coordinate-sorted mosaic evidence and write a three-sample research VCF."""
 import argparse
-from collections import Counter
+from collections import Counter, deque
 import contextlib
 import csv
 import gzip
@@ -14,6 +14,8 @@ import pysam
 
 
 ROLES = ("child", "father", "mother")
+PARENTAL_CLASSES = {"paternal_mosaic", "maternal_mosaic"}
+CLUSTER_BP = 150
 TIERS = {"PASS", "REVIEW", "REJECT"}
 UNRESOLVED_FILTERS = {
     "insufficient_or_extreme_depth": ("UNRESOLVED_DEPTH", "Unresolved because of insufficient or extreme trio depth"),
@@ -46,6 +48,8 @@ def create_header(reference, family, sample_ids):
     header.info.add("SOURCE", ".", "String", "Discovery routes that nominated this allele")
     header.info.add("M2STATUS", 1, "String", "Raw child Mutect2 allele status: absent, eligible, above_child_af_cutoff, or zero_alt_support")
     header.info.add("M2FILTER", ".", "String", "Filter labels supplied by the input Mutect2 VCF when present; native discovery is unfiltered")
+    header.info.add("PARENT_CLUSTER", 0, "Flag",
+                    f"Another parental PASS allele in this family lies within {CLUSTER_BP} bp")
     for tag, fields in FORMAT.items():
         header.formats.add(tag, *fields)
     for sample in sample_ids:
@@ -63,6 +67,8 @@ def write_variant(out, row, sample_ids):
                          alleles=(row["ref"], row["alt"]))
     rec.filter.add(row["tier"])
     rec.info["CLASS"] = row["classification"]
+    if row.get("parent_cluster") in (1, "1"):
+        rec.info["PARENT_CLUSTER"] = True
     reasons = row["reason"].split(",")
     rec.info["REASON"] = reasons
     rec.info["SOURCE"] = row["sources"].split(",")
@@ -119,6 +125,40 @@ def merge_callable(paths, dest, rank):
     return total
 
 
+def annotate_parent_clusters(rows):
+    """Look ahead across shard boundaries to mark both members of each close pair."""
+    pending = deque()
+    previous_parent = None
+    for row in rows:
+        chrom, pos = row["chrom"], int(row["pos"])
+        while pending and (pending[0]["chrom"] != chrom or pos - int(pending[0]["pos"]) > CLUSTER_BP):
+            yield pending.popleft()
+        row["parent_cluster"] = 0
+        if row["tier"] == "PASS" and row["classification"] in PARENTAL_CLASSES:
+            if (previous_parent is not None and previous_parent["chrom"] == chrom
+                    and pos - int(previous_parent["pos"]) <= CLUSTER_BP):
+                previous_parent["parent_cluster"] = row["parent_cluster"] = 1
+            previous_parent = row
+            pending.append(row)
+        elif pending:
+            pending.append(row)
+        else:
+            yield row
+    yield from pending
+
+
+def median_depth(frequencies, total):
+    """Median of a nonempty integer depth histogram, including zero depths."""
+    left, right = (total - 1) // 2, total // 2
+    seen = 0
+    for depth, count in sorted(frequencies.items()):
+        if seen <= left < seen + count:
+            lower = depth
+        seen += count
+        if seen > right:
+            return (lower + depth) / 2
+
+
 def gather(args, prefix):
     sample_ids = (args.child_id, args.father_id, args.mother_id)
     if len(set(sample_ids)) != 3:
@@ -126,24 +166,16 @@ def gather(args, prefix):
     header = create_header(args.reference, args.family, sample_ids)
     rank = {name: i for i, name in enumerate(header.contigs)}
     counts = Counter()
-    columns = None
-    prev = (-1, 0)
-    at_site = set()
-    with contextlib.ExitStack() as stack:
-        vcf = stack.enter_context(pysam.VariantFile(str(prefix) + ".vcf.gz", "wz", header=header))
-        compressed = pysam.BGZFile(str(prefix) + ".evidence.tsv.gz", "wb")
-        table = stack.enter_context(io.TextIOWrapper(compressed, encoding="utf-8", newline=""))
+    parent_depths = {"father": Counter(), "mother": Counter()}
+
+    def ordered_rows():
+        prev = (-1, 0)
+        at_site = set()
         for path in args.shards:
             opener = gzip.open if str(path).endswith(".gz") else open
             with opener(path, "rt", newline="") as stream:
                 reader = csv.DictReader(stream, delimiter="\t")
-                if columns is None:
-                    columns = reader.fieldnames
-                    if not columns or not {"chrom", "pos", "ref", "alt", "tier", "classification"} <= set(columns):
-                        raise ValueError(f"Invalid mosaic evidence header in {path}")
-                    writer = csv.DictWriter(table, columns, delimiter="\t", lineterminator="\n")
-                    writer.writeheader()
-                elif columns != reader.fieldnames:
+                if reader.fieldnames != columns:
                     raise ValueError(f"Evidence schema changed in {path}")
                 for row in reader:
                     site = (rank[row["chrom"]], int(row["pos"]))
@@ -156,17 +188,45 @@ def gather(args, prefix):
                         raise ValueError(f"Duplicate allele or invalid tier in {path}: {site} {allele}")
                     at_site.add(allele)
                     prev = site
-                    writer.writerow(row)
-                    counts[row["tier"], row["classification"]] += 1
-                    if row["tier"] != "REJECT":
-                        write_variant(vcf, row, sample_ids)
+                    yield row
+
+    first = args.shards[0]
+    opener = gzip.open if str(first).endswith(".gz") else open
+    with opener(first, "rt", newline="") as stream:
+        columns = csv.DictReader(stream, delimiter="\t").fieldnames
+    if not columns or not {"chrom", "pos", "ref", "alt", "tier", "classification"} <= set(columns):
+        raise ValueError(f"Invalid mosaic evidence header in {first}")
+    clustered = 0
+    with contextlib.ExitStack() as stack:
+        vcf = stack.enter_context(pysam.VariantFile(str(prefix) + ".vcf.gz", "wz", header=header))
+        compressed = pysam.BGZFile(str(prefix) + ".evidence.tsv.gz", "wb")
+        table = stack.enter_context(io.TextIOWrapper(compressed, encoding="utf-8", newline=""))
+        fields = columns if "parent_cluster" in columns else [*columns, "parent_cluster"]
+        writer = csv.DictWriter(table, fields, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        for row in annotate_parent_clusters(ordered_rows()):
+            writer.writerow(row)
+            clustered += row["parent_cluster"]
+            for role, depths in parent_depths.items():
+                depths[int(row[role + "_dp"])] += 1
+            counts[row["tier"], row["classification"]] += 1
+            if row["tier"] != "REJECT":
+                write_variant(vcf, row, sample_ids)
     pysam.tabix_index(str(prefix) + ".vcf.gz", preset="vcf", force=True)
     totals = {
         "family": args.family, "roles": dict(zip(ROLES, sample_ids)), "reference": str(args.reference),
         "n_shards": len(args.shards), "total_evidence": sum(counts.values()),
+        "clustered_parental_pass": clustered,
         "counts": [{"tier": k[0], "classification": k[1], "count": n}
                    for k, n in sorted(counts.items())],
     }
+    with open(str(prefix) + ".parent_fragment_depth.tsv", "w") as output:
+        print("sample", "autosomal_median_depth", "candidate_alleles", sep="\t", file=output)
+        for role, sample in zip(ROLES[1:], sample_ids[1:]):
+            depths = parent_depths[role]
+            n = sum(depths.values())
+            if n:
+                print(sample, median_depth(depths, n), n, sep="\t", file=output)
     if args.provenance_json:
         totals["configuration"] = json.loads(args.provenance_json)
     if args.callable_beds:
@@ -190,7 +250,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output_prefix.parent) as stage:
         prefix = Path(stage) / args.output_prefix.name
         gather(args, prefix)
-        suffixes = [".evidence.tsv.gz", ".vcf.gz", ".vcf.gz.tbi"]
+        suffixes = [".evidence.tsv.gz", ".vcf.gz", ".vcf.gz.tbi", ".parent_fragment_depth.tsv"]
         if args.callable_beds:
             suffixes.append(".callable.bed.gz")
         for suffix in [*suffixes, ".summary.json"]:

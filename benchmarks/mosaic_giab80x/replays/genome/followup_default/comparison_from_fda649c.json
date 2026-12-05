@@ -1,6 +1,6 @@
 {
   "from": "fda649c",
-  "to": "review2",
+  "to": "followup_default",
   "candidate_overlap": {
     "shared": 737166,
     "only_after": 2553,

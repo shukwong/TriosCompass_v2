@@ -7,7 +7,9 @@
       "mosaic_snv.py": "68681e10c0404496979cbe296c6fb563c5b8fab39e4a372b5140a92c77d77505",
       "score_child.py": "5ea73253c606fadaa769bb20173eace74e5df9bdf5b7d37c4108a839e935caf1"
     },
-    "method": "Classify existing trio BAMs and candidate VCFs; retain original Mutect2 discovery and region masks."
+    "method": "Classify existing trio BAMs and candidate VCFs; retain original Mutect2 discovery and region masks.",
+    "frozen_modules_commit": "2610686d9a000ce1d1a00903588d2f94ecd34cdc",
+    "snapshot_note": "The replay ran from worktree edits on base_commit. The three frozen module hashes match the files subsequently committed at frozen_modules_commit."
   },
   "inputs": {
     "reference_fasta": "Homo_sapiens_assembly38.fasta",

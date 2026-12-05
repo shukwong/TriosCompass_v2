@@ -228,7 +228,7 @@ if _mosaic_mask:
             "-X {input.bams:q} {input.indexes:q} | awk -f {input.reducer:q} > {output:q}"
 
 
-_mosaic_suffixes = [".vcf.gz", ".vcf.gz.tbi", ".evidence.tsv.gz", ".summary.json"]
+_mosaic_suffixes = [".vcf.gz", ".vcf.gz.tbi", ".evidence.tsv.gz", ".parent_fragment_depth.tsv", ".summary.json"]
 if _mosaic_mask:
     _mosaic_suffixes.append(".callable.bed.gz")
 

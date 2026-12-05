@@ -77,6 +77,48 @@ class DiscoveryInputTests(unittest.TestCase):
         self.assertEqual(rescued.mutect_status, "zero_alt_support")
         self.assertEqual(sites[32, "A", "G"].mutect_status, "eligible")
 
+    def test_matching_genotypes_need_usable_balanced_ad_from_each_called_source(self):
+        het, skewed, low_depth = "0/1:40,40", "0/1:70,10", "0/1:4,4"
+        missing, unknown_ad = "./.:.,.", "0/1:.,."
+        records = {"DV": [(61, "A", "C", het, het, het), (71, "A", "C", het, het, het)],
+                   "HC": [(61, "A", "C", skewed, low_depth, missing),
+                          (71, "A", "C", het, unknown_ad, het)]}
+        for streams in (records, dict(reversed(records.items()))):
+            _, (child, father, mother) = self.classify_inputs(streams)
+            self.assertNotIn(60, child)
+            self.assertNotIn(60, father)
+            self.assertIn(60, mother)
+            self.assertIn(70, child)
+            self.assertNotIn(70, father)
+            self.assertIn(70, mother)
+
+    def test_non_snv_votes_block_only_carriers_and_overlapping_marker_positions(self):
+        het, ref, missing = "0/1:40,40", "0/0:80,0", "./.:.,."
+        records = {"DV": [(77, "A", "C", het, het, het), (78, "T", "G", het, het, het),
+                          (79, "G", "C", het, het, het), (80, "A", "C", het, het, het),
+                          (101, "A", "T", het, het, het), (102, "C", "G", het, het, het),
+                          (103, "G", "C", het, het, het), (120, "G", "C", het, het, het),
+                          (130, "A", "C", het, het, het), (140, "A", "C", het, het, het)],
+                   "HC": [(77, "ATG", "A", het, ref, missing),
+                          (101, "ACGT", "ACAGT", ref, het, ref),
+                          (120, "G", "*", ref, ref, het),
+                          (130, "A", "C,AT", "0/1:40,40,0", "0/2:40,0,40", "0/1:40,40,0")],
+                   "M2": [(140, "A", "AT", het)]}
+        expected = set(pos - 1 for pos, *_ in records["DV"])
+        for streams in (records, dict(reversed(records.items()))):
+            _, (child, father, mother) = self.classify_inputs(streams)
+            self.assertEqual(set(child), expected - {76, 77, 78})
+            self.assertEqual(set(father), expected - {101, 129})
+            self.assertEqual(set(mother), expected - {119})
+
+        # The left side of the deletion is outside the padded fetch interval.
+        # An indexed VCF still returns the overlapping REF record.
+        boundary = {"DV": [(222, "T", "G", het, het, het)],
+                    "HC": [(1, "A" + "T" * 225, "A", het, ref, ref)]}
+        _, (child, father, _) = self.classify_inputs(boundary, 370, 399)
+        self.assertNotIn(221, child)
+        self.assertIn(221, father)
+
 
 if __name__ == "__main__":
     unittest.main()

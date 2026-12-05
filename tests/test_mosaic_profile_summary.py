@@ -44,6 +44,50 @@ class ProfileSummaryTest(unittest.TestCase):
                                      max_parent_depths=(limits['father'],limits['mother']), min_parent_balance_z=3)
             self.assertEqual((label, projected['profile_pass']), (actual[0], actual[1] == 'PASS'))
 
+    def classify_z5(self, row, limits):
+        people = []
+        for role in profile.ROLES:
+            person = {field: int(row[role + '_' + field]) for field in
+                      ('dp', 'alt', 'other', 'alt_forward', 'alt_reverse', 'alt_end', 'alt_noisy')}
+            person['phase'] = row[role + '_phase']
+            person['vaf'] = float(row[role + '_vaf'])
+            people.append(person)
+        return mosaic.classify(people, max_parent_depths=(limits['father'], limits['mother']), min_parent_balance_z=5)
+
+    def test_parental_depth_and_z5_on_all_regional_candidates(self):
+        # The parental-only profile leaves the child thresholds at their defaults.
+        regional = REPO / 'benchmarks/mosaic_giab80x/replays/regions/followup_default/evidence.tsv.gz'
+        limits = {'father': 1.5 * 77.187672, 'mother': 1.5 * 76.582828}
+        parental_pass = 0
+        total = 0
+        for row in profile.rows([regional]):
+            label, tier, _ = self.classify_z5(row, limits)
+            expected = row['tier']
+            role = profile.CARRIER.get(row['classification'])
+            if expected == 'PASS' and role in ('father', 'mother'):
+                if not profile.pass_rules(row, role, limits, 0.005)['depth_and_z5']:
+                    expected = 'REVIEW'
+            self.assertEqual((label, tier), (row['classification'], expected), profile.key(row))
+            parental_pass += role in ('father', 'mother') and tier == 'PASS'
+            total += 1
+        self.assertEqual((total, parental_pass), (1075, 162))
+
+    def test_current_genome_parental_outcomes_match_remeasured_fragments(self):
+        measured = REPO / 'benchmarks/mosaic_giab80x/replays/genome/marker_veto_z5/evidence.tsv.gz'
+        limits = {'father': 1.5 * 77.187672, 'mother': 1.5 * 76.582828}
+        n = 0
+        for row in profile.rows([measured]):
+            self.assertEqual(self.classify_z5(row, limits), (row['classification'], row['tier'], row['reason']),
+                             profile.key(row))
+            n += 1
+        self.assertEqual(n, 391)
+
+    def test_depth_floor_and_read_depth_cap(self):
+        limits = {'father': 35 * 1.5}
+        for depth, expected in [(45, False), (46, True), (52, True), (53, False)]:
+            row = dict(father_dp=depth, father_alt=4, father_phase='uninformative')
+            self.assertEqual(profile.pass_rules(row, 'father', limits, 0.005)['depth_and_z5'], expected)
+
     def test_marker_unavailable_and_uninformative_are_distinct(self):
         cnt = Counter()
         profile.add_phase(cnt, {'father_phase':'uninformative', 'father_marker_pos':'.'}, 'father')

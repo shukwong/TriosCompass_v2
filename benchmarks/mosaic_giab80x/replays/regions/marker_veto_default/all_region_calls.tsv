@@ -1,0 +1,11 @@
+classification	tier	n
+artifact	REJECT	140
+child_mosaic	PASS	24
+child_mosaic	REVIEW	77
+constitutional_de_novo	REJECT	59
+inherited	REJECT	118
+maternal_mosaic	PASS	131
+maternal_mosaic	REVIEW	100
+paternal_mosaic	PASS	142
+paternal_mosaic	REVIEW	93
+unresolved	REVIEW	191

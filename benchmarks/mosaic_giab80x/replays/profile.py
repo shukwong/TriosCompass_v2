@@ -11,7 +11,12 @@ from pathlib import Path
 ROLES = ('child', 'father', 'mother')
 CARRIER = {'child_mosaic': 'child', 'paternal_mosaic': 'father', 'maternal_mosaic': 'mother'}
 CHILD_RULES = ('default_pass', 'five_alt', 'zero_parent_alt', 'profile_pass')
-PARENT_RULES = ('default_pass', 'phase', 'depth', 'z', 'phase_and_depth', 'profile_pass')
+PARENT_RULES = ('default_pass', 'phase', 'depth', 'z', 'phase_and_depth', 'profile_pass', 'depth_and_z5')
+PARENT_PROFILES = ('default_pass', 'profile_pass', 'depth_and_z5')
+# GRCh38 primary assembly, NCBI Gene IGK/IGH/IGL, 1-based inclusive.
+IG_LOCI = {'IGK': ('2', 88857361, 90235368), 'IGH': ('14', 105586437, 106879844),
+           'IGL': ('22', 22026076, 22922913)}
+HERE = Path(__file__).resolve().parent
 
 
 def rows(paths):
@@ -35,7 +40,8 @@ def pass_rules(row, role, limits, rho):
     phase = row[role + '_phase'] == 'partial_haplotype'
     depth_ok = depth <= limits[role]
     return dict(default_pass=True, phase=phase, depth=depth_ok, z=z >= 3,
-                phase_and_depth=phase and depth_ok, profile_pass=phase and depth_ok and z >= 3)
+                phase_and_depth=phase and depth_ok, profile_pass=phase and depth_ok and z >= 3,
+                depth_and_z5=depth_ok and z >= 5)
 
 
 def add_phase(counts, row, role):
@@ -61,6 +67,45 @@ def phase_summary(counts):
                 eligible_marker_fraction=counts['has_marker']/n if known and n else None,
                 phase_informative=informative, phase_informative_fraction=informative/n if n else None,
                 partial=counts['partial_haplotype'], complete=counts['complete_haplotype'])
+
+
+def median_depth(histogram):
+    # Each allele contributes one observation, including zero usable fragments.
+    size = sum(histogram.values())
+    middle = [(size - 1) // 2, size // 2]
+    values = []
+    cumulative = 0
+    for depth, count in sorted(histogram.items()):
+        cumulative += count
+        while len(values) < 2 and middle[len(values)] < cumulative:
+            values.append(depth)
+        if len(values) == 2:
+            return sum(values) / 2
+    raise ValueError('No candidate depths')
+
+
+def ig_locus(chrom, pos):
+    for name, (contig, start, end) in IG_LOCI.items():
+        if chrom.removeprefix('chr') == contig and start <= pos <= end:
+            return name
+    return None
+
+
+def parental_context(calls):
+    # Compare alleles across both parents within this profile, including different ALTs at the same position.
+    ordered = sorted(calls)
+    nearby = set()
+    locus_counts = Counter()
+    informative = 0
+    for i, (chrom, pos, ref, alt, phase) in enumerate(ordered):
+        if i and ordered[i - 1][0] == chrom and pos - ordered[i - 1][1] <= 150:
+            nearby.update([i - 1, i])
+        locus = ig_locus(chrom, pos)
+        if locus:
+            locus_counts[locus] += 1
+        informative += phase != 'uninformative'
+    return dict(parental_pass=len(calls), nearby_parental_pass_150bp=len(nearby),
+                informative_carrier_phase=informative, ig_loci={locus:locus_counts[locus] for locus in IG_LOCI})
 
 
 def child_calibration(directory, default_pass, strict_pass):
@@ -128,12 +173,17 @@ def summarize(args):
     actual = iter(rows(args.profile_evidence)) if args.profile_evidence else None
     matched_calls = 0
     child_default, child_strict = set(), set()
+    parent_pass_sites = {rule: [] for rule in PARENT_PROFILES}
+    child_ig = Counter()
+    depth_hist = {r: Counter() for r in medians}
     total = 0
     for row in rows(args.evidence):
         total += 1
         role, tier = CARRIER.get(row['classification']), row['tier']
         for r in ROLES:
             add_phase(phases['all_candidates'][r], row, r)
+        for r in medians:
+            depth_hist[r][int(row[r + '_dp'])] += 1
         site = key(row)
         design = spike_truth.get(site)
         parental = role in ('father','mother')
@@ -147,7 +197,15 @@ def summarize(args):
             counts['all'][role].update(rules)
             if row['chrom'].removeprefix('chr') == '15' and 20_000_000 < int(row['pos']) <= 24_000_000:
                 counts['chr15_20_24Mb'][role].update(rules)
+            if role == 'child':
+                locus = ig_locus(row['chrom'], int(row['pos']))
+                if locus:
+                    child_ig[locus] += 1
             if parental:
+                for rule in PARENT_PROFILES:
+                    if rules[rule]:
+                        parent_pass_sites[rule].append((row['chrom'], int(row['pos']), row['ref'], row['alt'],
+                                                        row[role + '_phase']))
                 for r in ROLES:
                     add_phase(phases['all_parental_pass'][r], row, r)
                 add_phase(phases['assigned_parent_pass'][role], row, role)
@@ -179,6 +237,16 @@ def summarize(args):
                                        for r,c in summary.items()} for scope,summary in counts.items()},
                   phase_coverage={scope:{r:phase_summary(c) for r,c in summary.items()} for scope,summary in phases.items()},
                   verified_against_actual_profile=matched_calls if actual is not None else None)
+    result['depth_and_z5_settings'] = dict(require_parent_phase=False, min_parent_balance_z=5,
+                                           max_parent_depth_ratio=1.5, het_rho=args.rho)
+    result['parental_pass_context'] = {rule: parental_context(sites) for rule, sites in parent_pass_sites.items()}
+    result['default_child_pass_ig_loci'] = {locus: child_ig[locus] for locus in IG_LOCI}
+    result['candidate_parental_depth'] = {}
+    for r, histogram in depth_hist.items():
+        fragment_median = median_depth(histogram)
+        result['candidate_parental_depth'][r] = dict(usable_fragment_median=fragment_median,
+            coverage_qc_read_median=medians[r], max_usable_fragments=math.floor(limits[r]),
+            max_to_usable_median=limits[r] / fragment_median if fragment_median else None)
     if args.child_score:
         result['child_calibration'] = child_calibration(args.child_score, child_default, child_strict)
     if args.spike_truth:
@@ -186,18 +254,42 @@ def summarize(args):
     return result
 
 
+def check_packaged():
+    genome = HERE / 'genome/followup_default'
+    regions = HERE / 'regions'
+    settings = dict(father_median=77.187672, mother_median=76.582828, rho=0.005)
+    for directory, inputs in (
+        (genome, dict(label='followup_genome', evidence=[genome/'GIAB.evidence.tsv.gz'],
+                      child_score=genome/'child', spike_truth=None, profile_evidence=None)),
+        (regions, dict(label='followup_regional', evidence=[regions/'followup_default/evidence.tsv.gz'],
+                       child_score=None, spike_truth=HERE.parent/'parental/truth.tsv',
+                       profile_evidence=[regions/'followup_strict/evidence.tsv.gz'])),
+    ):
+        expected = json.loads((directory / 'profile.json').read_text())
+        if summarize(argparse.Namespace(**settings, **inputs)) != expected:
+            raise ValueError(f'{directory.name}/profile.json differs from the archived evidence')
+    print('Reproduced genome and regional profiles, including parental PASS by target VAF.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--evidence', type=Path, nargs='+', required=True, help='Default evidence TSVs, optionally gzip-compressed')
-    parser.add_argument('--label', required=True)
-    parser.add_argument('--father-median', type=float, required=True, help='Autosomal median depth from sample QC')
-    parser.add_argument('--mother-median', type=float, required=True, help='Autosomal median depth from sample QC')
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--check-packaged', action='store_true', help='Recompute and check both packaged profile JSON files')
+    mode.add_argument('--evidence', type=Path, nargs='+', help='Default evidence TSVs, optionally gzip-compressed')
+    parser.add_argument('--label')
+    parser.add_argument('--father-median', type=float, help='Autosomal median read depth from sample QC')
+    parser.add_argument('--mother-median', type=float, help='Autosomal median read depth from sample QC')
     parser.add_argument('--rho', type=float, default=0.005)
     parser.add_argument('--child-score', type=Path, help='Genome-wide score_child.py output for this run')
     parser.add_argument('--spike-truth', type=Path, help='Regional truth.tsv with targets and controls')
     parser.add_argument('--profile-evidence', type=Path, nargs='+', help='Actual strict-profile evidence TSVs, in the same order as --evidence')
     parser.add_argument('--output', type=Path, help='Write JSON to this file (defaults to stdout)')
     args = parser.parse_args()
+    if args.check_packaged:
+        check_packaged()
+        return
+    if args.label is None or args.father_median is None or args.mother_median is None:
+        parser.error('--evidence requires --label, --father-median and --mother-median')
     text = json.dumps(summarize(args), indent=2, allow_nan=False) + '\n'
     if args.output:
         args.output.write_text(text)

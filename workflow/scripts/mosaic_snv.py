@@ -121,24 +121,49 @@ def record_marker(sample, ix, key, source, anchors, calls):
     # per allele and caller so that this does not veto its 0/1 marker record.
     if ix not in gt:
         state = "absent"
-    elif 0 in gt:
+    elif is_anchor(sample, ix):
         state = "ref_alt"
-    else:
-        state = "non_ref_genotype"
-    calls[pos][source].add((pair, state))
-    if is_anchor(sample, ix):
         anchors[pos] = pair
+    else:
+        state = "incompatible"
+    calls[pos][source].add((pair, state))
 
 
-def concordant_markers(anchors, calls):
+def non_snv_span(rec, alt):
+    """Reference interval affected by a competing allele, retaining an indel's anchor."""
+    ref = rec.ref
+    if alt in ("<NON_REF>", "<*>") or ref == alt:
+        return None
+    if alt == "*" or alt.startswith("<") or "[" in alt or "]" in alt:
+        return rec.start, rec.stop
+    # Joint VCFs can pad one ALT to the length of a sibling ALT. Exclude
+    # unchanged flanks while retaining at least one base from each allele.
+    end = len(ref)
+    alt_end = len(alt)
+    while min(end, alt_end) > 1 and ref[end - 1] == alt[alt_end - 1]:
+        end -= 1
+        alt_end -= 1
+    start = 0
+    while start + 1 < min(end, alt_end) and ref[start] == alt[start]:
+        start += 1
+    return rec.start + start, rec.start + end
+
+
+def concordant_markers(anchors, calls, conflicts):
     confirmed = {}
     for pos, pair in anchors.items():
         # A missing call casts no vote. Every caller providing a diploid GT at
-        # this position must support the same REF/ALT and no other called ALT.
+        # this position must support the same balanced REF/ALT marker genotype.
         if all((pair, "ref_alt") in votes and
                all(state == ("ref_alt" if allele == pair else "absent") for allele, state in votes)
                for votes in calls[pos].values()):
             confirmed[pos] = pair
+    # Indels may start on a different VCF row or span the fetch boundary.
+    # Iterate only marker positions even for a long symbolic deletion.
+    positions = sorted(confirmed)
+    for start, end in conflicts:
+        for pos in positions[bisect.bisect_left(positions, start):bisect.bisect_left(positions, end)]:
+            confirmed.pop(pos, None)
     return confirmed
 
 
@@ -146,6 +171,7 @@ def read_inputs(contig, lo, hi, streams, ids, contig_len, rho):
     evidence = defaultdict(AlleleEvidence)
     anchors = [dict() for _ in ROLES]
     marker_calls = [defaultdict(lambda: defaultdict(set)) for _ in ROLES]
+    conflicts = [[] for _ in ROLES]
     for name, vcf in streams:
         if contig not in vcf.header.contigs:
             continue
@@ -157,6 +183,13 @@ def read_inputs(contig, lo, hi, streams, ids, contig_len, rho):
             for ix, alt in enumerate(rec.alts or (), 1):
                 key = normalized_snv(rec.start, rec.ref, alt)
                 if key is None:
+                    if name != "M2":
+                        span = non_snv_span(rec, alt)
+                        if span is not None:
+                            for sample, blocked in zip(samples, conflicts):
+                                gt = sample.get("GT") or ()
+                                if len(gt) == 2 and None not in gt and ix in gt:
+                                    blocked.append(span)
                     continue
                 if name != "M2":
                     for sample, anchor, calls in zip(samples, anchors, marker_calls):
@@ -180,7 +213,8 @@ def read_inputs(contig, lo, hi, streams, ids, contig_len, rho):
                     if prior == "unknown" or state == "candidate":
                         data.family_states[name] = state
     selected = [(key, data) for key, data in sorted(evidence.items()) if data.nominations()]
-    return selected, [concordant_markers(anchor, calls) for anchor, calls in zip(anchors, marker_calls)]
+    return selected, [concordant_markers(anchor, calls, blocked)
+                      for anchor, calls, blocked in zip(anchors, marker_calls, conflicts)]
 
 
 def nearest_anchor(pos, positions, alleles):

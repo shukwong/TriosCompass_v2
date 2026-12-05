@@ -31,7 +31,8 @@
         "depth": 576,
         "z": 652,
         "phase_and_depth": 123,
-        "profile_pass": 26
+        "profile_pass": 26,
+        "depth_and_z5": 13
       },
       "mother": {
         "default_pass": 600,
@@ -39,7 +40,8 @@
         "depth": 530,
         "z": 500,
         "phase_and_depth": 121,
-        "profile_pass": 29
+        "profile_pass": 29,
+        "depth_and_z5": 8
       }
     },
     "chr15_20_24Mb": {
@@ -55,7 +57,8 @@
         "depth": 22,
         "z": 118,
         "phase_and_depth": 8,
-        "profile_pass": 5
+        "profile_pass": 5,
+        "depth_and_z5": 3
       },
       "mother": {
         "default_pass": 38,
@@ -63,7 +66,8 @@
         "depth": 14,
         "z": 34,
         "phase_and_depth": 6,
-        "profile_pass": 3
+        "profile_pass": 3,
+        "depth_and_z5": 0
       }
     }
   },
@@ -148,6 +152,63 @@
     }
   },
   "verified_against_actual_profile": null,
+  "depth_and_z5_settings": {
+    "require_parent_phase": false,
+    "min_parent_balance_z": 5,
+    "max_parent_depth_ratio": 1.5,
+    "het_rho": 0.005
+  },
+  "parental_pass_context": {
+    "default_pass": {
+      "parental_pass": 1366,
+      "nearby_parental_pass_150bp": 325,
+      "informative_carrier_phase": 322,
+      "ig_loci": {
+        "IGK": 1,
+        "IGH": 3,
+        "IGL": 8
+      }
+    },
+    "profile_pass": {
+      "parental_pass": 55,
+      "nearby_parental_pass_150bp": 10,
+      "informative_carrier_phase": 55,
+      "ig_loci": {
+        "IGK": 0,
+        "IGH": 0,
+        "IGL": 0
+      }
+    },
+    "depth_and_z5": {
+      "parental_pass": 21,
+      "nearby_parental_pass_150bp": 6,
+      "informative_carrier_phase": 3,
+      "ig_loci": {
+        "IGK": 0,
+        "IGH": 0,
+        "IGL": 3
+      }
+    }
+  },
+  "default_child_pass_ig_loci": {
+    "IGK": 0,
+    "IGH": 7,
+    "IGL": 6
+  },
+  "candidate_parental_depth": {
+    "father": {
+      "usable_fragment_median": 66.0,
+      "coverage_qc_read_median": 77.187672,
+      "max_usable_fragments": 115,
+      "max_to_usable_median": 1.7542652727272727
+    },
+    "mother": {
+      "usable_fragment_median": 64.0,
+      "coverage_qc_read_median": 76.582828,
+      "max_usable_fragments": 114,
+      "max_to_usable_median": 1.7949100312500001
+    }
+  },
   "child_calibration": {
     "default": {
       "scored_calls": 187,
