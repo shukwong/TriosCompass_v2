@@ -1,8 +1,10 @@
 # Mosaic SNV benchmark in the 80× GIAB trio
 
-**Whole-genome replay at commit `2610686`.** The follow-up caller produced **1,134 child PASS** and **1,366 parental PASS** (766 paternal and 600 maternal). The child retained 79/85 truth variants at PASS and 79/187 precision in the scored range. Rerunning the reviewed commit `fda649c` on the same alignments gave 1,427 parental PASS. Its 22 gains and nine losses relative to the original caller include phase-associated changes in both directions. The tables below describe the original run unless labeled otherwise. [Paired genome results and optional thresholds](replays/README.md) · [Packaged regional replay evidence](replays/regions/README.md)
+**Current parental result (`6a171b8`).** The 80× shortlist contains **19 parental PASS candidates** (11 paternal, 8 maternal) under z ≥ 5 and a depth ceiling of 1.5× the parent’s coverage-QC read-depth median. At 2–10% target VAF it recovered 138/288 simulated transmissions, compared with 151/288 under broad defaults. Across all target VAFs the figures were 162/480 and 271/480, respectively. The broad genome-wide burden of 1,366 belongs to the earlier `2610686` run. [Versioned comparisons](replays/README.md) · [Maternal and paternal spike-ins by VAF](replays/regions/README.md)
 
-**Prioritizing low-VAF parental calls at 80×.** A parental imbalance z ≥ 5 plus a depth ceiling of 1.5× each parent’s coverage-QC median, without a partial-phase requirement, gave **19 parental PASS candidates (11 paternal, 8 maternal)** with the revised marker rules. We screened all 739,719 previously nominated alleles and remeasured every one of the 391 that could meet the numerical PASS criteria using the original trio BAMs and discovery VCFs. Two of the 21 previously projected candidates dropped. The direct regional BAM replay recovered 138/288 transmissions at 2–10% target VAF, 24/96 at 20%, and 0/96 at 35%. Defaults recovered 151/288 at 2–10%. The earlier phase-required z ≥ 3 profile recovered 22/288 on the `2610686` replay. These settings were selected on this trio. Genome-wide parental precision remains unmeasured. [Genome-wide remeasurement and shortlist](replays/README.md#genome-wide-parental-z--5-check-with-the-revised-marker-votes) · [Direct maternal and paternal spike-in results](replays/regions/README.md)
+**Five alleles passed both context checks.** Nine of the 19 had unusual carrier depth relative to the other two family members, and five others had low ALT mapping quality. Each of the five survivors had ALT reads in the child and assigned parent in at least two independent public long-read datasets. At both paternal chr15 sites the father has more depth than the child, consistent with a copy-number contribution. The observed allele patterns replicate in cell-line DNA. Their precision as transmitted parental mosaic SNVs remains unknown. [Depth and mapping-quality audit](replays/context_audit/README.md) · [Independent long-read evidence at each site](replays/long_reads/README.md)
+
+### Original genome-wide benchmark (`74c5a93`)
 
 The archived 80× callset contains **1,126 child PASS calls and 1,414 parental PASS calls** (793 paternal and 621 maternal). For the child, **79/85 GIAB truth SNVs received PASS** and six received REVIEW. The often-quoted **42.2% precision (79/187)** applies to the 187 child PASS calls with 5–30% observed variant allele fraction (VAF) in the intersection of the GIAB benchmark regions and the trio coverage mask. Another 884 child PASS calls lay outside the GIAB regions and 55 inside were below 5% VAF. The sequenced reads overlap the Illumina data used to establish the child truth set, which can inflate apparent recall.
 
@@ -51,7 +53,7 @@ The spike-in tested whether TriosCompass could identify which parent transmitted
 
 **Worked paternal example.** At GRCh38 `chr1:35,205,756`, the original inherited allele was G→A. We replaced A with C in the child and targeted 10% C in the father. After editing, C was present in **6/70 paternal fragments (8.6%)**, **36/64 child fragments (56.25%)**, and **0/81 maternal fragments**. DeepVariant and HaplotypeCaller nominated G→C. The raw child Mutect2 VCF also contained G→C (AD 27 reference, 37 alternate). Its 37/64 alternate fraction exceeded the 0.50 cutoff for a Mutect2 nomination, so the archived source field lists only the two joint callers. TriosCompass recounted the trio and assigned **paternal mosaic, PASS**. [Per-site fragment counts and discovery sources](parental/per_site.tsv)
 
-### Recovery by parental VAF
+### Recovery by parental VAF in the original `74c5a93` run
 
 Each parent contributed 48 simulated transmissions at each target VAF, for 480 positives. The table counts sites assigned to the correct parent.
 
@@ -77,11 +79,13 @@ The archived VCF also contains 427,382 unresolved REVIEW records, including 295,
 
 For scale, deep sequencing of blood and sperm found 2–5 transmitted parental mosaics per family among targeted de novo candidates in five other trios. Seven of 20 were detectable only in sperm. If the GIAB trio contained at most five true transmitted mosaics and all five were called, at most 5/1,414 (0.35%) of its parental PASS calls would be true. That ceiling depends on the assumed count. The five families, tissue types and ascertainment do not establish a biological ceiling for the GIAB cell-line trio. [Lecoquierre et al., 2025](https://doi.org/10.1371/journal.pgen.1011651)
 
-Among the 1,366 parental PASS candidates at `2610686`, 325 had another parental PASS within 150 bp. Six of the 21 candidates prioritized by z ≥ 5 had another member of that shortlist within 150 bp. The spike-ins were placed at least 800 bp apart, so they cannot measure the effect of rejecting nearby true variants. The revised family VCF flags close parental PASS alleles with `PARENT_CLUSTER` for inspection. [Reproducible context counts](replays/genome/followup_default/profile.json)
+In the `6a171b8` shortlist, four of 19 had another parental PASS within 150 bp. Including either parent’s REVIEW neighbors identified nine of 19. At chr5:51,331,884 the father’s second call just six bases away was in REVIEW. Distances were checked by remeasuring the complete ±150 bp neighborhoods. The spike-in design placed edited sites at least 800 bp apart. [Allele-level neighbor and depth table](replays/context_audit/shortlist.tsv)
 
-As a yield illustration, suppose this trio has five true transmissions at ≤10% parental VAF and their average sensitivity equals the three lowest spike-in arms. Multiplying five by 151/288, 22/288 and 138/288 gives about 2.6, 0.4 and 2.4 expected detections, respectively. Those account for 0.19% of the 1,366 broad candidates, 0.69% of the 55 phase-required candidates, and 11.4% of the 21 z ≥ 5 candidates. This calculation assumes a truth count and VAF distribution. It cannot estimate total parental precision. Lecoquierre and colleagues found 2–5 parental germline mosaics per trio by deep resequencing selected de novo variants in parental blood and sperm, with some detectable only in sperm. Their measurements do not provide truth labels for these GIAB cell lines. [Lecoquierre et al., PLOS Genetics](https://journals.plos.org/plosgenetics/article?id=10.1371/journal.pgen.1011651)
+### Immunoglobulin loci in the GIAB cell lines
 
-The GIAB trio DNA came from lymphoblastoid cell lines. Somatic immunoglobulin rearrangements in B cells can alter local depth and allele balance. Using the NCBI Gene GRCh38 primary-assembly intervals, 25 default PASS calls at `2610686` fell in immunoglobulin loci. IGH contained 3 parental and 7 child calls, IGK contained 1 parental call, and IGL contained 8 parental and 6 child calls. Three of the 21 prioritized parental calls were in IGL. These loci are annotated here and included in the published totals. [NIST reference material](https://tsapps.nist.gov/srmext/certificates/8392.pdf) · [IGH](https://www.ncbi.nlm.nih.gov/gene/3492) · [IGK](https://www.ncbi.nlm.nih.gov/gene/50802) · [IGL](https://www.ncbi.nlm.nih.gov/gene/3535)
+In the maternal IGL block (GRCh38 chr22, BED 22,380,000–22,890,000), the median per-base read depth was 37 in HG004, 70 in HG002 and 76 in HG003. Maternal depth was 78 and 73 in the adjacent 100 kb flanks. There were 59 maternal-mosaic calls in the block at `2610686` (8 PASS and 51 REVIEW), and three of the 19 current shortlisted alleles fall in IGL. Across independent PacBio and Oxford Nanopore data, 65 maternal molecules spanned two deletion-like junctions of about 518 and 528 kb. Neither junction had child support, and one paternal Revio molecule supported the first. These structural events provide a shared explanation for the maternal calls in the block. The corresponding child IGK interval also shows a depth loss. [Window definitions, counts and allele fractions](replays/context_audit/README.md) · [Independent long-read evidence](replays/long_reads/README.md)
+
+The GIAB DNA came from lymphoblastoid cell lines. V(D)J rearrangements can remove immunoglobulin sequence on a subset of haplotypes in this material. Gibson and colleagues directly observed large IGL rearrangements in the NA12878 cell line. A depth and allele-balance pattern can suggest a rearrangement in the sampled material. Establishing its presence in germ cells would require independent tissue evidence. [NIST reference material](https://tsapps.nist.gov/srmext/certificates/8392.pdf) · [Gibson et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC10041605/) · [Limitations of lymphoblastoid IG references](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0261374)
 
 ## Comparison with external HG002 calls
 
@@ -109,3 +113,17 @@ python3 benchmarks/mosaic_giab80x/verify.py
 ```
 
 [Verification script](verify.py) · [Genome-wide child rerun](rebenchmark/README.md) · [Maternal and paternal spike-in reruns](rebenchmark/SPIKES.md) · [Pipeline configuration](../../MOSAIC.md)
+
+
+### Getting the code without the large benchmark files
+
+The repository tracks about 131 MB (decimal) of GIAB benchmark files at `6a171b8`. For a code-only checkout of this branch, GitHub supports a partial clone and sparse checkout. The following commands defer benchmark blobs until you request their paths.
+
+```bash
+git clone --filter=blob:none --no-checkout --single-branch --branch feat/trio-mosaic-snv-giab80x https://github.com/shukwong/TriosCompass_v2.git
+cd TriosCompass_v2
+git sparse-checkout set --no-cone '/*' '!/benchmarks/mosaic_giab80x/'
+git checkout feat/trio-mosaic-snv-giab80x
+```
+
+The historical VCFs, evidence and reconstruction patches of at least 1 MiB have a version-pinned SHA-256 inventory. From a checkout containing the full benchmark, run `sha256sum -c large-files-6a171b8.sha256` in this directory. The individual replay manifests also cover their smaller products. These hashes can accompany the large assets in a future data release. Moving them later leaves the blobs in earlier Git commits. [Large files at 6a171b8](large-files-6a171b8.sha256)

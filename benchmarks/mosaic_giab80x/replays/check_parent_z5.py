@@ -75,7 +75,9 @@ def compare(total, selected, path):
     with_marker_change = with_phase_change = 0
     for site, (role, old) in selected.items():
         current = measured[site]
-        if set(old) != set(current):
+        # A new run can include annotations absent from the historical snapshot.
+        added = {r + suffix for r in SAMPLES for suffix in ("_ref_mapq", "_marker_vetoes")}
+        if not old.keys() <= current.keys() or current.keys() - old.keys() - added:
             raise ValueError('Archived and measured evidence columns differ')
         changed_fields = [k for k in old if k not in changes_allowed and old[k] != current[k]]
         if changed_fields:

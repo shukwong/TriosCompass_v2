@@ -6,8 +6,10 @@ These runs used the same eight GRCh38 blocks, three edited sample BAMs, upstream
 |---|---:|---:|---:|---:|
 | Original publication, `74c5a93` | 1,058 | 279 | 412 | 2 / 49 |
 | Reviewed caller, `fda649c` | 1,073 | 279 | 412 | 2 / 49 |
-| Follow-up, default thresholds | 1,075 | 279 | 412 | 2 / 50 |
-| Follow-up, partial phase + depth cap + z ≥ 3 | 1,075 | 50 | 412 | 0 / 52 |
+| `2610686`, default thresholds | 1,075 | 279 | 412 | 2 / 50 |
+| `2610686`, partial phase + depth cap + z ≥ 3 | 1,075 | 50 | 412 | 0 / 52 |
+| `6a171b8`, broad defaults | 1,075 | 271 | 412 | 2 / 52 |
+| `6a171b8`, depth cap + z ≥ 5 | 1,075 | 162 | 412 | 0 / 54 |
 
 The two parental PASS and 49 parental REVIEW calls outside the design matched exactly by chromosome, position, both alleles, parent and tier between the original publication and `fda649c`. The follow-up default added one off-design parental REVIEW. No run assigned a parental mosaic tier to any of the 120 designed controls. The biological status of the off-design alleles is unknown.
 
@@ -70,3 +72,5 @@ for profile in default z5; do
 done
 python3 replays/check_regions.py
 ```
+
+The upstream genotype evidence attributes all eight lost 35% PASS calls to DeepVariant/GLnexus marker GQ below 20. The new per-person evidence records each veto and its source. [Marker GT, AD and GQ audit](../marker_veto_audit/README.md)

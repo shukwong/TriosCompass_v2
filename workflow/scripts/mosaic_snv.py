@@ -31,6 +31,7 @@ HEADER = ["chrom", "pos", "ref", "alt", "sources", "classification", "tier", "re
 HEADER += [f"{role}_{field}" for role in ROLES for field in METRICS]
 HEADER += ["mutect_filters", "mutect_status", "dv_state", "hc_state"]
 HEADER += [role + "_marker_pos" for role in ROLES]
+HEADER += [f"{role}_{field}" for role in ROLES for field in ("marker_vetoes", "ref_mapq")]
 
 
 def balance_z(n, alt, rho=HET_RHO):
@@ -57,11 +58,19 @@ def genotype(sample, allele_index):
     return gt, n, a
 
 
-def is_anchor(sample, ix):
-    gt, n, a = genotype(sample, ix)
-    gq = sample.get("GQ")
-    return (len(gt) == 2 and 0 in gt and ix in gt and n >= 20 and a is not None
-            and 0.35 <= a / n <= 0.65 and (gq is None or gq >= 20))
+def marker_quality_reasons(sample, ix):
+    """Quality checks for a proposed diploid REF/ALT phase marker."""
+    _, depth, alt = genotype(sample, ix)
+    reasons = []
+    if depth < 20:
+        reasons.append("low_depth")
+    if alt is None:
+        reasons.append("missing_alt_ad")
+    elif depth and not 0.35 <= alt / depth <= 0.65:
+        reasons.append("allele_balance")
+    if sample.get("GQ") is not None and sample["GQ"] < 20:
+        reasons.append("low_gq")
+    return reasons
 
 
 def family_state(samples, ix, rho=HET_RHO):
@@ -121,11 +130,13 @@ def record_marker(sample, ix, key, source, anchors, calls):
     # per allele and caller so that this does not veto its 0/1 marker record.
     if ix not in gt:
         state = "absent"
-    elif is_anchor(sample, ix):
-        state = "ref_alt"
-        anchors[pos] = pair
+    elif 0 in gt:
+        anchors[pos].add(pair)
+        reasons = marker_quality_reasons(sample, ix)
+        calls[pos][source].update((pair, reason) for reason in reasons or ("ref_alt",))
+        return
     else:
-        state = "incompatible"
+        state = "competing_genotype"
     calls[pos][source].add((pair, state))
 
 
@@ -151,25 +162,32 @@ def non_snv_span(rec, alt):
 
 def concordant_markers(anchors, calls, conflicts):
     confirmed = {}
-    for pos, pair in anchors.items():
-        # A missing call casts no vote. Every caller providing a diploid GT at
-        # this position must support the same balanced REF/ALT marker genotype.
-        if all((pair, "ref_alt") in votes and
-               all(state == ("ref_alt" if allele == pair else "absent") for allele, state in votes)
-               for votes in calls[pos].values()):
-            confirmed[pos] = pair
-    # Indels may start on a different VCF row or span the fetch boundary.
-    # Iterate only marker positions even for a long symbolic deletion.
-    positions = sorted(confirmed)
-    for start, end in conflicts:
+    rejected = defaultdict(set)
+    for pos, pairs in anchors.items():
+        for source, votes in calls[pos].items():
+            if len(pairs) > 1 or not any(pair in pairs for pair, _ in votes):
+                rejected[pos].add(f"{source}.competing_genotype")
+            for pair, state in votes:
+                if pair in pairs:
+                    if state != "ref_alt":
+                        reason = "competing_genotype" if state == "absent" else state
+                        rejected[pos].add(f"{source}.{reason}")
+                elif state != "absent":
+                    rejected[pos].add(f"{source}.competing_genotype")
+        if pos not in rejected:
+            confirmed[pos], = pairs
+    # Iterate only proposed marker positions even for a long symbolic deletion.
+    positions = sorted(anchors)
+    for start, end, source in conflicts:
         for pos in positions[bisect.bisect_left(positions, start):bisect.bisect_left(positions, end)]:
+            rejected[pos].add(f"{source}.overlapping_non_snv")
             confirmed.pop(pos, None)
-    return confirmed
+    return confirmed, rejected
 
 
-def read_inputs(contig, lo, hi, streams, ids, contig_len, rho):
+def read_inputs(contig, lo, hi, streams, ids, contig_len, rho, *, marker_vetoes=None):
     evidence = defaultdict(AlleleEvidence)
-    anchors = [dict() for _ in ROLES]
+    anchors = [defaultdict(set) for _ in ROLES]
     marker_calls = [defaultdict(lambda: defaultdict(set)) for _ in ROLES]
     conflicts = [[] for _ in ROLES]
     for name, vcf in streams:
@@ -189,7 +207,7 @@ def read_inputs(contig, lo, hi, streams, ids, contig_len, rho):
                             for sample, blocked in zip(samples, conflicts):
                                 gt = sample.get("GT") or ()
                                 if len(gt) == 2 and None not in gt and ix in gt:
-                                    blocked.append(span)
+                                    blocked.append((*span, name))
                     continue
                 if name != "M2":
                     for sample, anchor, calls in zip(samples, anchors, marker_calls):
@@ -213,8 +231,19 @@ def read_inputs(contig, lo, hi, streams, ids, contig_len, rho):
                     if prior == "unknown" or state == "candidate":
                         data.family_states[name] = state
     selected = [(key, data) for key, data in sorted(evidence.items()) if data.nominations()]
-    return selected, [concordant_markers(anchor, calls, blocked)
-                      for anchor, calls, blocked in zip(anchors, marker_calls, conflicts)]
+    confirmed = []
+    for anchor, calls, blocked in zip(anchors, marker_calls, conflicts):
+        accepted, rejected = concordant_markers(anchor, calls, blocked)
+        confirmed.append(accepted)
+        if marker_vetoes is not None:
+            marker_vetoes.append(rejected)
+    return selected, confirmed
+
+
+def nearby_vetoes(pos, positions, rejected):
+    """All rejected marker positions within 150 bp, excluding the candidate itself."""
+    nearby = positions[bisect.bisect_left(positions, pos-150):bisect.bisect_right(positions, pos+150)]
+    return "|".join(f"{p+1}={','.join(sorted(rejected[p]))}" for p in nearby if p != pos) or "."
 
 
 def nearest_anchor(pos, positions, alleles):
@@ -310,10 +339,17 @@ def wilson(alt, n):
     return round(max(0, center - half), 5), round(min(1, center + half), 5)
 
 
+def median_mapq(values):
+    """SAM reserves 255 for an unavailable mapping quality."""
+    available = [value for value in values if value != 255]
+    return median(available) if available else "."
+
+
 def measurements(observations, ref, alt, marker):
     usable = [v for v in observations.values() if v[0] != "!"]
     n = len(usable)
-    nr = sum(v[0] == ref for v in usable)
+    ref_mapqs = [v[4] for v in usable if v[0] == ref]
+    nr = len(ref_mapqs)
     alt_reads = [v for v in usable if v[0] == alt]
     na = len(alt_reads)
     low, high = wilson(na, n)
@@ -326,13 +362,15 @@ def measurements(observations, ref, alt, marker):
                     phase = "partial_haplotype"
                 elif links[ref, same] == 0 and links[alt, same] >= 8 and links[ref, other] >= 8:
                     phase = "complete_haplotype"
-    return dict(zip(METRICS, (
+    result = dict(zip(METRICS, (
         n, nr, na, n - nr - na, round(na / n, 6) if n else 0.0, low, high,
         sum(v[3] for v in alt_reads), sum(not v[3] for v in alt_reads),
         sum(v[2] < 5 for v in alt_reads),
-        median([v[4] for v in alt_reads]) if na else 0,
+        median_mapq(v[4] for v in alt_reads) if na else 0,
         median([v[1] for v in alt_reads]) if na else 0,
         sum(v[5] > 3 for v in alt_reads), phase)))
+    result["ref_mapq"] = median_mapq(ref_mapqs)
+    return result
 
 
 def quality_reasons(person, error, min_alt=MIN_ALT):
@@ -503,24 +541,27 @@ def run(args):
         writer.writeheader()
         for lo in range(first - 1, last, BLOCK):
             hi = min(lo + BLOCK, last)
-            selected, anchors = read_inputs(chrom, lo, hi, streams, roles, length, rho)
+            vetoes = []
+            selected, anchors = read_inputs(chrom, lo, hi, streams, roles, length, rho, marker_vetoes=vetoes)
             if not selected:
                 continue
             bases = fasta.fetch(chrom, lo, hi).upper()
             anchor_positions = [sorted(anchor) for anchor in anchors]
+            veto_positions = [sorted(rejected) for rejected in vetoes]
             # Cap live fragment dictionaries in high-depth regions. Anchor selection still
             # sees the complete padded VCF block, regardless of evidence batch boundaries.
             for offset in range(0, len(selected), EVIDENCE_BATCH):
                 batch = selected[offset:offset + EVIDENCE_BATCH]
                 positions = sorted({key[0] for key, _ in batch})
                 trio_by_allele = [[] for _ in batch]
-                for bam, anchor, nearby in zip(bams, anchors, anchor_positions):
+                for bam, anchor, nearby, rejected, veto_pos in zip(bams, anchors, anchor_positions, vetoes, veto_positions):
                     markers = {p: nearest_anchor(p, nearby, anchor) for p in positions}
                     observations = evidence_at_sites(bam, chrom, positions, markers)
                     for ((pos, ref, alt), _), people in zip(batch, trio_by_allele):
                         marker = markers[pos]
                         person = measurements(observations[pos], ref, alt, marker)
                         person["marker_pos"] = marker[0] + 1 if marker is not None else "."
+                        person["marker_vetoes"] = nearby_vetoes(pos, veto_pos, rejected)
                         people.append(person)
                     del observations
                 for ((pos, ref, alt), data), people in zip(batch, trio_by_allele):

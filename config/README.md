@@ -459,3 +459,15 @@ For an existing family VCF, the following `bcftools` expression selects the same
 ```bash
 bcftools view -f PASS -i 'INFO/CLASS="child_mosaic" && FMT/AD[0:1]>=5 && FMT/AD[1:1]=0 && FMT/AD[2:1]=0' family.vcf.gz
 ```
+
+To review the 80× parental shortlist using the new VCF annotations, run the z ≥ 5 profile above and then select parental PASS calls with usable carrier-to-relatives depth and ALT MAPQ that meet the two GIAB criteria. With the GIAB settings this retains five of 19. `PARENT_REL_DP[1]` and `[2]` let you check whether the child and the other parent give different comparisons.
+
+```bash
+bcftools view -f PASS -i '(INFO/CLASS="paternal_mosaic" || INFO/CLASS="maternal_mosaic") && INFO/PARENT_REL_DP[0]>=0.7 && INFO/PARENT_REL_DP[0]<=1.4 && ((INFO/CLASS="paternal_mosaic" && FMT/AMQ[1:0]>=50) || (INFO/CLASS="maternal_mosaic" && FMT/AMQ[2:0]>=50))' family.vcf.gz
+```
+
+For a depth-aware review of individual sites, the following expression requires both a relative-depth flag and a sampling interval excluding equal carrier/relative depth. All nine relative-depth flags in the 19-call GIAB shortlist met this criterion. Windowed coverage and haplotype counts provide additional evidence for a segmental gain or loss. [GIAB context audit](../benchmarks/mosaic_giab80x/replays/context_audit/README.md)
+
+```bash
+bcftools view -f PASS -i 'INFO/PARENT_DEPTH_OUTLIER=1 && (INFO/PARENT_REL_DP_CI[1]<1 || INFO/PARENT_REL_DP_CI[0]>1)' family.vcf.gz
+```

@@ -17,10 +17,11 @@ class DiscoveryInputTests(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.directory = Path(work.name)
 
-    def classify_inputs(self, records, start=0, end=400):
+    def classify_inputs(self, records, start=0, end=400, marker_vetoes=None):
         header = ("##fileformat=VCFv4.2\n##contig=<ID=chr1,length=400>\n"
                   '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
                   '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">\n'
+                  '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
                   "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t")
         with ExitStack() as stack:
             readers = []
@@ -30,10 +31,12 @@ class DiscoveryInputTests(unittest.TestCase):
                 with vcf.open("w") as out:
                     out.write(header + "\t".join(samples) + "\n")
                     for pos, ref, alt, *calls in lines:
-                        out.write("\t".join(["chr1", str(pos), ".", ref, alt, ".", ".", ".", "GT:AD", *calls]) + "\n")
+                        fmt = "GT:AD:GQ" if any(c.count(":") == 2 for c in calls) else "GT:AD"
+                        out.write("\t".join(["chr1", str(pos), ".", ref, alt, ".", ".", ".", fmt, *calls]) + "\n")
                 indexed = pysam.tabix_index(str(vcf), preset="vcf", force=True)
                 readers.append((source, stack.enter_context(pysam.VariantFile(indexed))))
-            selected, anchors = mosaic.read_inputs("chr1", start, end, readers, mosaic.ROLES, 400, mosaic.HET_RHO)
+            selected, anchors = mosaic.read_inputs("chr1", start, end, readers, mosaic.ROLES, 400, mosaic.HET_RHO,
+                                                   marker_vetoes=marker_vetoes)
         return dict(selected), anchors
 
     def test_single_substitution_in_padded_record_owns_normalized_core(self):
@@ -65,6 +68,47 @@ class DiscoveryInputTests(unittest.TestCase):
             self.assertEqual(child[69], ("A", "C"))  # split sibling ALT has dosage zero
             self.assertNotIn(79, child)  # distinct heterozygous ALT in each caller
             self.assertNotIn(89, child)  # homozygous conflict across padded representations
+
+    def test_veto_reasons_preserve_position_sample_and_caller(self):
+        valid, missing = "0/1:20,20:30", "./.:.,.:."
+        records = {"DV": [(10, "A", "T", valid, valid, valid),
+                          (185, "A", "T", valid, valid, valid),
+                          (186, "A", "T", valid, valid, valid)],
+                   "HC": [(10, "A", "T", "0/1:18,1:8", "0/1:45,2:30", missing),
+                          (185, "A", "T", "0/0:40,0:60", missing, missing),
+                          (186, "A", "AT", valid, missing, missing)]}
+        for streams in (records, dict(reversed(records.items()))):
+            vetoes = []
+            _, (child, father, mother) = self.classify_inputs(streams, marker_vetoes=vetoes)
+            self.assertEqual(set(child), set())
+            self.assertEqual(set(father), {184, 185})
+            self.assertEqual(set(mother), {9, 184, 185})
+            self.assertEqual(vetoes[0][9], {"HC.low_depth", "HC.allele_balance", "HC.low_gq"})
+            self.assertEqual(vetoes[1][9], {"HC.allele_balance"})
+            self.assertEqual(vetoes[2], {})
+            self.assertEqual(mosaic.nearby_vetoes(35, sorted(vetoes[0]), vetoes[0]),
+                             "10=HC.allele_balance,HC.low_depth,HC.low_gq|185=HC.competing_genotype|186=HC.overlapping_non_snv")
+            # Own position is excluded. Both sides of the 150 bp interval are inclusive.
+            self.assertEqual(mosaic.nearby_vetoes(9, sorted(vetoes[0]), vetoes[0]), ".")
+
+    def test_reference_mapq_uses_only_usable_reference_fragments(self):
+        observations = {i: (base, 30, 20, True, mapq, 0, "") for i, (base, mapq) in
+                        enumerate([("A", 40), ("A", 51), ("A", 50), ("C", 35), ("G", 60)])}
+        observations[5] = ("!",)
+        result = mosaic.measurements(observations, "A", "C", None)
+        self.assertEqual((result["ref"], result["ref_mapq"], result["alt_mapq"]), (3, 50, 35))
+        self.assertEqual(mosaic.measurements(observations, "T", "C", None)["ref_mapq"], ".")
+
+    def test_unavailable_mapq_is_excluded_only_from_the_median(self):
+        observations = {i: (base, 35, 20, True, mapq, 0, "") for i, (base, mapq) in
+                        enumerate([("A", 255), ("A", 60), ("C", 255), ("C", 40)])}
+        mixed = mosaic.measurements(observations, "A", "C", None)
+        self.assertEqual((mixed["dp"], mixed["ref"], mixed["alt"]), (4, 2, 2))
+        self.assertEqual((mixed["ref_mapq"], mixed["alt_mapq"]), (60, 40))
+        unknown = mosaic.measurements({0: observations[0], 2: observations[2]}, "A", "C", None)
+        self.assertEqual((unknown["dp"], unknown["ref"], unknown["alt"]), (2, 1, 1))
+        self.assertEqual((unknown["ref_mapq"], unknown["alt_mapq"]), (".", "."))
+        self.assertEqual(mosaic.measurements(observations, "A", "T", None)["alt_mapq"], 0)
 
     def test_mutect_explicit_zero_cannot_nominate_but_missing_ad_is_distinct(self):
         records = {"M2": [(31, "A", "C,G", "0/1:75,5,0"), (32, "A", "T", "0/0:0,0"),

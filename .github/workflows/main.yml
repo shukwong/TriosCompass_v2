@@ -54,5 +54,9 @@ jobs:
           python benchmarks/mosaic_giab80x/replays/check_genomes.py --check
           python benchmarks/mosaic_giab80x/replays/profile.py --check-packaged
           python benchmarks/mosaic_giab80x/replays/check_parent_z5.py --check
+          python benchmarks/mosaic_giab80x/replays/context_audit/audit.py --check
+          python benchmarks/mosaic_giab80x/replays/marker_veto_audit/audit.py --check
+          python benchmarks/mosaic_giab80x/replays/long_reads/count_reads.py --check
+          python benchmarks/mosaic_giab80x/replays/long_reads/igl_junctions.py --check
       - name: Check patch whitespace
         run: git diff --check

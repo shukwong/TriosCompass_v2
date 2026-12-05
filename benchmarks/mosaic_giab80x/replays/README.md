@@ -42,17 +42,23 @@ Recall bins use orthogonal truth VAF and precision bins use observed VAF. The tw
 
 For prioritizing low-VAF parental transmissions in this trio, use carrier z ≥ 5 and a depth cap of 1.5× the parent’s autosomal coverage-QC read-depth median, with no requirement for partial phase. This is an optional setting selected on HG002. All three settings retain the default read-quality, child-transmission and inherited-allele checks. The extra gates send otherwise passing alleles to REVIEW.
 
-| Parental settings | Genome-wide parental PASS | PASS in chr15 20–24 Mb | Correct parent at 2%, 5% and 10% target VAF / 288 | Correct parent across all target VAFs / 480 | Off-design parental PASS in 6 Mb |
-|---|---:|---:|---:|---:|---:|
-| Defaults | 1,366 | 160 | 151 | 279 | 2 |
-| Partial phase + depth cap + z ≥ 3 | 55 | 8 | 22 | 50 | 0 |
-| Depth cap + z ≥ 5 | 21 | 3 | 138 | 162 | 0 |
+The current measured shortlist uses the marker rules in `6a171b8`. The broad genome-wide total and the earlier comparison profiles below are labeled with the version that produced them.
 
-Defaults were measured on the original reads and edited regional BAMs. Both stricter genome-wide counts are projections from the archived 739,719-candidate evidence table. In the eight spike-in regions, the earlier phase-required settings also ran from BAMs. For depth + z ≥ 5 we reran the production classifier on all 1,075 archived regional evidence rows and checked every projected class and tier. At 35% target VAF, this setting retained 0/96 true transmissions. All three settings produced zero parental PASS calls among the 120 designed controls. The eight spike-in regions do not supply genome-wide negative truth. Parental precision remains unmeasured. [Maternal and paternal recall by target VAF](regions/README.md) · [Genome-wide profile counts](genome/followup_default/profile.json)
+| Caller and parental settings | Genome-wide parental PASS | PASS in chr15 20–24 Mb | Correct-parent PASS at 2–10% target VAF / 288 | Correct-parent PASS at all VAFs / 480 | Off-design parental PASS in 6 Mb |
+|---|---:|---:|---:|---:|---:|
+| `6a171b8` broad defaults | Unmeasured genome-wide | Unmeasured | 151 | 271 | 2 |
+| `6a171b8` depth cap + z ≥ 5 | 19 | 3 | 138 | 162 | 0 |
+| `2610686` broad defaults | 1,366 | 160 | 151 | 279 | 2 |
+| `2610686` partial phase + depth cap + z ≥ 3 | 55 projected | 8 projected | 22 | 50 | 0 |
+| `2610686` depth cap + z ≥ 5 | 21 projected | 3 projected | 138 projected | 162 projected | 0 projected |
+
+The 19-call result comes from remeasuring every allele that could reach parental PASS under the stated profile. Both `6a171b8` regional profiles ran directly on the edited BAMs. The z ≥ 5 profile retained 0/96 transmissions at 35% target VAF. All profiles gave zero parental PASS among the 120 designed controls. The regional controls do not supply genome-wide negative truth. [Per-parent VAF counts](regions/README.md) · [Historical projections](genome/followup_default/profile.json)
+
+In the 19-call shortlist, 9 had relative carrier depth outside 0.7–1.4 and a further 5 had median ALT MAPQ below 50. Selecting the remaining five alleles would retain 161/162 correct-parent PASS spike-ins. Four of the 19 have another parental PASS within 150 bp. Nine have a parental PASS or REVIEW neighbor when both parents are considered, including eight with a same-parent neighbor. None of the five survivors has a parental neighbor under either definition. [19 alleles with depth, MAPQ and exact neighbors](context_audit/shortlist.tsv) · [Independent long-read counts](long_reads/README.md)
 
 The depth ceiling acts on usable fragments. The read-depth medians were 77.19 for HG003 and 76.58 for HG004. Across all candidate alleles, median usable fragment depths were 66 and 64, respectively. The 1.5× read-depth rule therefore allows up to 115 and 114 usable fragments, about 1.75× and 1.79× the corresponding candidate medians using the unrounded ceilings. With four ALT fragments and the benchmark overdispersion of 0.005, z ≥ 5 requires at least 46 usable fragments at the locus. A read-depth median of 35 permits depths 46–52 to pass both cuts. A median of 40 permits up to 60, at which only 4–7 ALT (6.7–11.7% observed VAF) meet these two allele-support requirements. Other PASS gates still apply.
 
-Six of the 21 retained alleles had another retained parental PASS within 150 bp, 18 lacked informative carrier phase and three fell in IGL. At default settings 325/1,366 parental PASS alleles had a neighbor within 150 bp. These are review signals. The design placed spike-ins at least 800 bp apart, so it cannot estimate sensitivity for true clustered transmissions. [Genomic context and phase counts](genome/followup_default/profile.json)
+With the 1.5× cap on candidate-fragment medians instead, 13/19 shortlisted alleles and 107/288 low-VAF spike-ins pass. The read-depth calibration retains 138/288. Both the depth ratio and MAPQ flags were assessed on this trio and the regional spike-ins were at least 800 bp apart. [Depth calibration and clustering audit](context_audit/README.md)
 
 ## Reproduce the measurements
 

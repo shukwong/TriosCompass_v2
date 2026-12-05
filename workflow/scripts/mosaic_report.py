@@ -4,8 +4,10 @@ from collections import Counter, deque
 import contextlib
 import csv
 import gzip
+import hashlib
 import io
 import json
+import math
 from pathlib import Path
 import tempfile
 from urllib.parse import quote
@@ -14,7 +16,21 @@ import pysam
 
 
 ROLES = ("child", "father", "mother")
-PARENTAL_CLASSES = {"paternal_mosaic", "maternal_mosaic"}
+PARENTAL_ROLES = {"paternal_mosaic": "father", "maternal_mosaic": "mother"}
+# NCBI Gene GRCh38 primary assembly intervals (1-based, inclusive).
+# SHA-256 is over the uppercase interval sequence without whitespace.
+GRCH38_IG = {
+    "2": ("IGK", 88857361, 90235368, 242193529,
+          "9d5d0d8d56269edba707114badae5d351f4165f325c4f9c87414c815bce2a572"),
+    "14": ("IGH", 105586437, 106879844, 107043718,
+           "495fa22ac9cf35069beea5c4878ec4437241e650de7dd0ea4d42df8ea925bb2c"),
+    "22": ("IGL", 22026076, 22922913, 50818468,
+           "ea80fbaa1d86a7238e63e200ad43b137887629c5e99b0ab99ea30b5176be617f"),
+}
+REL_DP_FIELDS = ("parent_rel_dp", "parent_to_child_dp", "parent_to_other_parent_dp")
+CI_FIELDS = ("parent_rel_dp_ci_low", "parent_rel_dp_ci_high")
+CONTEXT_FIELDS = ("parent_cluster", "parent_nearby", "ig_locus", *REL_DP_FIELDS, *CI_FIELDS,
+                  "parent_depth_outlier", "parent_low_alt_mapq")
 CLUSTER_BP = 150
 TIERS = {"PASS", "REVIEW", "REJECT"}
 UNRESOLVED_FILTERS = {
@@ -24,6 +40,8 @@ UNRESOLVED_FILTERS = {
 FORMAT = {
     "AD": ("R", "Integer", "Independent reference and alternate fragment counts"),
     "DP": (1, "Integer", "Total A/C/G/T fragment depth"),
+    "AMQ": (1, "Float", "Median mapping quality of usable alternate fragments"),
+    "RMQ": (1, "Float", "Median mapping quality of usable reference fragments"),
     "OD": (1, "Integer", "Fragments supporting a third allele"),
     "AF": (1, "Float", "Alternate fraction among usable fragments"),
     "CI": (2, "Float", "Lower and upper endpoints of fragment allele fraction interval"),
@@ -32,7 +50,22 @@ FORMAT = {
 }
 
 
-def create_header(reference, family, sample_ids):
+def verified_ig_loci(reference):
+    loci = {}
+    with pysam.FastaFile(str(reference)) as fasta:
+        for contig, length in zip(fasta.references, fasta.lengths):
+            expected = GRCH38_IG.get(contig.removeprefix("chr"))
+            if expected is None:
+                continue
+            name, start, end, expected_length, digest = expected
+            if length == expected_length:
+                sequence = fasta.fetch(contig, start - 1, end).upper().encode("ascii")
+                if hashlib.sha256(sequence).hexdigest() == digest:
+                    loci[contig] = (name, start, end)
+    return loci
+
+
+def create_header(reference, family, sample_ids, ig_loci=()):
     header = pysam.VariantHeader()
     header.add_meta("source", value="TriosCompass_mosaic_snv")
     header.add_meta("family", value=quote(family, safe="._-"))
@@ -50,6 +83,17 @@ def create_header(reference, family, sample_ids):
     header.info.add("M2FILTER", ".", "String", "Filter labels supplied by the input Mutect2 VCF when present; native discovery is unfiltered")
     header.info.add("PARENT_CLUSTER", 0, "Flag",
                     f"Another parental PASS allele in this family lies within {CLUSTER_BP} bp")
+    header.info.add("PARENT_NEARBY", 0, "Flag",
+                    f"Another parental PASS or REVIEW allele in this family lies within {CLUSTER_BP} bp")
+    header.info.add("PARENT_REL_DP", 3, "Float",
+                    "Carrier fragment DP divided by the mean of the two relatives, child, and opposite parent respectively")
+    header.info.add("PARENT_REL_DP_CI", 2, "Float",
+                    "Approximate 95% sampling interval for carrier to mean relative depth under independent Poisson counts")
+    header.info.add("PARENT_DEPTH_OUTLIER", 0, "Flag",
+                    "Carrier to mean relative fragment depth ratio below 0.7 or above 1.4")
+    header.info.add("PARENT_LOW_ALT_MAPQ", 0, "Flag", "Transmitting parent's median ALT fragment mapping quality below 50")
+    header.info.add("IG_LOCUS", 1, "String", "Overlapping sequence-verified GRCh38 immunoglobulin locus")
+    header.add_meta("verified_GRCh38_IG_loci", value=",".join(sorted(ig_loci)) or "none")
     for tag, fields in FORMAT.items():
         header.formats.add(tag, *fields)
     for sample in sample_ids:
@@ -58,7 +102,14 @@ def create_header(reference, family, sample_ids):
 
 
 def number(value):
-    return None if value in {"", ".", "NA", "nan"} else float(value)
+    return None if value in {None, "", ".", "NA", "nan"} else float(value)
+
+
+def median_mapq(row, role, allele):
+    value = number(row.get(f"{role}_{allele}_mapq"))
+    if value is None or value == 255 or int(row[f"{role}_{allele}"]) == 0:
+        return None
+    return value
 
 
 def write_variant(out, row, sample_ids):
@@ -67,8 +118,15 @@ def write_variant(out, row, sample_ids):
                          alleles=(row["ref"], row["alt"]))
     rec.filter.add(row["tier"])
     rec.info["CLASS"] = row["classification"]
-    if row.get("parent_cluster") in (1, "1"):
-        rec.info["PARENT_CLUSTER"] = True
+    for tag in ("PARENT_CLUSTER", "PARENT_NEARBY", "PARENT_DEPTH_OUTLIER", "PARENT_LOW_ALT_MAPQ"):
+        if row.get(tag.lower()) in (1, "1"):
+            rec.info[tag] = True
+    if row.get("ig_locus") not in (None, "", "."):
+        rec.info["IG_LOCUS"] = row["ig_locus"]
+    for tag, fields in (("PARENT_REL_DP", REL_DP_FIELDS), ("PARENT_REL_DP_CI", CI_FIELDS)):
+        values = tuple(number(row.get(field)) for field in fields)
+        if any(value is not None for value in values):
+            rec.info[tag] = values
     reasons = row["reason"].split(",")
     rec.info["REASON"] = reasons
     rec.info["SOURCE"] = row["sources"].split(",")
@@ -86,6 +144,10 @@ def write_variant(out, row, sample_ids):
         call["DP"] = int(row[role + "_dp"])
         call["AD"] = (int(row[role + "_ref"]), int(row[role + "_alt"]))
         call["OD"] = int(row[role + "_other"])
+        for allele, tag in (("alt", "AMQ"), ("ref", "RMQ")):
+            mq = median_mapq(row, role, allele)
+            if mq is not None:
+                call[tag] = mq
         if call["DP"] == 0:
             call["AF"] = None
             call["CI"] = (None, None)
@@ -128,23 +190,57 @@ def merge_callable(paths, dest, rank):
 def annotate_parent_clusters(rows):
     """Look ahead across shard boundaries to mark both members of each close pair."""
     pending = deque()
-    previous_parent = None
+    previous = {}
     for row in rows:
         chrom, pos = row["chrom"], int(row["pos"])
         while pending and (pending[0]["chrom"] != chrom or pos - int(pending[0]["pos"]) > CLUSTER_BP):
             yield pending.popleft()
-        row["parent_cluster"] = 0
-        if row["tier"] == "PASS" and row["classification"] in PARENTAL_CLASSES:
-            if (previous_parent is not None and previous_parent["chrom"] == chrom
-                    and pos - int(previous_parent["pos"]) <= CLUSTER_BP):
-                previous_parent["parent_cluster"] = row["parent_cluster"] = 1
-            previous_parent = row
+        row["parent_cluster"] = row["parent_nearby"] = 0
+        if row["classification"] in PARENTAL_ROLES and row["tier"] in {"PASS", "REVIEW"}:
+            flags = ("parent_nearby", "parent_cluster") if row["tier"] == "PASS" else ("parent_nearby",)
+            for flag in flags:
+                last = previous.get(flag)
+                if last is not None and last["chrom"] == chrom and pos - int(last["pos"]) <= CLUSTER_BP:
+                    last[flag] = row[flag] = 1
+                previous[flag] = row
             pending.append(row)
         elif pending:
             pending.append(row)
         else:
             yield row
     yield from pending
+
+
+def annotate_context(row, ig_loci):
+    """Add evidence for manual review, retaining the classifier's tier and reasons."""
+    locus = ig_loci.get(row["chrom"])
+    row["ig_locus"] = locus[0] if locus and locus[1] <= int(row["pos"]) <= locus[2] else "."
+    role = PARENTAL_ROLES.get(row["classification"])
+    if role is None:
+        return
+    depth = int(row[f"{role}_dp"])
+    child = int(row["child_dp"])
+    other = int(row["mother_dp" if role == "father" else "father_dp"])
+    relatives = child + other
+    if child:
+        row["parent_to_child_dp"] = depth / child
+    if other:
+        row["parent_to_other_parent_dp"] = depth / other
+    if relatives:
+        ratio = 2 * depth / relatives
+        row["parent_rel_dp"] = ratio
+        row["parent_depth_outlier"] = int(ratio < 0.7 or ratio > 1.4)
+        # Condition on total fragment count and transform a Wilson interval for
+        # carrier share p into an interval for carrier/relative-mean = 2p/(1-p).
+        total = depth + relatives
+        z = 1.96
+        midpoint = (depth + z*z / 2) / (total + z*z)
+        half = z * math.sqrt(depth * relatives / total + z*z / 4) / (total + z*z)
+        for field, p in zip(CI_FIELDS, (max(0, midpoint - half), midpoint + half)):
+            row[field] = 2 * p / (1 - p)
+    mq = median_mapq(row, role, "alt")
+    if mq is not None:
+        row["parent_low_alt_mapq"] = int(mq < 50)
 
 
 def median_depth(frequencies, total):
@@ -163,7 +259,8 @@ def gather(args, prefix):
     sample_ids = (args.child_id, args.father_id, args.mother_id)
     if len(set(sample_ids)) != 3:
         raise ValueError("Mosaic reporting requires three distinct sample IDs")
-    header = create_header(args.reference, args.family, sample_ids)
+    ig_loci = verified_ig_loci(args.reference)
+    header = create_header(args.reference, args.family, sample_ids, [loc[0] for loc in ig_loci.values()])
     rank = {name: i for i, name in enumerate(header.contigs)}
     counts = Counter()
     parent_depths = {"father": Counter(), "mother": Counter()}
@@ -188,6 +285,8 @@ def gather(args, prefix):
                         raise ValueError(f"Duplicate allele or invalid tier in {path}: {site} {allele}")
                     at_site.add(allele)
                     prev = site
+                    for field in prior_context:
+                        del row[field]
                     yield row
 
     first = args.shards[0]
@@ -196,17 +295,21 @@ def gather(args, prefix):
         columns = csv.DictReader(stream, delimiter="\t").fieldnames
     if not columns or not {"chrom", "pos", "ref", "alt", "tier", "classification"} <= set(columns):
         raise ValueError(f"Invalid mosaic evidence header in {first}")
-    clustered = 0
+    prior_context = set(columns).intersection(CONTEXT_FIELDS)
+    clustered = nearby_pass = 0
     with contextlib.ExitStack() as stack:
         vcf = stack.enter_context(pysam.VariantFile(str(prefix) + ".vcf.gz", "wz", header=header))
         compressed = pysam.BGZFile(str(prefix) + ".evidence.tsv.gz", "wb")
         table = stack.enter_context(io.TextIOWrapper(compressed, encoding="utf-8", newline=""))
-        fields = columns if "parent_cluster" in columns else [*columns, "parent_cluster"]
-        writer = csv.DictWriter(table, fields, delimiter="\t", lineterminator="\n")
+        fields = columns + [field for field in CONTEXT_FIELDS if field not in columns]
+        writer = csv.DictWriter(table, fields, delimiter="\t", lineterminator="\n", restval=".")
         writer.writeheader()
         for row in annotate_parent_clusters(ordered_rows()):
+            annotate_context(row, ig_loci)
             writer.writerow(row)
             clustered += row["parent_cluster"]
+            if row["tier"] == "PASS":
+                nearby_pass += row["parent_nearby"]
             for role, depths in parent_depths.items():
                 depths[int(row[role + "_dp"])] += 1
             counts[row["tier"], row["classification"]] += 1
@@ -216,7 +319,8 @@ def gather(args, prefix):
     totals = {
         "family": args.family, "roles": dict(zip(ROLES, sample_ids)), "reference": str(args.reference),
         "n_shards": len(args.shards), "total_evidence": sum(counts.values()),
-        "clustered_parental_pass": clustered,
+        "clustered_parental_pass": clustered, "parental_pass_near_pass_or_review": nearby_pass,
+        "verified_grch38_ig_loci": sorted(loc[0] for loc in ig_loci.values()),
         "counts": [{"tier": k[0], "classification": k[1], "count": n}
                    for k, n in sorted(counts.items())],
     }
