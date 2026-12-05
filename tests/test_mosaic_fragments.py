@@ -33,6 +33,8 @@ class FragmentEvidenceTests(unittest.TestCase):
                 for sid, (gt, ad) in zip(ids, genotypes):
                     row.samples[sid]["GT"] = gt
                     row.samples[sid]["AD"] = ad
+                    if name != "M2":
+                        row.samples[sid]["GQ"] = 30
                 out.write(row)
         pysam.tabix_index(str(path), preset="vcf", force=True)
         return path

@@ -1,0 +1,4 @@
+sample	allele_windows	primary_overlaps	mapq_0_29	mapq_30_254	mapq_255
+HG002_NA24385_son	391	298587	222938	75649	0
+HG003_NA24149_father	391	339799	247032	92767	0
+HG004_NA24143_mother	391	305720	225142	80578	0

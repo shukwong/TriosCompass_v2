@@ -1,0 +1,62 @@
+{
+  "classifier_sha256": "7e5828d4c3281e7273ddd9ed9605f9ee5fc2ac827458775f28288f23434d9369",
+  "reporter_sha256": "e1fd4c9ff3c0a3a4f83ebd6753c5079181cc4cef1df2226fc0b423068d4988e1",
+  "classifier_overrides": [
+    "--min-parent-balance-z",
+    "5",
+    "--max-parent-depth-ratio",
+    "1.5",
+    "--parent-depth-table",
+    "trio_qc.tsv",
+    "--parent-relative-depth-mode",
+    "pairwise",
+    "--min-parent-alt-mapq",
+    "50",
+    "--trio-depth-table",
+    "trio_qc.tsv"
+  ],
+  "sample_ids": {
+    "child": "HG002_NA24385_son",
+    "father": "HG003_NA24149_father",
+    "mother": "HG004_NA24143_mother"
+  },
+  "reference": "Homo_sapiens_assembly38.fasta",
+  "reference_sha256": "93157a161863464c9435062fd67c173fdaf99cb8b32f1455018361387ffa5564",
+  "reference_fai_sha256": "edefd93c489dc1baefad312f40388089f8db5cf6dcc3ba0955669ead274e8b6b",
+  "input_sha256": {
+    "blocks.bed": "1ee7ac5651a110be1ae091099bbb71c5777cd11b4b1e10a6a55128887196eae4",
+    "truth.tsv": "221b5a8f3df4485bff49fc51bc1d3b889482b0314f90aaac4c8dbaf5685fb3e5",
+    "child.bam": "2846197e0541e26a8e7309cbcd744f970cebe9ab7c74832a7bd18a10aefd74f2",
+    "child.bam.bai": "5f991d9ff28e621083f6ad015d03ba5b86bd233c7bb86f1a9ef6a433fd5dd4bb",
+    "father.bam": "95ec050b2ffa05f28c554044f9a6155f9133e2b8832818ce1633b70d488dd400",
+    "father.bam.bai": "c5e5a38c7478fb22ca55b444f9b74cd161ae8c6d7333196141e6a83287ae2b2f",
+    "mother.bam": "ae8f9557ace034b5ebd3d866cc310cd8ee9287df190a050df2acae84be696df5",
+    "mother.bam.bai": "d7e11ff1df747d6bad45ca7b27d98af9fdc70e4fbe8c000cb08f8f4587cc5c8c",
+    "family.dv.vcf.gz": "e6b246f255e0b706677dc8c2c6db8c180bc2820a16b5c5de60e946cb6a725cb2",
+    "family.dv.vcf.gz.tbi": "c406649be505076346b32945b5bc90c6d331bedd4d1f8b1c59aff107bc135729",
+    "family.hc.vcf.gz": "63e6bbad8411f10c9194a0f7751c18c9844c13d8c41d9b45e3c5e4e1ed12f361",
+    "family.hc.vcf.gz.tbi": "8ca270b35c5cf2ea402e6429bfad0601e5f8f441e37667360202d00451b95ace",
+    "child.mutect.vcf.gz": "537252295a8ef4693538b94a0545519283bc97751aa171c2a78d9b83ba16dc8c",
+    "child.mutect.vcf.gz.tbi": "519085a55ae3601d2f9ac68230165b650a02ac4cc385c417404a00757d22ab12",
+    "trio_qc.tsv": "b36508e1c75f70d5ba9687e828b5088ada70ef8f815c66300fda5d3ef9ac7774"
+  },
+  "regions_bed": [
+    "chr1\t35000000\t35750000",
+    "chr2\t35000000\t35750000",
+    "chr3\t66000000\t66750000",
+    "chr5\t65000000\t65750000",
+    "chr7\t45000000\t45750000",
+    "chr10\t85000000\t85750000",
+    "chr14\t65000000\t65750000",
+    "chr20\t35000000\t35750000"
+  ],
+  "python": "3.9.15",
+  "pysam": "0.21.0",
+  "output_sha256": {
+    "GIAB.vcf.gz": "cf6c2b227240ad7643b62ea4a5903ae85c739df0e034a4a5489321e3069e3741",
+    "GIAB.vcf.gz.tbi": "05abbbd65ebcae0b371c5609d7f83affac269de523b3be512e972a005dd32435",
+    "GIAB.evidence.tsv.gz": "16b9731b927bb26f41aba02d453ae4880ddf716050d9785c6c89cad29e5cdcf0",
+    "GIAB.summary.json": "95cc69738830b44da4bb1acee13d151edf040b49c5ce8a92fba1f55e8e7ca0d6",
+    "GIAB.parent_fragment_depth.tsv": "442be22cc77928c6d3be4e150de64cd2ed878b58979eeee4906da59eab4acab1"
+  }
+}

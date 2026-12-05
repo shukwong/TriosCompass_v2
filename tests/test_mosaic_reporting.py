@@ -82,6 +82,21 @@ class MosaicReportingTests(unittest.TestCase):
                 calibration = list(csv.reader(stream, delimiter="\t"))
             self.assertEqual(calibration[1:], [["dad", "23.0", "7"], ["mom", "25.0", "7"]])
 
+            # A partial autosomal QC table can arise in regional workflows.
+            depth_table = Path(tmp) / "partial.tsv"
+            depth_table.write_text("sample\tautosomal_median_depth\nkid\tNA\ndad\t30\nmom\t30\n")
+            args.trio_depth_table = depth_table
+            with self.assertLogs(level="WARNING") as logs:
+                report.gather(args, prefix)
+            self.assertTrue(any("Normalized parental site depth unavailable" in msg for msg in logs.output))
+            summary = json.loads(prefix.with_suffix(".summary.json").read_text())
+            self.assertIsNone(summary["trio_autosomal_median_depth"])
+            self.assertIn("kid", summary["trio_depth_unavailable_reason"])
+            with pysam.VariantFile(str(prefix) + ".vcf.gz") as vcf:
+                call = next(vcf)
+                self.assertNotIn("PARENT_NORM_DP", call.info)
+                self.assertIn("PARENT_REL_DP", call.info)
+
     def test_depth_boundaries_and_missing_measurements(self):
         import mosaic_report as report
 
@@ -108,6 +123,33 @@ class MosaicReportingTests(unittest.TestCase):
         self.assertEqual(annotate(8, 8, 8, mq=0)["parent_low_alt_mapq"], 1)
         self.assertNotIn("parent_low_alt_mapq", annotate(8, 8, 8, mq=255))
 
+    def test_normalized_depth_interval_and_missing_calibration(self):
+        import mosaic_report as report
+
+        original = dict(classification="maternal_mosaic", chrom="chr1", pos=100, mother_dp=30,
+                        child_dp=60, father_dp=30, mother_alt=5, mother_alt_mapq=255)
+        row = original.copy()
+        report.annotate_context(row, {})
+        self.assertNotIn("parent_norm_dp", row)
+        self.assertLess(row["parent_rel_dp"], 0.7)
+        self.assertEqual(row["parent_alt_mapq_unavailable"], 1)
+        report.annotate_context(row, {}, (60, 30, 30))
+        self.assertEqual(tuple(row[name] for name in report.NORM_DP_FIELDS), (1, 1, 1))
+        self.assertEqual(row["parent_norm_depth_outlier"], 0)
+        # Weighted relatives have effective count 80 and odds scale 80/30.
+        expected = report.mean_ratio_interval(30, 80, 80 / 30)
+        for name, endpoint in zip(report.NORM_CI_FIELDS, expected):
+            self.assertAlmostEqual(row[name], endpoint)
+        report.annotate_context(row, {}, (30, 30, 30))
+        for name, raw in zip(report.NORM_CI_FIELDS, report.CI_FIELDS):
+            self.assertAlmostEqual(row[name], row[raw])
+        self.assertEqual(row["parent_norm_depth_outlier"], 1)
+        for carrier in (21, 42):
+            boundary = dict(original, mother_dp=carrier)
+            report.annotate_context(boundary, {}, (60, 30, 30))
+            self.assertEqual(boundary["parent_norm_depth_outlier"], 0)
+            self.assertEqual(boundary["parent_norm_pair_outlier"], 0)
+
     def test_only_verified_grch38_loci_are_annotated(self):
         import pysam
         import mosaic_report as report
@@ -122,11 +164,18 @@ class MosaicReportingTests(unittest.TestCase):
                 fasta = Path(tmp) / f"ref{i}.fa"
                 fasta.write_text(f">{contig}\n{sequence}\n")
                 pysam.faidx(str(fasta))
-                loci = report.verified_ig_loci(fasta)
+                status = {}
+                with self.assertLogs(level="WARNING") as logs:
+                    loci = report.verified_ig_loci(fasta, status)
+                state = next(iter(status["IGL"].values()))
+                self.assertEqual(state, ("verified", "verified", "sequence_mismatch", "length_mismatch", "contig_missing")[i])
+                if not matches:
+                    self.assertTrue(any("IGL" in line and state in line for line in logs.output))
                 self.assertEqual(bool(loci), matches)
                 for pos in (1, 2, 5, 6):
                     row = dict(chrom=contig, pos=pos, classification="child_mosaic")
                     report.annotate_context(row, loci)
+                    self.assertEqual(row["ig_locus_unverified"], int(i in (2, 3) and 2 <= pos <= 5))
                     self.assertEqual(row["ig_locus"], "IGL" if matches and 2 <= pos <= 5 else ".")
 
     def test_review_filters_and_allele_measurements(self):

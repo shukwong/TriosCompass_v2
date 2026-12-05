@@ -79,6 +79,9 @@ mosaic:
   require_parent_phase: false
   max_parent_depth_ratio: null
   min_parent_balance_z: null
+  parent_relative_depth_mode: "off"
+  min_parent_alt_mapq: null
+  trio_depth_table: null
 phasing:
   enable: false
   window_size: 10000

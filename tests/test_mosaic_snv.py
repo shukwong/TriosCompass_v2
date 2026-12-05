@@ -79,6 +79,23 @@ class MosaicTests(unittest.TestCase):
         self.assertEqual(mosaic.classify([child, clear, mom]),
                          ("maternal_mosaic", "REVIEW", "child_single_strand,child_read_context"))
 
+    def test_normalized_depth_and_alt_mapq_gate(self):
+        child, father, mother = measures(60, 30), measures(30, 0), measures(30, 5)
+        trio = (child, father, mother)
+        for mode in ("mean", "pairwise"):
+            call = mosaic.classify(trio, parent_relative_depth_mode=mode, trio_depth_medians=(60, 30, 30))
+            self.assertEqual(call, ("maternal_mosaic", "PASS", "passed"))
+        for mode in ("mean", "pairwise"):
+            call = mosaic.classify(trio, parent_relative_depth_mode=mode, trio_depth_medians=(30, 30, 30))
+            self.assertEqual(call, ("maternal_mosaic", "REVIEW", f"parent_normalized_{mode}_depth_outlier"))
+        for mq, reason in [(49, "parent_alt_mapq_below_minimum"), (".", "parent_alt_mapq_unavailable"),
+                           (255, "parent_alt_mapq_unavailable"), (50, "passed")]:
+            mother["alt_mapq"] = mq
+            call = mosaic.classify(trio, min_parent_alt_mapq=50)
+            self.assertEqual(call, ("maternal_mosaic", "PASS" if mq == 50 else "REVIEW", reason))
+        with self.assertRaisesRegex(ValueError, "coverage medians"):
+            mosaic.classify(trio, parent_relative_depth_mode="mean")
+
     def test_measured_parent_depth_limits(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "coverage.tsv"

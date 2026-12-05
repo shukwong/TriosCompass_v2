@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 import json
+from math import comb
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -16,7 +17,8 @@ SAMPLE_NAMES = {
     'HG004': {'HG004', 'NA24143', 'GM24143'},
 }
 FIELDS = ['ref_reads', 'alt_reads', 'other_reads', 'dp', 'alt_forward', 'alt_reverse',
-          'alt_hp1', 'alt_hp2', 'high_bq_low_mapq_ref', 'high_bq_low_mapq_alt',
+          'ref_hp1', 'ref_hp2', 'ref_untagged', 'alt_hp1', 'alt_hp2', 'alt_untagged',
+          'high_bq_low_mapq_ref', 'high_bq_low_mapq_alt',
           'relaxed_ref', 'relaxed_alt', 'del_or_skip', 'unusable_or_conflict']
 
 
@@ -61,14 +63,58 @@ def counts(sites, sources, observations):
         group[allele + '_reads'] += 1
         if allele == 'alt':
             group['alt_forward' if row['strand'] == '+' else 'alt_reverse'] += 1
-            if row['haplotype'] in ('1', '2'):
-                group['alt_hp' + row['haplotype']] += 1
+        if allele in ('ref', 'alt'):
+            hp = row['haplotype']
+            group[allele + ('_hp' + hp if hp in ('1', '2') else '_untagged')] += 1
     table = io.StringIO()
     writer = csv.writer(table, delimiter='\t', lineterminator='\n')
     writer.writerow(['dataset', 'sample', 'group', 'chrom', 'pos', 'ref', 'alt', 'carrier', *FIELDS])
     for (dataset, sample, chrom, pos), (site, group) in groups.items():
         writer.writerow([dataset, sample, site['group'], chrom, pos, site['ref'], site['alt'],
                          site['carrier'], *(group[f] for f in FIELDS)])
+    return table.getvalue()
+
+
+def fisher_exact(a, b, c, d):
+    """Two-sided Fisher exact probability conditional on the observed margins."""
+    parent, child, alt = a + b, c + d, a + c
+    observed = comb(parent, a) * comb(child, c)
+    weights = (comb(parent, x) * comb(child, alt - x)
+               for x in range(max(0, alt - child), min(parent, alt) + 1))
+    return sum(w for w in weights if w <= observed) / comb(parent + child, alt)
+
+
+def compare_haplotypes(count_table):
+    """Compare ALT-bearing haplotypes; select tags independently within sample and dataset."""
+    rows = list(csv.DictReader(io.StringIO(count_table), delimiter='\t'))
+    by_key = {(r['dataset'], r['sample'], r['chrom'], r['pos']): r for r in rows}
+    table = io.StringIO()
+    writer = csv.writer(table, delimiter='\t', lineterminator='\n')
+    fields = ['hp', 'alt', 'ref', 'other_hp_alt', 'other_hp_ref']
+    writer.writerow(['chrom', 'pos', 'carrier', 'dataset',
+                     *('carrier_' + f for f in fields), *('child_' + f for f in fields),
+                     'fisher_two_sided_p'])
+    for r in rows:
+        if r['sample'] != r['carrier'] or r['group'] != 'depth_mapq_survivor':
+            continue
+        child = by_key[r['dataset'], 'HG002', r['chrom'], r['pos']]
+        if not any(int(s['ref_hp1']) + int(s['ref_hp2']) for s in (r, child)):
+            continue
+        sample_counts = []
+        for sample in (r, child):
+            alt = [int(sample['alt_hp1']), int(sample['alt_hp2'])]
+            ref = [int(sample['ref_hp1']), int(sample['ref_hp2'])]
+            if alt[0] == alt[1]:
+                sample_counts.append(['.'] * len(fields))
+            else:
+                h = int(alt[1] > alt[0])
+                sample_counts.append([h + 1, alt[h], ref[h], alt[1 - h], ref[1 - h]])
+        carrier_counts, child_counts = sample_counts
+        p = '.'
+        if carrier_counts[0] != '.' and child_counts[0] != '.':
+            p = format(fisher_exact(*carrier_counts[1:3], *child_counts[1:3]), '.8g')
+        writer.writerow([r['chrom'], r['pos'], r['carrier'], r['dataset'],
+                         *carrier_counts, *child_counts, p])
     return table.getvalue()
 
 
@@ -132,9 +178,11 @@ def collect(bam_dir, reference, target, sites, sources):
     writer.writeheader()
     writer.writerows(rows)
     (target / 'observations.tsv.gz').write_bytes(gzip.compress(data.getvalue().encode(), mtime=0))
-    (target / 'counts.tsv').write_text(counts(sites, sources, rows))
+    count_table = counts(sites, sources, rows)
+    (target / 'counts.tsv').write_text(count_table)
+    (target / 'haplotype_comparison.tsv').write_text(compare_haplotypes(count_table))
     manifest = dict(alignments=paths, pysam=pysam.__version__,
-                    sha256={n:sha(target / n) for n in ('observations.tsv.gz', 'counts.tsv')},
+                    sha256={n:sha(target / n) for n in ('observations.tsv.gz', 'counts.tsv', 'haplotype_comparison.tsv')},
                     inputs={n:sha(HERE / n) for n in ('sites.tsv', 'sources.tsv')})
     (target / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
@@ -164,6 +212,8 @@ def main():
             result = counts(sites, sources, csv.DictReader(stream, delimiter='\t'))
         if result != (args.output / 'counts.tsv').read_text():
             raise ValueError('Long-read counts differ from the deposited per-molecule observations')
+        if compare_haplotypes(result) != (args.output / 'haplotype_comparison.tsv').read_text():
+            raise ValueError('Carrier/child haplotype comparisons differ from molecule counts')
         rows = csv.DictReader(io.StringIO(result), delimiter='\t')
         alt = {(r['chrom'], r['pos'], r['dataset'], r['sample']): int(r['alt_reads']) for r in rows}
         datasets = {s['dataset'] for s in sources}

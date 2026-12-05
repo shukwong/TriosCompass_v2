@@ -67,7 +67,8 @@
   "pysam": "0.21.0",
   "sha256": {
     "observations.tsv.gz": "b879bfd9ef4b6a17de13baf6daec59a24985324a0effce2128977610ec4bfa70",
-    "counts.tsv": "98b849fd0f49d7380e99e31d103fcb0c24f28a5ccc35aeb6590629ee2e612333"
+    "counts.tsv": "a7fdd46b4c4ed1250437571879e48558a945ff0e7ee2c2e016cbc9c04de2d4e8",
+    "haplotype_comparison.tsv": "be7d4f20133818ae61babf608f1772359994b63650f7f39887f8f1d5a6e2fb2d"
   },
   "inputs": {
     "sites.tsv": "d59e4a1793f20d716df19994f6d6afb27cd6f9c94377a09f2c01dbc800a427ec",

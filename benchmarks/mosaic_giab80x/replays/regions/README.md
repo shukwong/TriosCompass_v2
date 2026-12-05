@@ -1,6 +1,8 @@
 # Eight-region parental spike-in replays
 
-These runs used the same eight GRCh38 blocks, three edited sample BAMs, upstream VCFs and 600 truth labels. The full candidate evidence from each block was concatenated in BED order. Each gzip file has a header and one row per remeasured allele. The raw data let a reader distinguish a designed control, a transmission missed during nomination, and a call elsewhere in the 6 Mb. [Common design and labels](../../parental/truth.tsv) · [Input generation](../../rebenchmark/SPIKES.md)
+The one-caller GQ replay restored 18 of 19 lost carrier markers and all eight broad PASS calls lost at 35% target VAF. Broad PASS reached 279/480 simulated transmissions. The parental z ≥ 5 profile reached 162/480, with 161 retained by the normalized mean-depth and ALT MAPQ gate or 153 by its pairwise counterpart. [Marker remeasurement](../marker_gq_support/README.md) · [By-parent, by-VAF gate comparison](../coverage_gates/README.md)
+
+The historical runs below used the same eight GRCh38 blocks, three edited sample BAMs, upstream VCFs and 600 truth labels. The full candidate evidence from each block was concatenated in BED order. Each gzip file has a header and one row per remeasured allele. The raw data let a reader distinguish a designed control, a transmission missed during nomination, and a call elsewhere in the 6 Mb. [Common design and labels](../../parental/truth.tsv) · [Input generation](../../rebenchmark/SPIKES.md)
 
 | Classifier and settings | Candidates | Correct parent PASS / 480 | Correct parent PASS or REVIEW / 480 | Parental PASS / REVIEW outside design |
 |---|---:|---:|---:|---:|
@@ -47,7 +49,7 @@ python3 replays/profile.py --label followup_regional \
     --output /tmp/giab-regional-profile.json
 ```
 
-## Direct BAM replay after the marker-vote correction
+## Direct BAM replay with the all-caller GQ requirement (`6a171b8`)
 
 The revised caller requires each available diploid SNV call at a marker to support the same balanced heterozygote. A called overlapping indel or other competing allele vetoes that marker for the carrier. We remeasured all eight regions from the edited BAMs twice. Both runs kept the default child settings. The second added parental z ≥ 5 and a depth ceiling of 1.5 times the [parental coverage-QC reference](parent_qc_depth.tsv), with no requirement for partial phase.
 
@@ -63,7 +65,7 @@ Each cell gives correct-parent PASS out of 48 per parent. At 2–10% target VAF 
 
 At default thresholds the same 1,075 alleles were nominated as in `2610686`. At 70 alleles at least one trio member's selected marker changed, and 34 had a change in reported phase. Eight designed 35% transmissions moved from PASS to REVIEW (six maternal, two paternal), and two off-design alleles moved from inherited REJECT to paternal REVIEW. This measures the effect of the marker correction across these 6 Mb. The genome-wide projections above use the archived `2610686` evidence. [Default regional evidence](marker_veto_default/evidence.tsv.gz) · [z ≥ 5 regional evidence](marker_veto_z5/evidence.tsv.gz)
 
-To repeat both BAM runs, start in `benchmarks/mosaic_giab80x` with Python and pysam. Set `SPIKE_RUN` to a completed [GIAB spike-in input preparation](../../rebenchmark/SPIKES.md), `REFERENCE_FASTA` to its indexed GRCh38 FASTA and `RESULTS` to a new output location. The runner reads the 600 truth labels in the scoring step, after classifying the eight full intervals. Each manifest records the BAM, VCF, index, reference, script and output checksums. [Default manifest](marker_veto_default/manifest.json) · [z ≥ 5 manifest](marker_veto_z5/manifest.json)
+To repeat the two historical BAM runs, use the `6a171b8` checkout. Start in `benchmarks/mosaic_giab80x` with Python and pysam. Set `SPIKE_RUN` to a completed [GIAB spike-in input preparation](../../rebenchmark/SPIKES.md), `REFERENCE_FASTA` to its indexed GRCh38 FASTA and `RESULTS` to a new output location. The runner reads the 600 truth labels in the scoring step, after classifying the eight full intervals. Each manifest records the BAM, VCF, index, reference, script and output checksums. [Default manifest](marker_veto_default/manifest.json) · [z ≥ 5 manifest](marker_veto_z5/manifest.json)
 
 ```bash
 for profile in default z5; do

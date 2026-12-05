@@ -21,7 +21,8 @@ class MosaicWorkflowTests(unittest.TestCase):
 
     def test_native_dag_and_padded_mutect(self):
         self.config["mosaic"] = {"enable": True, "shard_bp": 600, "require_parent_phase": True,
-                                 "min_parent_balance_z": 3, "max_parent_depth_ratio": 1.5}
+                                 "min_parent_balance_z": 3, "max_parent_depth_ratio": 1.5,
+                                 "parent_relative_depth_mode": "mean", "min_parent_alt_mapq": 50}
         _, out = self.dryrun(targets=("mosaic_all",))
         for rule in ("mosaic_discover_child", "mosaic_callable", "mosaic_classify",
                      "mosaic_family", "parental_sex_gate", "gatk_genotype_gvcf_pb", "glnexus_dv"):
@@ -33,6 +34,9 @@ class MosaicWorkflowTests(unittest.TestCase):
         self.assertIn("--min-parent-balance-z 3", out)
         self.assertIn("--max-parent-depth-ratio 1.5", out)
         self.assertIn("--parent-depth-table output/chromosome_coverage/sex_checks.tsv", out)
+        self.assertIn("--trio-depth-table output/chromosome_coverage/sex_checks.tsv", out)
+        self.assertIn("--parent-relative-depth-mode mean", out)
+        self.assertIn("--min-parent-alt-mapq 50", out)
         self.assertNotIn("rule dnm_vcf_summary:", out)
 
     @unittest.skipUnless(importlib.util.find_spec("pysam") and shutil.which("samtools"),
@@ -44,21 +48,40 @@ class MosaicWorkflowTests(unittest.TestCase):
             header = {"HD": {"VN": "1.6", "SO": "coordinate"}, "SQ": [{"SN": "chr1", "LN": 1000}],
                       "RG": [{"ID": sample, "SM": sample}]}
             with pysam.AlignmentFile(str(path), "wb", header=header) as bam:
-                for i in range(60):
+                # An additional maternal ALT read with unavailable MAPQ does not count.
+                for i in range(61 if sample == "mom" else 60):
                     read = pysam.AlignedSegment(bam.header)
                     read.query_name = f"{sample}{i}"
                     read.reference_id = 0
                     read.reference_start = 450
-                    read.mapping_quality = 60
+                    read.mapping_quality = 49 if sample == "mom" and i < 8 else 60
+                    if i == 60:
+                        read.mapping_quality = 255
                     read.flag = 0 if i % 2 == 0 else 16
                     read.cigarstring = "100M"
                     seq = list("A" * 100)
                     if sample == "kid" and i < 8:
                         seq[50] = "C"
+                    if (sample == "kid" and i < 30) or (sample == "mom" and (i < 8 or i == 60)):
+                        seq[60] = "G"
                     read.query_sequence = "".join(seq)
                     read.query_qualities = pysam.qualitystring_to_array("I" * 100)
                     read.set_tag("RG", sample)
                     bam.write(read)
+                # Each disjoint block would reach trio depth 20 if MAPQ 255
+                # counted. Vary the affected sample to check all three inputs.
+                for start, affected in ((700, "kid"), (750, "dad"), (800, "mom")):
+                    for i in range(20):
+                        read = pysam.AlignedSegment(bam.header)
+                        read.query_name = f"{sample}_mask_{start}_{i}"
+                        read.reference_id = 0
+                        read.reference_start = start
+                        read.mapping_quality = 255 if sample == affected else 60
+                        read.cigarstring = "10M"
+                        read.query_sequence = "A" * 10
+                        read.query_qualities = pysam.qualitystring_to_array("I" * 10)
+                        read.set_tag("RG", sample)
+                        bam.write(read)
             pysam.index(str(path))
         def candidates(name, samples, emit):
             path = self.work / (name + ".vcf.gz")
@@ -74,6 +97,10 @@ class MosaicWorkflowTests(unittest.TestCase):
                     rec.samples["kid"]["GT"] = (0, 1)
                     rec.samples["kid"]["AD"] = (52, 8)
                     output.write(rec)
+                    rec = output.new_record(contig="chr1", start=510, alleles=("A", "G"))
+                    rec.samples["kid"]["GT"] = (0, 1)
+                    rec.samples["kid"]["AD"] = (30, 30)
+                    output.write(rec)
             pysam.tabix_index(str(path), preset="vcf", force=True)
             return str(path)
         self.config["mosaic"] = {
@@ -83,8 +110,11 @@ class MosaicWorkflowTests(unittest.TestCase):
         }
         table = self.work / "parent coverage.tsv"
         table.write_text("sample\tautosomal_median_depth\ndad\t70\nmom\t80\n")
+        trio_table = self.work / "trio coverage.tsv"
+        trio_table.write_text("sample\tautosomal_median_depth\nmom\t60\ndad\t60\nkid\t120\n")
         self.config["mosaic"].update(min_child_alt=9, max_parental_alt=0, max_parent_depth_ratio=1.5,
-                                     parent_depth_table=str(table))
+                                     parent_depth_table=str(table), trio_depth_table=str(trio_table),
+                                     parent_relative_depth_mode="pairwise", min_parent_alt_mapq=50)
         self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
         self.config["containers"] = {}
         config = self.work / "smoke.yml"
@@ -98,17 +128,36 @@ class MosaicWorkflowTests(unittest.TestCase):
         summary = json.loads(prefix.with_suffix(".summary.json").read_text())
         self.assertEqual(summary["n_shards"], 2)
         self.assertEqual(summary["coverage_callable_bp"], 100)
-        self.assertEqual(summary["total_evidence"], 1)
+        self.assertEqual(summary["total_evidence"], 2)
+        self.assertEqual(summary["trio_autosomal_median_depth"], {"kid": 120, "dad": 60, "mom": 60})
+        self.assertEqual(summary["parent_context_review_reasons"],
+                         {"parent_normalized_pairwise_depth_outlier": 1, "parent_alt_mapq_below_minimum": 1})
         self.assertEqual(summary["configuration"]["min_child_alt"], 9)
         self.assertEqual(summary["configuration"]["max_parental_alt"], 0)
         self.assertEqual(summary["configuration"]["parent_depth_table"], str(table))
+        shard_masks = self.work / "output/mosaic/depth/FAM1"
+        self.assertEqual((shard_masks / "chr1.1.500.bed").read_text(), "chr1\t450\t500\n")
+        self.assertEqual((shard_masks / "chr1.501.1000.bed").read_text(), "chr1\t500\t550\n")
         with gzip.open(str(prefix) + ".callable.bed.gz", "rt") as infile:
             self.assertEqual(infile.read(), "chr1\t450\t550\n")
         with gzip.open(str(prefix) + ".evidence.tsv.gz", "rt") as infile:
-            row, = csv.DictReader(infile, delimiter="\t")
+            row, maternal = csv.DictReader(infile, delimiter="\t")
         self.assertEqual((row["child_alt"], row["classification"]), ("8", "child_mosaic"))
         self.assertEqual(row["child_marker_pos"], ".")
         with pysam.VariantFile(str(prefix) + ".vcf.gz") as vcf:
+            parent, = vcf.fetch("chr1", 510, 511)
+            self.assertEqual(parent.info["CLASS"], "maternal_mosaic")
+            self.assertEqual(list(parent.filter), ["REVIEW"])
+            self.assertEqual(set(parent.info["REASON"]),
+                             {"parent_normalized_pairwise_depth_outlier", "parent_alt_mapq_below_minimum"})
+            self.assertAlmostEqual(parent.info["PARENT_NORM_DP"][0], 4/3, places=5)
+            self.assertEqual(parent.info["PARENT_NORM_DP"][1:], (2., 1.))
+            self.assertTrue(parent.info["PARENT_NORM_PAIR_OUTLIER"])
+            self.assertFalse(parent.info.get("PARENT_NORM_DEPTH_OUTLIER"))
+            self.assertTrue(parent.info["PARENT_LOW_ALT_MAPQ"])
+            self.assertEqual(parent.samples["mom"]["AMQ"], 49)
+            self.assertEqual(parent.samples["mom"]["AD"], (52, 8))
+            self.assertEqual(maternal["parent_norm_pair_outlier"], "1")
             row, = vcf.fetch("chr1", 500, 501)
             self.assertEqual(row.samples["kid"]["AD"], (52, 8))
             self.assertEqual(row.info["CLASS"], "child_mosaic")

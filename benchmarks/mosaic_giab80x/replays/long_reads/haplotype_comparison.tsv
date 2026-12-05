@@ -1,0 +1,16 @@
+chrom	pos	carrier	dataset	carrier_hp	carrier_alt	carrier_ref	carrier_other_hp_alt	carrier_other_hp_ref	child_hp	child_alt	child_ref	child_other_hp_alt	child_other_hp_ref	fisher_two_sided_p
+chr15	20258914	HG003	Revio	2	9	15	0	20	1	6	15	0	13	0.752019
+chr15	22273384	HG003	Revio	1	10	0	0	32	2	7	0	0	9	1
+chr6	86795249	HG004	Revio	2	4	9	0	21	2	10	4	0	16	0.056982646
+chr9	11995503	HG004	Revio	.	.	.	.	.	1	19	0	0	19	.
+chr11	25714191	HG004	Revio	1	3	6	1	10	1	14	1	1	10	0.0037445392
+chr15	20258914	HG003	SequelII	2	23	37	0	44	1	27	19	0	23	0.049813179
+chr15	22273384	HG003	SequelII	2	39	0	0	68	1	22	0	0	20	1
+chr6	86795249	HG004	SequelII	2	11	22	0	42	1	36	6	0	31	3.7812295e-06
+chr9	11995503	HG004	SequelII	2	17	21	0	29	1	35	0	0	28	2.867143e-08
+chr11	25714191	HG004	SequelII	1	9	11	0	26	2	24	1	0	18	0.00015038132
+chr15	20258914	HG003	ONT_UL	.	.	.	.	.	2	10	6	1	10	.
+chr15	22273384	HG003	ONT_UL	.	.	.	.	.	1	13	2	0	7	.
+chr6	86795249	HG004	ONT_UL	.	.	.	.	.	2	1	2	0	1	.
+chr9	11995503	HG004	ONT_UL	.	.	.	.	.	2	15	2	0	10	.
+chr11	25714191	HG004	ONT_UL	.	.	.	.	.	1	4	0	0	1	.

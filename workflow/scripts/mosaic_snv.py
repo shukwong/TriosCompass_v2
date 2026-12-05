@@ -68,7 +68,9 @@ def marker_quality_reasons(sample, ix):
         reasons.append("missing_alt_ad")
     elif depth and not 0.35 <= alt / depth <= 0.65:
         reasons.append("allele_balance")
-    if sample.get("GQ") is not None and sample["GQ"] < 20:
+    if sample.get("GQ") is None:
+        reasons.append("missing_gq")
+    elif sample["GQ"] < 20:
         reasons.append("low_gq")
     return reasons
 
@@ -164,16 +166,26 @@ def concordant_markers(anchors, calls, conflicts):
     confirmed = {}
     rejected = defaultdict(set)
     for pos, pairs in anchors.items():
+        # Every called genotype and AD must agree. One balanced call with
+        # observed GQ >= 20 is sufficient, including when the other GQ is missing.
+        has_gq_support = False
+        gq_failures = set()
         for source, votes in calls[pos].items():
             if len(pairs) > 1 or not any(pair in pairs for pair, _ in votes):
                 rejected[pos].add(f"{source}.competing_genotype")
             for pair, state in votes:
                 if pair in pairs:
-                    if state != "ref_alt":
+                    if state == "ref_alt":
+                        has_gq_support = True
+                    elif state in ("missing_gq", "low_gq"):
+                        gq_failures.add(f"{source}.{state}")
+                    else:
                         reason = "competing_genotype" if state == "absent" else state
                         rejected[pos].add(f"{source}.{reason}")
                 elif state != "absent":
                     rejected[pos].add(f"{source}.competing_genotype")
+        if not has_gq_support and gq_failures:
+            rejected[pos].update(gq_failures)
         if pos not in rejected:
             confirmed[pos], = pairs
     # Iterate only proposed marker positions even for a long symbolic deletion.
@@ -289,7 +301,8 @@ def evidence_at_sites(bam, chrom, positions, markers):
         marker_calls = {markers[pos][0]: {} for pos in group if markers[pos] is not None}
         points = sorted(target_positions.union(marker_calls))
         for read in bam.fetch(chrom, points[0], points[-1] + 1):
-            if read.flag & (4 | 256 | 512 | 1024 | 2048) or read.mapping_quality < MAPQ or read.reference_end is None:
+            if (read.flag & (4 | 256 | 512 | 1024 | 2048) or not MAPQ <= read.mapping_quality < 255
+                    or read.reference_end is None):
                 continue
             left = bisect.bisect_left(points, read.reference_start)
             right = bisect.bisect_left(points, read.reference_end)
@@ -339,14 +352,8 @@ def wilson(alt, n):
     return round(max(0, center - half), 5), round(min(1, center + half), 5)
 
 
-def median_mapq(values):
-    """SAM reserves 255 for an unavailable mapping quality."""
-    available = [value for value in values if value != 255]
-    return median(available) if available else "."
-
-
 def measurements(observations, ref, alt, marker):
-    usable = [v for v in observations.values() if v[0] != "!"]
+    usable = [v for v in observations.values() if v[0] != "!" and MAPQ <= v[4] < 255]
     n = len(usable)
     ref_mapqs = [v[4] for v in usable if v[0] == ref]
     nr = len(ref_mapqs)
@@ -366,10 +373,10 @@ def measurements(observations, ref, alt, marker):
         n, nr, na, n - nr - na, round(na / n, 6) if n else 0.0, low, high,
         sum(v[3] for v in alt_reads), sum(not v[3] for v in alt_reads),
         sum(v[2] < 5 for v in alt_reads),
-        median_mapq(v[4] for v in alt_reads) if na else 0,
+        median(v[4] for v in alt_reads) if na else 0,
         median([v[1] for v in alt_reads]) if na else 0,
         sum(v[5] > 3 for v in alt_reads), phase)))
-    result["ref_mapq"] = median_mapq(ref_mapqs)
+    result["ref_mapq"] = median(ref_mapqs) if ref_mapqs else "."
     return result
 
 
@@ -392,8 +399,29 @@ def mosaic_shape(e, strict, rho):
             balance_z(e["dp"], e["alt"], rho) >= (3.0 if strict else 1.6))
 
 
+def normalized_depth_ratios(depths, medians, carrier):
+    """Ratios to mean-relative, child and opposite-parent depth, in that order."""
+    other = 3 - carrier
+    local = [d / m for d, m in zip(depths, medians)]
+    mean = (local[0] + local[other]) / 2
+    return tuple(local[carrier] / value if value else None for value in (mean, local[0], local[other]))
+
+
+def relative_depth_outlier(ratios):
+    # The inclusive 0.7 and 1.4 boundaries can move by an ulp after normalization.
+    return any(r < 0.7 - 1e-12 or r > 1.4 + 1e-12 for r in ratios)
+
+
+def available_mapq(value):
+    if value in (None, "", ".", "NA", "nan"):
+        return None
+    mq = float(value)
+    return mq if math.isfinite(mq) and 0 <= mq < 255 else None
+
+
 def classify(people, rho=HET_RHO, error=ERROR_RATE, *, min_child_alt=MIN_ALT, max_parental_alt=1,
-             require_parent_phase=False, max_parent_depths=None, min_parent_balance_z=None):
+             require_parent_phase=False, max_parent_depths=None, min_parent_balance_z=None,
+             parent_relative_depth_mode="off", trio_depth_medians=None, min_parent_alt_mapq=None):
     child, father, mother = people
     if any(p["dp"] < 8 or p["dp"] >= 2000 for p in people):
         return "unresolved", "REVIEW", "insufficient_or_extreme_depth"
@@ -429,6 +457,19 @@ def classify(people, rho=HET_RHO, error=ERROR_RATE, *, min_child_alt=MIN_ALT, ma
             flags.append("high_parent_depth")
         if min_parent_balance_z is not None and balance_z(parent["dp"], parent["alt"], rho) < min_parent_balance_z:
             flags.append("parent_balance_z_below_minimum")
+        if parent_relative_depth_mode != "off":
+            if trio_depth_medians is None or parent_relative_depth_mode not in ("mean", "pairwise"):
+                raise ValueError("Relative parental depth gating requires a mode and three coverage medians")
+            ratios = normalized_depth_ratios([p["dp"] for p in people], trio_depth_medians, i + 1)
+            selected = ratios[:1] if parent_relative_depth_mode == "mean" else ratios[1:]
+            if relative_depth_outlier(selected):
+                flags.append(f"parent_normalized_{parent_relative_depth_mode}_depth_outlier")
+        if min_parent_alt_mapq is not None:
+            mq = available_mapq(parent.get("alt_mapq"))
+            if mq is None:
+                flags.append("parent_alt_mapq_unavailable")
+            elif mq < min_parent_alt_mapq:
+                flags.append("parent_alt_mapq_below_minimum")
         label = ("paternal_mosaic", "maternal_mosaic")[i]
     elif paternal <= 1 and maternal <= 1 and max(father["vaf"], mother["vaf"]) <= 0.05:
         if not mosaic_shape(child, False, rho):
@@ -450,29 +491,43 @@ def classify(people, rho=HET_RHO, error=ERROR_RATE, *, min_child_alt=MIN_ALT, ma
     return label, ("REVIEW" if flags else "PASS"), (",".join(flags) if flags else "passed")
 
 
-def parent_depth_limits(path, parents, ratio):
-    """Return absolute carrier depth cutoffs in father/mother order from the QC table."""
+class MissingDepthMedian(ValueError):
+    """A requested sample lacks a measurable genome-wide baseline."""
+
+
+def sample_depth_medians(path, samples):
+    """Read positive finite autosomal median depths in pedigree order."""
     depths = {}
     with open(path, newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         if not {"sample", "autosomal_median_depth"}.issubset(reader.fieldnames or []):
-            raise ValueError("Parent depth table requires sample and autosomal_median_depth columns")
+            raise ValueError("Depth table requires sample and autosomal_median_depth columns")
         for row in reader:
             sample = row["sample"]
-            if sample not in parents:
+            if sample not in samples:
                 continue
+            raw = row["autosomal_median_depth"]
+            if raw is None or raw.strip().lower() in ("", ".", "na", "nan"):
+                raise MissingDepthMedian(f"Invalid or unavailable autosomal median depth for {sample}")
             try:
-                depth = float(row["autosomal_median_depth"])
+                depth = float(raw)
             except (TypeError, ValueError):
                 raise ValueError(f"Invalid autosomal median depth for {sample}") from None
-            if not math.isfinite(depth) or depth <= 0:
+            if depth == 0:
+                raise MissingDepthMedian(f"Zero autosomal median depth for {sample}")
+            if not math.isfinite(depth) or depth < 0:
                 raise ValueError(f"Invalid autosomal median depth for {sample}")
             if depths.setdefault(sample, depth) != depth:
                 raise ValueError(f"Conflicting autosomal median depths for {sample}")
-    missing = set(parents) - depths.keys()
+    missing = set(samples) - depths.keys()
     if missing:
-        raise ValueError("Missing autosomal median depth for " + ", ".join(sorted(missing)))
-    return tuple(ratio * depths[parent] for parent in parents)
+        raise MissingDepthMedian("Missing autosomal median depth for " + ", ".join(sorted(missing)))
+    return tuple(depths[sample] for sample in samples)
+
+
+def parent_depth_limits(path, parents, ratio):
+    """Absolute carrier depth limits in father/mother order."""
+    return tuple(ratio * median for median in sample_depth_medians(path, parents))
 
 
 def run(args):
@@ -487,6 +542,14 @@ def run(args):
     ratio = getattr(args, "max_parent_depth_ratio", None)
     depth_table = getattr(args, "parent_depth_table", None)
     min_parent_z = getattr(args, "min_parent_balance_z", None)
+    relative_mode = getattr(args, "parent_relative_depth_mode", "off")
+    trio_table = getattr(args, "trio_depth_table", None)
+    min_alt_mq = getattr(args, "min_parent_alt_mapq", None)
+    if relative_mode not in ("off", "mean", "pairwise") or (relative_mode != "off" and not trio_table):
+        raise ValueError("parent_relative_depth_mode requires off, or mean/pairwise with a trio_depth_table")
+    if min_alt_mq is not None and (type(min_alt_mq) is not int or not 0 <= min_alt_mq <= 254):
+        raise ValueError("Expected min_parent_alt_mapq between 0 and 254")
+    trio_medians = sample_depth_medians(trio_table, roles) if trio_table else None
     if type(min_child_alt) is not int or not MIN_ALT <= min_child_alt <= MAX_DP:
         raise ValueError(f"Expected min_child_alt between {MIN_ALT} and {MAX_DP}")
     if type(max_parental_alt) is not int or max_parental_alt not in (0, 1):
@@ -570,7 +633,8 @@ def run(args):
                     cls, tier, reason = classify(
                         people, rho, error, min_child_alt=min_child_alt, max_parental_alt=max_parental_alt,
                         require_parent_phase=require_parent_phase, max_parent_depths=depth_limits,
-                        min_parent_balance_z=min_parent_z)
+                        min_parent_balance_z=min_parent_z, parent_relative_depth_mode=relative_mode,
+                        trio_depth_medians=trio_medians, min_parent_alt_mapq=min_alt_mq)
                     row = dict(chrom=chrom, pos=pos + 1, ref=ref, alt=alt, sources=",".join(data.nominations()),
                                classification=cls, tier=tier, reason=reason,
                                mutect_filters=",".join(data.mutect_filters) or ".", mutect_status=data.mutect_status,
@@ -603,6 +667,11 @@ def main():
     parser.add_argument("--max-parent-depth-ratio", type=float,
                         help="Maximum carrier fragment depth / sample autosomal median depth for parental PASS")
     parser.add_argument("--parent-depth-table", help="TSV with sample and autosomal_median_depth columns")
+    parser.add_argument("--parent-relative-depth-mode", choices=("off", "mean", "pairwise"), default="off",
+                        help="Require normalized carrier/relative depth ratios in [0.7, 1.4] for parental PASS")
+    parser.add_argument("--trio-depth-table", help="Genome-wide QC medians for child, father and mother")
+    parser.add_argument("--min-parent-alt-mapq", type=int,
+                        help="Minimum known median carrier ALT MAPQ for parental PASS (0–254)")
     parser.add_argument("--min-parent-balance-z", type=float,
                         help="Additional minimum parental imbalance z for PASS, including phase-supported calls")
     args = parser.parse_args()
