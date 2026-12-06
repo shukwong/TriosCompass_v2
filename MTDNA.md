@@ -1,5 +1,7 @@
 # Mitochondrial trio evidence analysis
 
+For the design, flowchart, tools and a guide to the validation results, start with the [reviewer overview](MTDNA_OVERVIEW.md).
+
 The optional `mtdna` module analyzes the pedigree-defined father, mother and child.
 It can process indexed BAM/CRAM files (`mode: bam`) or consume prepared allele
 evidence (`mode: evidence`, the backward-compatible default). Both routes produce

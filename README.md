@@ -6,6 +6,8 @@
 
 A Snakemake workflow for DNM (de novo mutation) calling.
 
+For the mitochondrial feature review, start with the [mtDNA overview and flowchart](MTDNA_OVERVIEW.md).
+
 The optional [mtDNA trio module](MTDNA.md) processes indexed BAM/CRAM inputs or
 compares prepared rCRS allele evidence across the pedigree. It reports candidate
 variants, maternal transmission patterns and sample QC, with standard/rotated
