@@ -1,5 +1,7 @@
 # Genome-wide reclassification of the 80× GIAB trio
 
+A child ALT median MAPQ floor of 50 retained 79 truth PASS calls and reduced scored false positives from 108 to 40 in the archived HG002 genome replay. With at least five child ALT fragments and zero parental ALT fragments it retained 77 truth PASS and five false positives. The floor is optional for both child mosaics and the child in proposed parental transmissions. [Scored regions, by-VAF results and direct BAM checks](child_alt_mapq/README.md)
+
 The candidate-phase dependency check leaves eight paternal and eight maternal PASS calls after demoting five of the 21 prior parental z ≥ 5 calls. The prior mean-depth plus MAPQ shortlist of five and pairwise plus MAPQ shortlist of three are unchanged. [Direct GIAB remeasurement and exact marker alleles](candidate_marker_audit/README.md)
 
 In the historical `851b4d8` replay with the one-caller GQ marker rule, 21/391 remeasured alleles passed the parental z ≥ 5 screen. The 19 historical PASS calls were retained, and two paternal calls regained PASS. Both move to REVIEW at an ALT MAPQ floor of 50. Normalized mean-depth plus MAPQ leaves five candidates and normalized pairwise depth plus MAPQ leaves three. [Exact marker-driven changes](marker_gq_support/README.md) · [Sensitivity cost and VAF tables](coverage_gates/README.md)

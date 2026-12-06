@@ -1,0 +1,14 @@
+{
+  "source_commit": "2610686d9a000ce1d1a00903588d2f94ecd34cdc",
+  "evidence_sha256": "f437e87da7a78002b20c7f3527a697ff6df600ebe76f08ff08ff2e89231f0b6b",
+  "evidence_rows": 739719,
+  "baseline_child_pass_reclassified": 1134,
+  "truth_alleles_reclassified": 85,
+  "baseline_child_pass_unavailable_alt_mapq": 0,
+  "baseline_child_pass_truth_mapq60": 79,
+  "all_truth_mapq60": 85,
+  "baseline_pass_child_phase_dependent": 70,
+  "baseline_pass_truth_child_phase_dependent": 0,
+  "dependent_calls_with_nominated_marker_position": 1,
+  "dependent_calls_with_noninherited_marker_position": 0
+}

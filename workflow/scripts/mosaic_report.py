@@ -36,12 +36,14 @@ NORM_DP_FIELDS = ("parent_norm_dp", "parent_norm_to_child_dp", "parent_norm_to_o
 NORM_CI_FIELDS = ("parent_norm_dp_ci_low", "parent_norm_dp_ci_high")
 PAIR_CI_FIELDS = ("parent_norm_to_child_dp_ci_low", "parent_norm_to_child_dp_ci_high",
                   "parent_norm_to_other_parent_dp_ci_low", "parent_norm_to_other_parent_dp_ci_high")
-GATE_REASONS = {"parent_normalized_mean_ci_depth_outlier", "parent_normalized_pairwise_ci_depth_outlier",
-                "parent_normalized_mean_depth_outlier", "parent_normalized_pairwise_depth_outlier",
-                "parent_alt_mapq_unavailable", "parent_alt_mapq_below_minimum"}
+PARENT_GATE_REASONS = {"parent_normalized_mean_ci_depth_outlier", "parent_normalized_pairwise_ci_depth_outlier",
+                       "parent_normalized_mean_depth_outlier", "parent_normalized_pairwise_depth_outlier",
+                       "parent_alt_mapq_unavailable", "parent_alt_mapq_below_minimum"}
+CHILD_GATE_REASONS = {"child_alt_mapq_unavailable", "child_alt_mapq_below_minimum"}
 CONTEXT_FIELDS = ("parent_cluster", "parent_nearby", "ig_locus", "ig_locus_unverified", *REL_DP_FIELDS, *CI_FIELDS,
                   "parent_depth_outlier", "parent_low_alt_mapq", *NORM_DP_FIELDS, *NORM_CI_FIELDS, *PAIR_CI_FIELDS,
-                  "parent_norm_depth_outlier", "parent_norm_pair_outlier", "parent_alt_mapq_unavailable")
+                  "parent_norm_depth_outlier", "parent_norm_pair_outlier", "parent_alt_mapq_unavailable",
+                  "child_low_alt_mapq", "child_alt_mapq_unavailable")
 CLUSTER_BP = 150
 TIERS = {"PASS", "REVIEW", "REJECT"}
 UNRESOLVED_FILTERS = {
@@ -125,6 +127,8 @@ def create_header(reference, family, sample_ids, ig_loci=()):
     header.info.add("PARENT_NORM_PAIR_OUTLIER", 0, "Flag", "Either normalized pairwise ratio outside [0.7, 1.4]")
     header.info.add("PARENT_ALT_MAPQ_UNAVAILABLE", 0, "Flag", "No known ALT fragment MAPQ in the transmitting parent")
     header.info.add("PARENT_LOW_ALT_MAPQ", 0, "Flag", "Transmitting parent's median ALT fragment mapping quality below 50")
+    header.info.add("CHILD_ALT_MAPQ_UNAVAILABLE", 0, "Flag", "No known child ALT fragment MAPQ at this mosaic candidate")
+    header.info.add("CHILD_LOW_ALT_MAPQ", 0, "Flag", "Child's median ALT fragment mapping quality below 50 at this mosaic candidate")
     header.info.add("IG_LOCUS_UNVERIFIED", 0, "Flag",
                     "Position overlaps a nominal GRCh38 IG interval whose length or sequence did not verify on this reference")
     header.info.add("IG_LOCUS", 1, "String", "Overlapping sequence-verified GRCh38 immunoglobulin locus")
@@ -141,9 +145,16 @@ def number(value):
 
 
 def median_mapq(row, role, allele):
-    if int(row[f"{role}_{allele}"]):
+    if int(row.get(f"{role}_{allele}", 0)):
         return available_mapq(row.get(f"{role}_{allele}_mapq"))
     return None
+
+
+def annotate_alt_mapq(row, role, prefix):
+    mq = median_mapq(row, role, "alt")
+    row[prefix + "_alt_mapq_unavailable"] = int(mq is None)
+    if mq is not None:
+        row[prefix + "_low_alt_mapq"] = int(mq < 50)
 
 
 def write_variant(out, row, sample_ids):
@@ -153,7 +164,8 @@ def write_variant(out, row, sample_ids):
     rec.filter.add(row["tier"])
     rec.info["CLASS"] = row["classification"]
     for tag in ("IG_LOCUS_UNVERIFIED", "PARENT_CLUSTER", "PARENT_NEARBY", "PARENT_DEPTH_OUTLIER", "PARENT_LOW_ALT_MAPQ",
-                "PARENT_NORM_DEPTH_OUTLIER", "PARENT_NORM_PAIR_OUTLIER", "PARENT_ALT_MAPQ_UNAVAILABLE"):
+                "PARENT_NORM_DEPTH_OUTLIER", "PARENT_NORM_PAIR_OUTLIER", "PARENT_ALT_MAPQ_UNAVAILABLE",
+                "CHILD_LOW_ALT_MAPQ", "CHILD_ALT_MAPQ_UNAVAILABLE"):
         if row.get(tag.lower()) in (1, "1"):
             rec.info[tag] = True
     if row.get("ig_locus") not in (None, "", "."):
@@ -255,6 +267,8 @@ def annotate_context(row, ig_loci, trio_depth_medians=None):
     expected = GRCH38_IG.get(row["chrom"].removeprefix("chr"))
     row["ig_locus_unverified"] = int(locus is None and expected is not None and expected[1] <= int(row["pos"]) <= expected[2])
     role = PARENTAL_ROLES.get(row["classification"])
+    if role is not None or row["classification"] == "child_mosaic":
+        annotate_alt_mapq(row, "child", "child")
     if role is None:
         return
     depth = int(row[f"{role}_dp"])
@@ -283,10 +297,7 @@ def annotate_context(row, ig_loci, trio_depth_medians=None):
                 row.update(zip(fields, interval))
         if None not in ratios[1:]:
             row["parent_norm_pair_outlier"] = int(relative_depth_outlier(ratios[1:]))
-    mq = median_mapq(row, role, "alt")
-    row["parent_alt_mapq_unavailable"] = int(mq is None)
-    if mq is not None:
-        row["parent_low_alt_mapq"] = int(mq < 50)
+    annotate_alt_mapq(row, role, "parent")
 
 
 def median_depth(frequencies, total):
@@ -325,7 +336,8 @@ def gather(args, prefix):
     header = create_header(args.reference, args.family, sample_ids, [loc[0] for loc in ig_loci.values()])
     rank = {name: i for i, name in enumerate(header.contigs)}
     counts = Counter()
-    gate_reasons = Counter()
+    parent_gate_reasons = Counter()
+    child_gate_reasons = Counter()
     phase_guard_reasons = Counter()
     parent_depths = {"father": Counter(), "mother": Counter()}
 
@@ -371,7 +383,8 @@ def gather(args, prefix):
         for row in annotate_parent_clusters(guard_candidate_phase(ordered_rows())):
             annotate_context(row, ig_loci, medians)
             reasons = row["reason"].split(",")
-            gate_reasons.update(GATE_REASONS.intersection(reasons))
+            parent_gate_reasons.update(PARENT_GATE_REASONS.intersection(reasons))
+            child_gate_reasons.update(CHILD_GATE_REASONS.intersection(reasons))
             phase_guard_reasons.update(reason for reason in reasons if reason.startswith("candidate_phase_marker_"))
             writer.writerow(row)
             clustered += row["parent_cluster"]
@@ -391,7 +404,8 @@ def gather(args, prefix):
         "grch38_ig_verification": ig_status,
         "trio_depth_table": str(trio_table) if trio_table else None,
         "trio_autosomal_median_depth": dict(zip(sample_ids, medians)) if medians else None,
-        "parent_context_review_reasons": dict(sorted(gate_reasons.items())),
+        "parent_context_review_reasons": dict(sorted(parent_gate_reasons.items())),
+        "child_context_review_reasons": dict(sorted(child_gate_reasons.items())),
         "candidate_phase_guard": {
             "scope": "nominated_alleles_in_supplied_shards" if "phase_required_roles" in columns else "unavailable_legacy_shards",
             "review_reasons": dict(sorted(phase_guard_reasons.items())),

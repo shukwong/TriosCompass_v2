@@ -28,7 +28,7 @@ def digest(path):
     return sha.hexdigest()
 
 
-def run(inputs, reference, output, profile):
+def run(inputs, reference, output, profile, *, min_child_alt_mapq=None):
     if output.exists():
         raise FileExistsError(f"Choose a new output directory: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -53,6 +53,8 @@ def run(inputs, reference, output, profile):
             (work / DEPTH.name).symlink_to(DEPTH)
             overrides = ["--min-parent-balance-z", "5", "--max-parent-depth-ratio", "1.5",
                          "--parent-depth-table", DEPTH.name]
+        if min_child_alt_mapq is not None:
+            overrides.extend(["--min-child-alt-mapq", str(min_child_alt_mapq)])
         blocks = [line.split() for line in (work / "blocks.bed").read_text().splitlines()]
         for chrom, start, end in blocks:
             subprocess.run([sys.executable, CALLER, "--reference", reference, *common, *overrides,
@@ -70,7 +72,7 @@ def run(inputs, reference, output, profile):
             shutil.copyfileobj(raw, out)
         (result / "per_site.tsv").unlink()
         inputs_sha = {name: digest(work / name) for name in names}
-        if overrides:
+        if profile == "z5":
             inputs_sha[DEPTH.name] = digest(DEPTH)
         manifest = {
             "profile": profile, "classifier_overrides": overrides, "sample_ids": SAMPLES,
@@ -90,6 +92,8 @@ if __name__ == "__main__":
     parser.add_argument("--inputs", required=True, type=Path, help="Completed spike_call.sh input and run directory")
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--profile", required=True, choices=["default", "z5"])
+    parser.add_argument("--min-child-alt-mapq", type=int, help="Optional child ALT fragment median MAPQ floor")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    run(args.inputs.resolve(), args.reference.resolve(), args.output.resolve(), args.profile)
+    run(args.inputs.resolve(), args.reference.resolve(), args.output.resolve(), args.profile,
+        min_child_alt_mapq=args.min_child_alt_mapq)

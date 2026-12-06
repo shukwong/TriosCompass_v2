@@ -1,0 +1,7 @@
+observed_vaf	floor	historical_scored_pass	current_tp_pass	current_fp_pass	current_review_or_reject
+5-<10%	child50	103	13	35	55
+5-<10%	off	103	13	90	0
+10-<20%	child50	80	64	5	11
+10-<20%	off	80	64	16	0
+20-30%	child50	4	2	0	2
+20-30%	off	4	2	2	0

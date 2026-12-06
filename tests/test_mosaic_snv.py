@@ -96,6 +96,25 @@ class MosaicTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "coverage medians"):
             mosaic.classify(trio, parent_relative_depth_mode="mean")
 
+    def test_child_alt_mapq_gate_for_each_mosaic_origin(self):
+        clear, carrier = measures(80, 0), measures(80, 8)
+        for label, trio in (("child_mosaic", (measures(80, 8), clear, clear)),
+                            ("paternal_mosaic", (measures(80, 40), carrier, clear)),
+                            ("maternal_mosaic", (measures(80, 40), clear, carrier))):
+            for mq, reason in ((49.5, "child_alt_mapq_below_minimum"), (".", "child_alt_mapq_unavailable"),
+                               (255, "child_alt_mapq_unavailable"), (50, "passed")):
+                with self.subTest(label=label, mq=mq):
+                    trio[0]["alt_mapq"] = mq
+                    self.assertEqual(mosaic.classify(trio, min_parent_alt_mapq=50), (label, "PASS", "passed"))
+                    self.assertEqual(mosaic.classify(trio, min_child_alt_mapq=50),
+                                     (label, "PASS" if reason == "passed" else "REVIEW", reason))
+        inherited = (dict(measures(80, 40), alt_mapq=40), measures(80, 40), clear)
+        self.assertEqual(mosaic.classify(inherited, min_child_alt_mapq=50), mosaic.classify(inherited))
+        for invalid_floor in (-1, 255, 50.5, True):
+            args = SimpleNamespace(child_id="kid", father_id="dad", mother_id="mom", min_child_alt_mapq=invalid_floor)
+            with self.assertRaisesRegex(ValueError, "min_child_alt_mapq between 0 and 254"):
+                next(mosaic.classified_rows(args))
+
     def test_point_and_interval_depth_modes(self):
         # Identical observed and expected ratios at two depths; the higher
         # counts can resolve the difference from one.

@@ -1,0 +1,9 @@
+orthogonal_vaf	floor	truth	child_pass	child_review
+<5%	child50	2	2	0
+<5%	off	2	2	0
+5-<10%	child50	35	31	4
+5-<10%	off	35	31	4
+10-<20%	child50	47	46	1
+10-<20%	off	47	46	1
+20-30%	child50	1	0	1
+20-30%	off	1	0	1

@@ -9,7 +9,7 @@ from mosaic_regions import region as mosaic_region, shards as mosaic_regions
 _mosaic_allowed = {"enable", "shard_bp", "mutect_vcf", "dv_vcf", "hc_vcf", "callable_mask", "error_rate", "het_rho",
                    "min_child_alt", "max_parental_alt", "require_parent_phase", "max_parent_depth_ratio",
                    "parent_depth_table", "min_parent_balance_z", "trio_depth_table", "parent_relative_depth_mode",
-                   "min_parent_alt_mapq"}
+                   "min_parent_alt_mapq", "min_child_alt_mapq"}
 if set(_mosaic) - _mosaic_allowed:
     raise ValueError("Unknown mosaic options: " + ", ".join(sorted(set(_mosaic) - _mosaic_allowed)))
 _mosaic_bp = _mosaic.get("shard_bp", 10000000)
@@ -34,6 +34,7 @@ _mosaic_pass = {
     "trio_depth_table": _mosaic.get("trio_depth_table"),
     "parent_relative_depth_mode": _mosaic.get("parent_relative_depth_mode", "off"),
     "min_parent_alt_mapq": _mosaic.get("min_parent_alt_mapq"),
+    "min_child_alt_mapq": _mosaic.get("min_child_alt_mapq"),
 }
 if type(_mosaic_pass["min_child_alt"]) is not int or not 4 <= _mosaic_pass["min_child_alt"] <= 200:
     raise ValueError("mosaic.min_child_alt must be an integer from 4 to 200")
@@ -48,11 +49,12 @@ if _mosaic_relative_mode not in ("off", "mean", "pairwise", "mean_ci", "pairwise
     raise ValueError("mosaic.parent_relative_depth_mode must be off, mean, pairwise, mean_ci or pairwise_ci")
 if _mosaic_relative_mode != "off":
     _mosaic_pass_args.extend(["--parent-relative-depth-mode", _mosaic_relative_mode])
-_mosaic_alt_mq = _mosaic_pass["min_parent_alt_mapq"]
-if _mosaic_alt_mq is not None:
-    if type(_mosaic_alt_mq) is not int or not 0 <= _mosaic_alt_mq <= 254:
-        raise ValueError("mosaic.min_parent_alt_mapq must be an integer between 0 and 254")
-    _mosaic_pass_args.extend(["--min-parent-alt-mapq", str(_mosaic_alt_mq)])
+for _option in ("min_parent_alt_mapq", "min_child_alt_mapq"):
+    _mosaic_alt_mq = _mosaic_pass[_option]
+    if _mosaic_alt_mq is not None:
+        if type(_mosaic_alt_mq) is not int or not 0 <= _mosaic_alt_mq <= 254:
+            raise ValueError(f"mosaic.{_option} must be an integer between 0 and 254")
+        _mosaic_pass_args.extend(["--" + _option.replace("_", "-"), str(_mosaic_alt_mq)])
 _mosaic_trio_table = _mosaic_pass["trio_depth_table"]
 if _mosaic_trio_table is not None:
     if not isinstance(_mosaic_trio_table, str) or not _mosaic_trio_table.strip():

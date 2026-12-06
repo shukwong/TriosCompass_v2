@@ -46,7 +46,8 @@ class MosaicReportingTests(unittest.TestCase):
                     for field, value in dict(dp=depth, ref=depth-4, alt=4, other=0, vaf=4/depth,
                                              ci_low=0, ci_high=1, alt_forward=2, alt_reverse=2).items():
                         row[f"{role}_{field}"] = value
-                row.update(father_ref_mapq=60, father_alt_mapq=49 if i == 0 else 50)
+                row.update(father_ref_mapq=60, father_alt_mapq=49 if i == 0 else 50,
+                           child_alt_mapq=[49, 49.5, 255, ".", 50, 60, 60][i])
                 rows.append(row)
             shards = [Path(tmp) / "left.tsv", Path(tmp) / "empty.tsv", Path(tmp) / "right.tsv"]
             for shard, group in zip(shards, (rows[:3], [], rows[3:])):
@@ -63,6 +64,9 @@ class MosaicReportingTests(unittest.TestCase):
                                  [(10, ["PASS"]), (160, ["PASS"])])
                 self.assertEqual([r.pos for r in calls if r.info.get("PARENT_NEARBY")], [10, 30, 160, 312, 313])
                 self.assertEqual([r.pos for r in calls if r.info.get("PARENT_LOW_ALT_MAPQ")], [10])
+                self.assertEqual([r.pos for r in calls if r.info.get("CHILD_LOW_ALT_MAPQ")], [10, 11])
+                self.assertEqual([r.pos for r in calls if r.info.get("CHILD_ALT_MAPQ_UNAVAILABLE")], [30, 160])
+                self.assertIsNone(calls[2].samples["kid"]["AMQ"])
                 self.assertAlmostEqual(calls[0].info["PARENT_REL_DP"][0], 0.8, places=6)
                 self.assertEqual(calls[0].samples["dad"]["AMQ"], 49)
                 self.assertEqual(calls[0].samples["dad"]["RMQ"], 60)
@@ -75,9 +79,11 @@ class MosaicReportingTests(unittest.TestCase):
                 self.assertEqual([int(row["parent_nearby"]) for row in evidence], [1, 0, 1, 1, 0, 1, 1])
                 self.assertEqual(evidence[-1]["parent_low_alt_mapq"], ".")
                 self.assertEqual(evidence[1]["parent_rel_dp"], ".")
+                self.assertEqual(evidence[2]["child_low_alt_mapq"], ".")
             summary = json.loads(prefix.with_suffix(".summary.json").read_text())
             self.assertEqual(summary["clustered_parental_pass"], 2)
             self.assertEqual(summary["parental_pass_near_pass_or_review"], 3)
+            self.assertEqual(summary["child_context_review_reasons"], {})
             with prefix.with_suffix(".parent_fragment_depth.tsv").open() as stream:
                 calibration = list(csv.reader(stream, delimiter="\t"))
             self.assertEqual(calibration[1:], [["dad", "23.0", "7"], ["mom", "25.0", "7"]])

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import ModuleType
 
 HERE = Path(__file__).resolve().parent
 BASE = "16cdf41cc2dbc0104d7bed4a1487813642663fe5"
@@ -29,7 +30,7 @@ def main():
     # updates to per-read filtering and optional reporting gates.
     repo = HERE.parents[3]
     if args.mode == "regions":
-        drivers = (HERE.parent / "run_marker_regions.py", HERE.parent.parent / "rebenchmark/spike_score.py")
+        drivers = (HERE.parent.parent / "rebenchmark/spike_score.py",)
     else:
         drivers = (HERE.parent / "check_parent_z5.py",)
     for script in drivers:
@@ -46,8 +47,13 @@ def main():
         if hashlib.sha256(path.read_bytes()).hexdigest() != SHA:
             raise ValueError("Frozen marker-only classifier checksum differs")
         if args.mode == "regions":
-            import run_marker_regions as regions
-
+            # The current regional runner accepts additional gates. Load the driver
+            # from this assay's pinned commit, retaining its repository-relative data paths.
+            driver = HERE.parent / "run_marker_regions.py"
+            source = subprocess.check_output(["git", "show", f"{BASE}:{driver.relative_to(repo)}"], cwd=repo)
+            regions = ModuleType("historical_regions")
+            regions.__file__ = str(driver)
+            exec(compile(source, str(driver), "exec"), regions.__dict__)
             regions.CALLER = path
             regions.run(args.inputs.resolve(), args.reference.resolve(), args.output.resolve(), args.profile)
         else:

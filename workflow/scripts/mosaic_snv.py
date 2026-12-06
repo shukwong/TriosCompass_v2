@@ -455,9 +455,20 @@ def available_mapq(value):
     return mq if math.isfinite(mq) and 0 <= mq < 255 else None
 
 
+def alt_mapq_reasons(person, role, minimum):
+    if minimum is not None:
+        mq = available_mapq(person.get("alt_mapq"))
+        if mq is None:
+            return [f"{role}_alt_mapq_unavailable"]
+        if mq < minimum:
+            return [f"{role}_alt_mapq_below_minimum"]
+    return []
+
+
 def classify(people, rho=HET_RHO, error=ERROR_RATE, *, min_child_alt=MIN_ALT, max_parental_alt=1,
              require_parent_phase=False, max_parent_depths=None, min_parent_balance_z=None,
-             parent_relative_depth_mode="off", trio_depth_medians=None, min_parent_alt_mapq=None):
+             parent_relative_depth_mode="off", trio_depth_medians=None, min_parent_alt_mapq=None,
+             min_child_alt_mapq=None):
     child, father, mother = people
     if any(p["dp"] < 8 or p["dp"] >= 2000 for p in people):
         return "unresolved", "REVIEW", "insufficient_or_extreme_depth"
@@ -504,12 +515,7 @@ def classify(people, rho=HET_RHO, error=ERROR_RATE, *, min_child_alt=MIN_ALT, ma
                 intervals = normalized_depth_intervals(depths, trio_depth_medians, i + 1)[contrasts]
             if relative_depth_outlier(ratios[contrasts], intervals):
                 flags.append(f"parent_normalized_{parent_relative_depth_mode}_depth_outlier")
-        if min_parent_alt_mapq is not None:
-            mq = available_mapq(parent.get("alt_mapq"))
-            if mq is None:
-                flags.append("parent_alt_mapq_unavailable")
-            elif mq < min_parent_alt_mapq:
-                flags.append("parent_alt_mapq_below_minimum")
+        flags.extend(alt_mapq_reasons(parent, "parent", min_parent_alt_mapq))
         label = ("paternal_mosaic", "maternal_mosaic")[i]
     elif paternal <= 1 and maternal <= 1 and max(father["vaf"], mother["vaf"]) <= 0.05:
         if not mosaic_shape(child, False, rho):
@@ -528,6 +534,7 @@ def classify(people, rho=HET_RHO, error=ERROR_RATE, *, min_child_alt=MIN_ALT, ma
         if any(p["vaf"] >= 0.4 and not mosaic_shape(p, False, rho) for p in parents):
             return "inherited", "REJECT", "parent_supports_inheritance"
         return "unresolved", "REVIEW", "conflicting_trio_evidence"
+    flags.extend(alt_mapq_reasons(child, "child", min_child_alt_mapq))
     return label, ("REVIEW" if flags else "PASS"), (",".join(flags) if flags else "passed")
 
 
@@ -563,7 +570,10 @@ def guard_candidate_phase(rows):
             reasons = {r for r in row["reason"].split(",") if r.startswith("candidate_phase_marker_")}
             for role in ROLES:
                 if role in required:
-                    marker = (chrom, int(row[role + "_marker_pos"]),
+                    marker_pos = row.get(role + "_marker_pos")
+                    if marker_pos in (None, "", "."):
+                        raise ValueError(f"Missing required {role} phase marker at {chrom}:{pos}")
+                    marker = (chrom, int(marker_pos),
                               row[role + "_marker_ref"], row[role + "_marker_alt"])
                     if marker in noninherited:
                         reasons.add("candidate_phase_marker_" + role)
@@ -579,6 +589,8 @@ def guard_candidate_phase(rows):
             yield finish(pending.popleft())
         if row["classification"] != "inherited":
             allele = chrom, pos, row["ref"], row["alt"]
+            if allele in noninherited:
+                raise ValueError(f"Duplicate nominated allele {chrom}:{pos} {row['ref']}>{row['alt']}")
             noninherited.add(allele)
             history.append(allele)
         pending.append(row)
@@ -639,11 +651,13 @@ def classified_rows(args):
     min_parent_z = getattr(args, "min_parent_balance_z", None)
     relative_mode = getattr(args, "parent_relative_depth_mode", "off")
     trio_table = getattr(args, "trio_depth_table", None)
-    min_alt_mq = getattr(args, "min_parent_alt_mapq", None)
+    min_parent_alt_mapq = getattr(args, "min_parent_alt_mapq", None)
+    min_child_alt_mapq = getattr(args, "min_child_alt_mapq", None)
     if relative_mode not in DEPTH_MODES or (relative_mode != "off" and not trio_table):
         raise ValueError("Invalid parental relative depth mode or missing trio depth table for enabled gate")
-    if min_alt_mq is not None and (type(min_alt_mq) is not int or not 0 <= min_alt_mq <= 254):
-        raise ValueError("Expected min_parent_alt_mapq between 0 and 254")
+    for name, floor in (("min_parent_alt_mapq", min_parent_alt_mapq), ("min_child_alt_mapq", min_child_alt_mapq)):
+        if floor is not None and (type(floor) is not int or not 0 <= floor <= 254):
+            raise ValueError(f"Expected {name} between 0 and 254")
     trio_medians = sample_depth_medians(trio_table, roles) if relative_mode != "off" else None
     if type(min_child_alt) is not int or not MIN_ALT <= min_child_alt <= MAX_DP:
         raise ValueError(f"Expected min_child_alt between {MIN_ALT} and {MAX_DP}")
@@ -702,7 +716,7 @@ def classified_rows(args):
                        max_parental_alt=max_parental_alt, require_parent_phase=require_parent_phase,
                        max_parent_depths=depth_limits, min_parent_balance_z=min_parent_z,
                        parent_relative_depth_mode=relative_mode, trio_depth_medians=trio_medians,
-                       min_parent_alt_mapq=min_alt_mq)
+                       min_parent_alt_mapq=min_parent_alt_mapq, min_child_alt_mapq=min_child_alt_mapq)
         for lo in range(first - 1, last, BLOCK):
             hi = min(lo + BLOCK, last)
             vetoes = []
@@ -781,6 +795,8 @@ def main():
     parser.add_argument("--trio-depth-table", help="Genome-wide QC medians for child, father and mother")
     parser.add_argument("--min-parent-alt-mapq", type=int,
                         help="Minimum known median carrier ALT MAPQ for parental PASS (0–254)")
+    parser.add_argument("--min-child-alt-mapq", type=int,
+                        help="Minimum known median child ALT MAPQ for child or transmitted parental mosaic PASS (0–254)")
     parser.add_argument("--min-parent-balance-z", type=float,
                         help="Additional minimum parental imbalance z for PASS, including phase-supported calls")
     args = parser.parse_args()

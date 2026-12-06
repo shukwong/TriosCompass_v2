@@ -1,0 +1,9 @@
+profile	floors	targets	controls	correct_pass	correct_review	phase_dependent_correct_pass	wrong_parent_pass	control_parent_pass	off_design_parent_pass
+broad	off	480	120	279	133	27	0	0	2
+broad	child50	480	120	276	136	26	0	0	0
+broad	carrier50	480	120	276	136	26	0	0	0
+broad	both50	480	120	276	136	26	0	0	0
+z5	off	480	120	162	250	1	0	0	0
+z5	child50	480	120	161	251	1	0	0	0
+z5	carrier50	480	120	161	251	1	0	0	0
+z5	both50	480	120	161	251	1	0	0	0

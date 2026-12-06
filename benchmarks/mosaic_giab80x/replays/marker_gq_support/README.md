@@ -26,14 +26,16 @@ Both profiles yielded the same 1,075 candidate alleles as before, with identical
 
 The third-haplotype regression feeds a balanced GQ 9/99 marker from two indexed joint VCFs into phasing. Eight REF fragments accompany ALT on the same marker haplotype. Both synthetic paternal mixtures (28/76 and 19/76 ALT) satisfy the default partial-haplotype route. The 19/76 case also passes z ≥3. At z ≥5 both are REVIEW with `parent_balance_z_below_minimum`. A restored marker can support this confounding pattern under the default profile. [Indexed input regression](../../../../tests/test_mosaic_discovery_inputs.py) · [Inherited-null regression](../../../../tests/test_mosaic_inherited_null.py)
 
-## Genome-wide parental z5 result
+## Historical genome-wide parental z5 result, before the candidate-phase guard
 
 Remeasuring the 391 eligible candidates yielded **21 parental PASS** (13 paternal and 8 maternal), up from 19. The two gains reproduce the two paternal candidates that the previous marker rule demoted. No other parental candidate gained or lost PASS. Across the 391, 63 alleles changed a marker, phase or decision field and 24 changed at least one person's phase category. A parental PASS in this screen is a classifier decision. Genome-wide parental precision cannot be estimated without a parental mosaic truth set. [Genome evidence and manifest](genome_z5/) · [Allele and phase transitions](transitions.tsv)
 
-| Candidate | Paternal ALT / fragments | Newly selected child marker | Child phase | Paternal phase | Earlier → current tier |
+| Candidate | Paternal ALT / fragments | Newly selected child marker | Child phase | Paternal phase | Earlier → marker-GQ tier |
 |---|---:|---:|---|---|---|
 | chr5:51,331,878 T>A | 9/70 | 51,331,884 | complete haplotype | uninformative | REVIEW → PASS |
 | chr22:23,319,312 G>A | 4/46 | 23,319,273 | complete haplotype | uninformative | REVIEW → PASS |
+
+The later candidate-phase guard returns chr5:51,331,878 to **REVIEW** because the two alleles serve as each other’s markers. It leaves chr22:23,319,312 at **PASS** under the z5 profile with MAPQ gating off. Five paternal calls were demoted in total, leaving 16 of these 21. [Guarded shortlist and exact marker identities](../candidate_marker_audit/README.md)
 
 Both candidates had previously received `borderline_child_balance`. At chr5:51,331,878, the marker at 51,331,884 is a second paternal mosaic candidate, and the child phase at each site uses the other site. This establishes co-occurrence across six bases but gives no independent evidence for transmission. The chr22 marker at 23,319,273 is absent from the archived genome-wide nomination table. Both paternal ALT medians are MAPQ 40, below the optional MAPQ 50 reporting threshold. [Per-allele rechecks](paternal_rechecks.tsv) · [Coverage and mapping quality gate benchmark](../coverage_gates/)
 

@@ -1,0 +1,73 @@
+{
+  "family": "GIAB",
+  "roles": {
+    "child": "HG002_NA24385_son",
+    "father": "HG003_NA24149_father",
+    "mother": "HG004_NA24143_mother"
+  },
+  "reference": "Homo_sapiens_assembly38.fasta",
+  "n_shards": 180,
+  "total_evidence": 313,
+  "clustered_parental_pass": 0,
+  "parental_pass_near_pass_or_review": 0,
+  "verified_grch38_ig_loci": [
+    "IGH",
+    "IGK",
+    "IGL"
+  ],
+  "grch38_ig_verification": {
+    "IGK": {
+      "chr2": "verified"
+    },
+    "IGH": {
+      "chr14": "verified"
+    },
+    "IGL": {
+      "chr22": "verified"
+    }
+  },
+  "trio_depth_table": "trio_qc.tsv",
+  "trio_autosomal_median_depth": {
+    "HG002_NA24385_son": 77.468281,
+    "HG003_NA24149_father": 77.187672,
+    "HG004_NA24143_mother": 76.582828
+  },
+  "parent_context_review_reasons": {},
+  "child_context_review_reasons": {},
+  "candidate_phase_guard": {
+    "scope": "nominated_alleles_in_supplied_shards",
+    "review_reasons": {}
+  },
+  "counts": [
+    {
+      "tier": "PASS",
+      "classification": "child_mosaic",
+      "count": 187
+    },
+    {
+      "tier": "REJECT",
+      "classification": "artifact",
+      "count": 28
+    },
+    {
+      "tier": "REJECT",
+      "classification": "inherited",
+      "count": 3
+    },
+    {
+      "tier": "REVIEW",
+      "classification": "child_mosaic",
+      "count": 35
+    },
+    {
+      "tier": "REVIEW",
+      "classification": "maternal_mosaic",
+      "count": 1
+    },
+    {
+      "tier": "REVIEW",
+      "classification": "unresolved",
+      "count": 59
+    }
+  ]
+}

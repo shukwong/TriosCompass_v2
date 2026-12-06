@@ -15,6 +15,14 @@ import mosaic_snv as mosaic
 
 
 class CandidatePhaseTests(unittest.TestCase):
+    def test_malformed_phase_evidence_identifies_allele(self):
+        row = dict(chrom="chr1", pos=40, ref="A", alt="G", classification="child_mosaic",
+                   tier="PASS", reason="passed", phase_required_roles="child", child_marker_pos=".")
+        with self.assertRaisesRegex(ValueError, "Missing required child phase marker at chr1:40"):
+            list(mosaic.guard_candidate_phase([row]))
+        with self.assertRaisesRegex(ValueError, "Duplicate nominated allele chr1:40 A>G"):
+            list(mosaic.guard_candidate_phase([row, row]))
+
     def test_positive_phase_dependence_is_role_specific(self):
         def person(n, alt, phase):
             return dict(dp=n, alt=alt, vaf=alt/n, phase=phase, other=0, alt_forward=alt//2,

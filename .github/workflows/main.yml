@@ -67,8 +67,15 @@ jobs:
           python benchmarks/mosaic_giab80x/replays/long_reads/transmission/phase.py --check
           python benchmarks/mosaic_giab80x/replays/long_reads/transmission/regional.py --check
           python benchmarks/mosaic_giab80x/replays/coverage_gates/interval/audit.py --check
+          # Retrieve the measured caller for the phase audit in shallow CI checkouts.
+          if ! git cat-file -e 862b6844dc85c39412c55d076cb4271d0c7ad7eb^{commit} 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin 862b6844dc85c39412c55d076cb4271d0c7ad7eb
+          fi
           python benchmarks/mosaic_giab80x/replays/candidate_marker_audit/audit.py
           python benchmarks/mosaic_giab80x/replays/candidate_marker_audit/historical.py
           python benchmarks/mosaic_giab80x/replays/candidate_marker_audit/child_truth/check.py --check
+          python benchmarks/mosaic_giab80x/replays/child_alt_mapq/score_archive.py
+          python benchmarks/mosaic_giab80x/replays/child_alt_mapq/live/verify.py
+          python benchmarks/mosaic_giab80x/replays/child_alt_mapq/regions/verify.py
       - name: Check patch whitespace
         run: git diff --check

@@ -1,6 +1,6 @@
 # Read-backed maternal transmission in HG002
 
-At all three maternal shortlist sites, every Sequel II ALT molecule in HG004 and HG002 carries nearby alleles identifying the maternal chromosome transmitted to HG002. HG004 also has reference molecules on that chromosome. The result supports transmitted maternal mosaicism in the sequenced material. Some chr11 molecules on the other platforms give conflicting or opposite assignments.
+At all three maternal shortlist sites, every Sequel II ALT molecule in HG004 and HG002 carries nearby alleles identifying the maternal chromosome transmitted to HG002. HG004 also has reference molecules on that chromosome. Chr9 shows the clearest Sequel II evidence for maternal mosaicism and transmission in this material. At chr6, the child also carries REF on the transmitted copy in 6/42 Sequel II and 4/14 Revio molecules, complicating a simple inherited-heterozygote interpretation. At chr11, some Revio and ONT molecules give conflicting or opposite assignments.
 
 ## Direct linkage through inherited markers
 
