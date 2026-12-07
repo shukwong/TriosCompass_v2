@@ -1,4 +1,4 @@
-"""Score four child PASS profiles from the immutable 2610686 GIAB 80x trio evidence."""
+"""Score child and parental PASS profiles from the archived 2610686 GIAB trio evidence."""
 import argparse
 from collections import Counter, defaultdict
 import csv
@@ -18,8 +18,15 @@ from score_child import BINS, SCORE_BINS, bin_vaf, wilson
 PROFILES = {
     "default": {},
     "child_amq50": {"min_child_alt_mapq": 50},
+    "child_alt5_amq50": {"min_child_alt": 5, "min_child_alt_mapq": 50},
     "strict": {"min_child_alt": 5, "max_parental_alt": 0},
     "strict_child_amq50": {"min_child_alt": 5, "max_parental_alt": 0, "min_child_alt_mapq": 50},
+}
+PARENT_PROFILES = {
+    "default": {},
+    "child_amq50": {"min_child_alt_mapq": 50},
+    "carrier_amq50": {"min_parent_alt_mapq": 50},
+    "both_amq50": {"min_child_alt_mapq": 50, "min_parent_alt_mapq": 50},
 }
 
 
@@ -46,6 +53,41 @@ def rate_fields(hits, total, metric):
     return {metric: estimate, "wilson95_low": lo, "wilson95_high": hi}
 
 
+def score_parent(row, counts, discordant):
+    role = replay.CLASS[row["classification"]]
+    people = replay.people(row)
+    child_mq, carrier_mq = (replay.caller.available_mapq(row[r + "_alt_mapq"]) for r in ("child", role))
+    child_ok = child_mq is not None and child_mq >= 50
+    carrier_ok = carrier_mq is not None and carrier_mq >= 50
+    for profile, opts in PARENT_PROFILES.items():
+        expected = (child_ok or "min_child_alt_mapq" not in opts) and (carrier_ok or "min_parent_alt_mapq" not in opts)
+        label, tier, _ = replay.caller.classify(people, **opts)
+        if label != row["classification"] or tier != ("PASS" if expected else "REVIEW"):
+            raise ValueError(f"Parental classification differs from measured MAPQ rule: {profile}, {replay.key(row)}")
+        counts[profile, role] += int(expected)
+    if child_ok != carrier_ok:
+        discordant.append(dict(chrom=row["chrom"], pos=row["pos"], ref=row["ref"], alt=row["alt"], carrier=role,
+                               child_alt_mapq=child_mq, carrier_alt_mapq=carrier_mq,
+                               failing_floor="child" if not child_ok else "carrier"))
+
+
+def residual_summary(calls):
+    """Count overlapping features among scored child PASS calls retained at MAPQ 50."""
+    strata = {
+        "all": calls,
+        "exactly_four_alt": [r for r in calls if r["child_alt"] == 4],
+        "alt_bq_below_30": [r for r in calls if r["child_alt_bq"] < 30],
+        "mutect_only": [r for r in calls if r["sources"] == "M2"],
+        "four_alt_and_bq_below_30": [r for r in calls if r["child_alt"] == 4 and r["child_alt_bq"] < 30],
+        "four_alt_and_mutect_only": [r for r in calls if r["child_alt"] == 4 and r["sources"] == "M2"],
+        "strict_counts": [r for r in calls if r["child_alt"] >= 5 and r["max_parent_alt"] == 0],
+        "strict_counts_and_bq_at_least_30": [r for r in calls if r["child_alt"] >= 5 and r["max_parent_alt"] == 0
+                                             and r["child_alt_bq"] >= 30],
+    }
+    return [dict(feature=feature, TP=sum(r["truth"] for r in rows), FP=sum(1 - r["truth"] for r in rows))
+            for feature, rows in strata.items()]
+
+
 def score():
     manifest = verify_inputs()
     evidence = ARCHIVE / "GIAB.evidence.tsv.gz"
@@ -65,11 +107,15 @@ def score():
     burden, scored, recall, overlap, quality = (Counter() for _ in range(5))
     matched = set()
     dep_positions = Counter()
+    parent_pass = Counter()
+    discordant, retained = [], []
     total = baseline_pass = truth_phase_dependent = 0
     for row in records(evidence):
         total += 1
         k = replay.key(row)
         archived_pass = (row["classification"], row["tier"]) == ("child_mosaic", "PASS")
+        if row["tier"] == "PASS" and row["classification"] in replay.CLASS:
+            score_parent(row, parent_pass, discordant)
         if not archived_pass and k not in truth:
             continue
         if k in matched or k not in queries:
@@ -128,6 +174,11 @@ def score():
             if tier == "PASS":
                 burden[profile, stratum] += 1
                 if is_scored:
+                    if profile == "child_amq50":
+                        retained.append(dict(chrom=row["chrom"], pos=row["pos"], ref=row["ref"], alt=row["alt"],
+                                             truth=int(is_truth), observed_vaf_bin=obs_bin, child_alt=n_alt,
+                                             child_alt_bq=float(row["child_alt_bq"]), max_parent_alt=parental_alt,
+                                             sources=row["sources"]))
                     for group in ("5-30%", obs_bin):
                         scored[profile, group, "TP" if is_truth else "FP"] += 1
     if matched != queries.keys() or total != manifest["callset"]["all_evidence_rows"]:
@@ -163,6 +214,10 @@ def score():
             error_rows.append(dict(child_median_alt_mapq_below_50=int(low), parental_alt_observed=int(parent),
                                    TP=overlap["TP", low, parent], FP=overlap["FP", low, parent]))
 
+    parental_summary = [dict(profile=profile, paternal_pass=parent_pass[profile, "father"],
+                             maternal_pass=parent_pass[profile, "mother"],
+                             total_pass=parent_pass[profile, "father"] + parent_pass[profile, "mother"])
+                        for profile in PARENT_PROFILES]
     audit = dict(
         source_commit=manifest["code"]["frozen_modules_commit"],
         evidence_sha256=manifest["sha256"]["GIAB.evidence.tsv.gz"], evidence_rows=total,
@@ -177,7 +232,9 @@ def score():
     )
     return {**{name: replay.table(rows) for name, rows in [
         ("profiles.tsv", summary), ("precision_by_vaf.tsv", precision_rows),
-        ("recall_by_vaf.tsv", recall_rows), ("signal_overlap.tsv", error_rows)]},
+        ("recall_by_vaf.tsv", recall_rows), ("signal_overlap.tsv", error_rows),
+        ("broad_parent_mapq.tsv", parental_summary), ("broad_parent_discordant.tsv", discordant),
+        ("retained_child_calls.tsv", retained), ("residual_features.tsv", residual_summary(retained))]},
         "audit.json": json.dumps(audit, indent=2) + "\n"}
 
 
@@ -191,4 +248,4 @@ if __name__ == "__main__":
             path.write_text(data)
         elif path.read_text() != data:
             raise ValueError(f"Archived child MAPQ replay differs: {path}")
-    print("Archived child MAPQ profiles, VAF tables, signal overlap and phase dependencies verified.")
+    print("Verified archived child and parental MAPQ profiles, VAF strata, residual calls and phase dependencies.")

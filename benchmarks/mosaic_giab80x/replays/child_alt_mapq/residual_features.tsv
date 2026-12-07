@@ -1,0 +1,9 @@
+feature	TP	FP
+all	79	40
+exactly_four_alt	1	26
+alt_bq_below_30	0	12
+mutect_only	9	33
+four_alt_and_bq_below_30	0	10
+four_alt_and_mutect_only	1	25
+strict_counts	77	5
+strict_counts_and_bq_at_least_30	77	4

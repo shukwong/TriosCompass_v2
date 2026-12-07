@@ -77,5 +77,8 @@ jobs:
           python benchmarks/mosaic_giab80x/replays/child_alt_mapq/score_archive.py
           python benchmarks/mosaic_giab80x/replays/child_alt_mapq/live/verify.py
           python benchmarks/mosaic_giab80x/replays/child_alt_mapq/regions/verify.py
+          python benchmarks/mosaic_giab80x/replays/current_genome/verify.py
+          python benchmarks/mosaic_giab80x/replays/current_genome/count_profiles.py
+          python benchmarks/mosaic_platinum1463/evaluate.py
       - name: Check patch whitespace
         run: git diff --check

@@ -1,0 +1,46 @@
+{
+  "archive": "2610686",
+  "source": "f0e15ba",
+  "candidate_inventory": {
+    "both": 739719,
+    "changed_sources": 0,
+    "changed_classification": 1043,
+    "changed_tier": 1170,
+    "changed_reason": 1459,
+    "changed_any_alt": 0,
+    "changed_any_dp": 0,
+    "changed_any_phase": 13930,
+    "changed_any_marker_pos": 37147,
+    "archived_only": 0,
+    "current_only": 0
+  },
+  "pass_transitions": {
+    "child_mosaic": {
+      "retained": 1134,
+      "gained": 0,
+      "lost": 0,
+      "current_candidate_marker_reviews": 0,
+      "lost_current_candidate_marker_review": 0,
+      "archived_pass": 1134,
+      "current_pass": 1134
+    },
+    "paternal_mosaic": {
+      "retained": 639,
+      "current_candidate_marker_reviews": 105,
+      "lost": 127,
+      "lost_current_candidate_marker_review": 99,
+      "gained": 16,
+      "archived_pass": 766,
+      "current_pass": 655
+    },
+    "maternal_mosaic": {
+      "retained": 501,
+      "gained": 20,
+      "lost": 99,
+      "lost_current_candidate_marker_review": 72,
+      "current_candidate_marker_reviews": 79,
+      "archived_pass": 600,
+      "current_pass": 521
+    }
+  }
+}

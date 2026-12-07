@@ -1,5 +1,7 @@
 # Genome-wide reclassification of the 80× GIAB trio
 
+The current `f0e15ba` benchmark remeasures all autosomes from the trio’s alignments and rebuilds the coverage mask. The default family VCF has 1,134 child PASS and 1,176 parental PASS. The earlier replays below document how the candidate and marker policies evolved. [Current default and tuned genomes, with gained and lost alleles](current_genome/README.md) · [Independent public blood trio](../../mosaic_platinum1463/README.md)
+
 A child ALT median MAPQ floor of 50 retained 79 truth PASS calls and reduced scored false positives from 108 to 40 in the archived HG002 genome replay. With at least five child ALT fragments and zero parental ALT fragments it retained 77 truth PASS and five false positives. The floor is optional for both child mosaics and the child in proposed parental transmissions. [Scored regions, by-VAF results and direct BAM checks](child_alt_mapq/README.md)
 
 The candidate-phase dependency check leaves eight paternal and eight maternal PASS calls after demoting five of the 21 prior parental z ≥ 5 calls. The prior mean-depth plus MAPQ shortlist of five and pairwise plus MAPQ shortlist of three are unchanged. [Direct GIAB remeasurement and exact marker alleles](candidate_marker_audit/README.md)
