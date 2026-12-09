@@ -5,6 +5,8 @@ from pathlib import Path
 
 import yaml
 
+from calibration_evidence import iter_review_tsv
+
 
 def read_yaml(path):
     with open(path, encoding="utf-8") as stream:
@@ -42,7 +44,7 @@ def archive_files(files):
 
 
 def read_manifest(path):
-    """Load run_id/config TSV records and anchor dataset paths to each run's workdir."""
+    """Load dataset paths from each run's workdir and archive overrides from the manifest."""
     path = Path(path).absolute()
     runs = {}
     roots = {}
@@ -51,7 +53,7 @@ def read_manifest(path):
         fields = reader.fieldnames or []
         if not {"run_id", "config"} <= set(fields) or len(fields) != len(set(fields)):
             raise ValueError(f"{path}: expected unique TSV columns including run_id and config")
-        unexpected = set(fields) - {"run_id", "config", "workdir"}
+        unexpected = set(fields) - {"run_id", "config", "workdir", "output_dir"}
         if unexpected:
             raise ValueError(f"{path}: unsupported manifest columns {sorted(unexpected)}")
         for row in reader:
@@ -65,6 +67,8 @@ def read_manifest(path):
             config_path = path.parent / row["config"]
             workdir = path.parent / row["workdir"] if row.get("workdir") else config_path.parent
             config = read_yaml(config_path)
+            if row.get("output_dir"):
+                config["output_dir"] = str(path.parent / row["output_dir"])
             try:
                 for mapping, key in ((config, "output_dir"), (config, "ped_dir"),
                                      (config["ref"], "sequence"), (config["call_dnm"], "interval")):
@@ -84,6 +88,34 @@ def read_manifest(path):
     if not runs:
         raise ValueError(f"{path}: no runs in manifest")
     return runs
+
+
+def read_trio_reviews(path, review_files=None):
+    """Attach manifest IDs to each trio's original IGV sheet before allele matching."""
+    path = Path(path).absolute()
+    labels = {"true": "TP", "false": "FP", "": "unreviewed"}
+    rows = []
+    required = ("run_id", "family_id", "child_id", "review_tsv")
+    for entry, where in iter_review_tsv(path, required):
+        for key in required:
+            if not entry[key]:
+                raise ValueError(f"{where}: {key} is required")
+        sheet = path.parent / entry["review_tsv"]
+        if review_files is not None:
+            review_files.append(str(sheet))
+        for record, source_row in iter_review_tsv(sheet, ("chr", "pos", "ref", "alt", "Remark")):
+            remark = record["Remark"].lower()
+            if remark not in labels:
+                raise ValueError(f"{source_row}: expected TRUE, FALSE, or blank in Remark, got {record['Remark']!r}")
+            rows.append({
+                "run_id": entry["run_id"], "family_id": entry["family_id"], "child_id": entry["child_id"],
+                "chrom": record["chr"], "pos_1based": record["pos"], "ref": record["ref"], "alt": record["alt"],
+                "label": labels[remark], "source_row": source_row, "Remark": record["Remark"],
+                "IGV_result": record.get("IGV_result", ""), "Source": record.get("Source", ""),
+            })
+    if not rows:
+        raise ValueError(f"{path}: the trio review inputs contain no alleles")
+    return rows
 
 
 def resolve_run(runs, family_id, explicit_run_id, where):

@@ -2,6 +2,8 @@
 
 Use IGV reviews of de novo SNVs and indels to compare dataset-specific `call_dnm` settings. Use automatic search to learn cutoffs from pooled TP and FP reviews, or supply named profiles for a comparison. The calibration command reads completed family callsets and replays the production slivar filters and DV/HC merge. It runs on CPUs. Its inputs are the run’s effective YAML, reference FASTA and index, callable BED, family PEDs, and the VCFs listed below. Run commands from the original workflow working directory if the dataset YAML uses relative paths.
 
+For SGE installation and job submission, follow the [SGE calibration guide](SGE_SMALL_VARIANT_CALIBRATION.md).
+
 ## Supply de novo reviews
 
 Give each alternate allele one row per family and child. A combined tab-separated file has this header.
@@ -109,6 +111,43 @@ batch_B	FAM12	child12	chr1	105	A	C	TP
 Supply the externally reviewed allele even when neither DV nor HC emitted it. The evidence table keeps the TP in its original run, records missing caller fields as `.`, and counts it as missed in the reviewed TP denominator. The same allele observed in another trio cannot supply its evidence.
 
 The baseline is replayed and audited separately for each run and family. Named candidate profiles must resolve to one set of absolute cutoffs across the pooled runs. If their baseline values differ, specify the fields that differ in the candidate YAML. Omitting both `--profiles` and `--auto-search` runs the per-run baseline audits alone. Output tables identify the run on individual decisions, evidence, archive audits and workload. The profile summary pools run-level observations. Repeated measurements of the same family/child/allele count once toward the minimum distinct labels needed for a recommendation. Keep family, child and contig naming consistent for repeated trios. Holding out a family holds out all its runs. Opposing TP and FP labels for the same biological allele across runs require adjudication before selection.
+
+### Use an original IGV review TSV per trio
+
+Create `runs.tsv` with **one row per original analysis**. Absolute paths may point to different shared filesystems. The example uses literal tabs.
+
+```text
+run_id	config	workdir	output_dir
+run_A	/projects/A/config/dataset.yaml	/projects/A	/archive/2024/A/calls
+run_B	/analysis/B/effective.yaml	/analysis/B	/seq-storage/B/final
+```
+
+Use the **effective dataset YAML that generated each archive**, including the original `ped_dir`, `ref.sequence` and complete `call_dnm` settings with `interval`. A config's internal relative paths resolve from its `workdir`. The optional `output_dir` column overrides the location of the archived calls. Point it to the directory containing `glnexus/`, `gatk_cgp/`, `slivar/` and the other caller subdirectories. A blank uses the YAML's output path. Relative paths in `runs.tsv`, including an output override, resolve from the manifest directory. All analyses must use the same assembly.
+
+Save a tab-separated file, `trios.tsv`, with one row per review sheet. Use the family and child IDs from the PED. Multiple trios from one analysis share its `run_id` from `runs.tsv`. The `review_tsv` paths can be absolute or relative to `trios.tsv`.
+
+```text
+run_id	family_id	child_id	review_tsv
+run_A	FAM01	CHILD01	/reviews/round1/FAM01.tsv
+run_B	FAM12	CHILD12	/other/reviewed/FAM12.tsv
+```
+
+Leave the original TSVs in their own directories with their current header.
+
+```text
+chr	pos	ref	alt	IGV_result	Remark	Source
+```
+
+- `Remark=TRUE` supplies a reviewed de novo TP. `Remark=FALSE` supplies an FP. A blank stays unreviewed and is excluded from scoring. Unexpected values stop import with the sheet's filename and line number. The importer ignores case and surrounding whitespace when reading the label. The evidence table keeps `IGV_result`, `Remark` and `Source` in `review_provenance`.
+- Use 1-based VCF positions and contig names on the original reference. Include independently reviewed de novo TPs even if the archived callers missed them.
+
+```bash
+python "$repo/workflow/scripts/calibrate_small_variants.py" \
+  --run-manifest runs.tsv --trio-reviews trios.tsv --reference-build GRCh38 \
+  --auto-search --heldout-family FAM12 --min-tp-retention 0.95 --outdir pooled-igv
+```
+
+In Snakemake, set `calibration.run_manifest` and `calibration.trio_reviews` to the two manifests. This input mode replaces `reviews`, `tp` and `fp`.
 
 ## Prepare additional IGV reviews
 

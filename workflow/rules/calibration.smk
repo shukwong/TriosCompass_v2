@@ -7,7 +7,7 @@ _cal_helpers = [workflow.source_path("../scripts/" + name) for name in (
     "calibration_evidence.py", "calibration_manifest.py", "calibration_profiles.py", "calibration_search.py", "dnm_filter.py")]
 sys.path.insert(0, os.path.dirname(_cal_helpers[0]))
 from calibration_evidence import read_review_rows
-from calibration_manifest import archive_files, family_inputs, read_manifest, route_reviews
+from calibration_manifest import archive_files, family_inputs, read_manifest, read_trio_reviews, route_reviews
 
 _cal = config["calibration"]
 _cal_dir = output_dir + "/calibration"
@@ -16,8 +16,14 @@ if "run_manifest" in _cal and (not isinstance(_cal_manifest, str) or not _cal_ma
     raise ValueError("calibration.run_manifest must be a TSV path")
 if _cal_manifest and "source_dir" in _cal:
     raise ValueError("Set only one of calibration.run_manifest and calibration.source_dir")
-if bool(_cal.get("reviews")) == bool(_cal.get("tp") or _cal.get("fp")):
-    raise ValueError("Specify calibration.reviews or calibration.tp and/or calibration.fp")
+_cal_trio_reviews = _cal.get("trio_reviews")
+if "trio_reviews" in _cal and (not isinstance(_cal_trio_reviews, str) or not _cal_trio_reviews.strip()):
+    raise ValueError("calibration.trio_reviews must be a TSV path")
+if _cal_trio_reviews and not _cal_manifest:
+    raise ValueError("calibration.trio_reviews requires calibration.run_manifest")
+if sum(map(bool, (_cal_trio_reviews, _cal.get("reviews"), _cal.get("tp") or _cal.get("fp")))) != 1:
+    raise ValueError("Specify one review source: calibration.trio_reviews, calibration.reviews, "
+                     "or calibration.tp and/or calibration.fp")
 
 _cal_labels = []
 _cal_args = []
@@ -61,7 +67,12 @@ if _cal.get("full_pool"):
 _cal_args.extend(["--min-tp-retention", str(_cal.get("min_tp_retention", 0.95)),
                   "--min-labels-per-class", str(_cal.get("min_labels_per_class", 5))])
 
-_cal_rows = read_review_rows(_cal_labels)
+if _cal_trio_reviews:
+    _cal_files.append(_cal_trio_reviews)
+    _cal_args.extend(["--trio-reviews", _cal_trio_reviews])
+    _cal_rows = read_trio_reviews(_cal_trio_reviews, review_files=_cal_files)
+else:
+    _cal_rows = read_review_rows(_cal_labels)
 if _cal_manifest:
     _cal_runs = read_manifest(_cal_manifest)
     _cal_grouped = route_reviews(_cal_runs, _cal_rows)

@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 
 from calibration_evidence import assembly_id, extract_family, normalize_reviews, read_review_rows
-from calibration_manifest import archive_files, family_inputs, read_manifest, read_yaml, route_reviews
+from calibration_manifest import archive_files, family_inputs, read_manifest, read_trio_reviews, read_yaml, route_reviews
 from calibration_profiles import compare_profiles, replay_family, resolve_profiles, validate_score_options
 from calibration_search import learn_profiles
 
@@ -27,7 +27,7 @@ def configure_run(parser, *, allow_manifest=False):
     source.add_argument("--config", help="Effective dataset YAML used for the archived run")
     source.add_argument("--settings-json", help=argparse.SUPPRESS)
     if allow_manifest:
-        source.add_argument("--run-manifest", type=Path, help="TSV of run_id, config and optional workdir")
+        source.add_argument("--run-manifest", type=Path, help="TSV of run_id, config and optional workdir and output_dir")
     parser.add_argument("--reference-build", help="Build name used in review files (defaults to ref.build)")
     parser.add_argument("--outdir", type=Path, required=True, help="New or empty output directory")
 
@@ -54,9 +54,16 @@ def calibrate(args):
         raise ValueError("--auto-search requires at least one --heldout-family for independent validation")
     sources = [(path, label) for paths, label in (
         (args.reviews, None), (args.tp, "TP"), (args.fp, "FP")) for path in paths]
-    if not sources or (args.reviews and (args.tp or args.fp)):
-        raise ValueError("Use --reviews, or use --tp and/or --fp for fixed-label lists")
-    raw_rows = read_review_rows(sources)
+    if args.trio_reviews:
+        if sources or not args.run_manifest:
+            raise ValueError("Use --trio-reviews with --run-manifest and without --reviews, --tp or --fp")
+        review_files = []
+        raw_rows = read_trio_reviews(args.trio_reviews, review_files)
+        sources = [(path, None) for path in review_files]
+    else:
+        if not sources or (args.reviews and (args.tp or args.fp)):
+            raise ValueError("Use --reviews, --tp and/or --fp, or --trio-reviews")
+        raw_rows = read_review_rows(sources)
     if args.run_manifest:
         configs = read_manifest(args.run_manifest)
         by_run = route_reviews(configs, raw_rows)
@@ -117,6 +124,8 @@ def calibrate(args):
         "min_labels_per_class": args.min_labels_per_class,
         "scope": "full_candidate_pool" if args.full_pool else "reviewed_sites",
     }
+    if args.trio_reviews:
+        metadata["trio_reviews"] = str(args.trio_reviews.absolute())
     if args.run_manifest:
         metadata.update(run_manifest=str(args.run_manifest.absolute()), runs=provenance)
     else:
@@ -181,6 +190,8 @@ def calibrate(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     configure_run(parser, allow_manifest=True)
+    parser.add_argument("--trio-reviews", type=Path,
+                        help="TSV of run_id, family_id, child_id and review_tsv for per-trio IGV sheets")
     parser.add_argument("--reviews", action="append", default=[], help="Combined TSV with a label column")
     parser.add_argument("--tp", action="append", default=[], help="IGV-reviewed true de novo alleles (TSV)")
     parser.add_argument("--fp", action="append", default=[], help="IGV-reviewed false de novo alleles (TSV)")

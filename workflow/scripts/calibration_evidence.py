@@ -50,34 +50,40 @@ def _sites_vcf(path, records, contigs):
             out.write(f"{chrom}\t{pos}\t{ident}\t{ref}\t{alt}\t.\tPASS\t.\n")
 
 
+def iter_review_tsv(path, required):
+    """Read tab-separated review or mapping rows with file and line provenance."""
+    with open(path, newline="", encoding="utf-8-sig") as source:
+        reader = csv.DictReader(source, delimiter="\t")
+        fields = reader.fieldnames or []
+        missing = set(required).difference(fields)
+        if missing:
+            raise ValueError(f"{path}: missing columns {', '.join(sorted(missing))}")
+        if len(set(fields)) != len(fields):
+            raise ValueError(f"{path}: duplicate column names")
+        for fields in reader:
+            where = f"{path}:{reader.line_num}"
+            if None in fields or None in fields.values():
+                raise ValueError(f"{where}: row length differs from header")
+            yield {key: value.strip() for key, value in fields.items()}, where
+
+
 def read_review_rows(sources):
     """Parse (TSV path, fixed label or None) pairs before selecting the run FASTA."""
     originals = []
     for path, fixed_label in sources:
-        with open(path, newline="", encoding="utf-8-sig") as source:
-            reader = csv.DictReader(source, delimiter="\t")
-            required = {"family_id", "child_id", *ALLELE_COLUMNS}
-            if fixed_label is None:
-                required.add("label")
-            missing = required.difference(reader.fieldnames or ())
-            if missing:
-                raise ValueError(f"{path}: missing columns {', '.join(sorted(missing))}")
-            if len(set(reader.fieldnames)) != len(reader.fieldnames):
-                raise ValueError(f"{path}: duplicate column names")
-            for fields in reader:
-                where = f"{path}:{reader.line_num}"
-                if None in fields or None in fields.values():
-                    raise ValueError(f"{where}: row length differs from header")
-                row = {k: v.strip() for k, v in fields.items()}
-                row_label = row.get("label", "").lower()
-                label = str(fixed_label).lower() if fixed_label is not None else row_label
-                if label not in LABELS or (row_label and row_label != label):
-                    raise ValueError(f"{where}: invalid or inconsistent review label")
-                row["label"] = LABELS[label]
-                if not row["family_id"] or not row["child_id"]:
-                    raise ValueError(f"{where}: family_id and child_id are required")
-                row["source_row"] = where
-                originals.append(row)
+        required = {"family_id", "child_id", *ALLELE_COLUMNS}
+        if fixed_label is None:
+            required.add("label")
+        for row, where in iter_review_tsv(path, required):
+            row_label = row.get("label", "").lower()
+            label = str(fixed_label).lower() if fixed_label is not None else row_label
+            if label not in LABELS or (row_label and row_label != label):
+                raise ValueError(f"{where}: invalid or inconsistent review label")
+            row["label"] = LABELS[label]
+            if not row["family_id"] or not row["child_id"]:
+                raise ValueError(f"{where}: family_id and child_id are required")
+            row["source_row"] = where
+            originals.append(row)
     if not originals:
         raise ValueError("The review inputs contain no alleles")
     return originals

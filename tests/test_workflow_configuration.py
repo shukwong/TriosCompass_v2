@@ -168,6 +168,30 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("inside the calibration output directory", output)
 
+        # Each trio sheet and the mapping file are tracked inputs. Referenced sheets
+        # inside the replaceable calibration results directory must also be rejected.
+        mapping = runs / "trios.tsv"
+        sheet_header = "chr\tpos\tref\talt\tIGV_result\tRemark\tSource\n"
+        rows = ["run_id\tfamily_id\tchild_id\treview_tsv\n"]
+        for run_id, family in (("first", "FAM1"), ("second", "FAM2")):
+            sheet = runs / run_id / "IGV review.tsv"
+            sheet.write_text(sheet_header + "chr1\t105\tA\tC\t.\tTRUE\t.\n")
+            rows.append(f"{run_id}\t{family}\tkid\t{sheet.relative_to(runs)}\n")
+        mapping.write_text("".join(rows))
+        del self.config["calibration"]["reviews"]
+        self.config["calibration"]["trio_reviews"] = str(mapping)
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        self.assertIn("--trio-reviews", output)
+        self.assertIn(str(mapping), output)
+        self.assertIn(str(sheet), output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+
+        nested.write_text(sheet.read_text())
+        rows[-1] = f"second\tFAM2\tkid\t{nested}\n"
+        mapping.write_text("".join(rows))
+        _, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
+        self.assertIn("inside the calibration output directory", output)
+
     def test_calibration_rejects_invalid_search_settings(self):
         for options, message in (
             ({"auto_search": "true"}, "calibration.auto_search must be true or false"),

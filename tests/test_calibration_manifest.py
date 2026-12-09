@@ -85,6 +85,26 @@ def read_tsv(path):
         return list(csv.DictReader(stream, delimiter="\t"))
 
 
+NATIVE_HEADER = "chr\tpos\tref\talt\tIGV_result\tRemark\tSource\n"
+
+
+class TrioReviewInputTests(unittest.TestCase):
+    def test_invalid_remark_reports_original_file_and_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sheet = root / "trio.tsv"
+            sheet.write_text(NATIVE_HEADER + "chr1\t3\tA\tG\tTRUE\tmaybe\tHC\n")
+            mapping = root / "trios.tsv"
+            mapping.write_text("run_id\tfamily_id\tchild_id\treview_tsv\neast\tA\tA_child\ttrio.tsv\n")
+            result = subprocess.run([sys.executable, str(CLI), "--run-manifest", str(root / "runs.tsv"),
+                                     "--trio-reviews", str(mapping), "--outdir", str(root / "out")],
+                                    text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f"{sheet}:2", result.stderr)
+            self.assertIn("Remark", result.stderr)
+            self.assertIn("maybe", result.stderr)
+
+
 @unittest.skipUnless(TOOLS, "requires bcftools, slivar, pysam, and PyYAML")
 class ManifestTests(unittest.TestCase):
     def setUp(self):
@@ -156,6 +176,36 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual((row["archived_count"], row["replay_count"], row["mismatched_keys"]), (count, count, "0"))
             self.assertEqual(row["archived_sha256"], row["replay_sha256"])
         self.assertFalse((self.out / "recommended.yaml").exists())
+
+    def test_native_trio_sheets_match_canonical_reviews_across_archives(self):
+        legacy = self.run_cli()
+        self.assertEqual(legacy.returncode, 0, legacy.stderr)
+        mapping = self.root / "trios.tsv"
+        first = self.alpha / "review.tsv"
+        second = self.beta / "review.tsv"
+        first.write_text(NATIVE_HEADER + "chr1\t3\tA\tG\tFALSE\t true \tDV\n"
+                         "chr1\t8\tA\tG\tTRUE\tFALSE\tHC\n")
+        second.write_text(NATIVE_HEADER + "chr1\t3\tA\tG\tFALSE\tTRUE\texternal\n"
+                          "chr1\t20\tA\tG\tTRUE\t\tHC\n")
+        mapping.write_text("run_id\tfamily_id\tchild_id\treview_tsv\n"
+                           f"east\tA\tA_child\t{first}\nwest\tB\tB_child\trun B/review.tsv\n")
+        native = self.root / "native"
+        cmd = [sys.executable, str(CLI), "--run-manifest", str(self.manifest), "--trio-reviews", str(mapping),
+               "--profiles", str(self.profiles), "--outdir", str(native)]
+        result = subprocess.run(cmd, cwd=self.root.parent, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        counts = ("profile", "split", "variant_type", "TP", "TP_retained", "FP", "FP_retained")
+        def scores(folder):
+            return [tuple(row[k] for k in counts) for row in read_tsv(folder / "profile_summary.tsv")]
+        self.assertEqual(scores(native), scores(self.out))
+        evidence = {(row["run_id"], row["pos_1based"]): row for row in read_tsv(native / "reviewed_evidence.tsv")}
+        self.assertEqual(evidence["west", "20"]["label"], "unreviewed")
+        self.assertEqual(evidence["east", "3"]["dv_present"], "1")
+        missed = evidence["west", "3"]
+        self.assertEqual((missed["label"], missed["dv_present"]), ("TP", "0"))
+        source, = json.loads(missed["review_provenance"])
+        self.assertEqual((source["Remark"], source["IGV_result"], source["Source"], source["source_row"]),
+                         ("TRUE", "FALSE", "external", f"{second}:2"))
 
     def test_missing_run_id_for_ambiguous_family(self):
         # A has calls in both independent runs. The external TP sheet includes an
