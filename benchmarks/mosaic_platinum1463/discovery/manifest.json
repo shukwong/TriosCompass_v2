@@ -1,0 +1,36 @@
+{
+  "dv": {
+    "record_sha256": "8dc93926502836f7f456273f535817877c673471be20df7cbf6c0d077b871246",
+    "records": 838,
+    "samples": [
+      "2188",
+      "2189",
+      "2209"
+    ],
+    "sha256": "e46a730f3018776dfb4ee431a0258cb685a295513e9658a7990e19d7360aca77",
+    "source_sha256": "39c9e7dbad89520c6eac7dcfd78e36eb15508f8ce859ad77a50c2d92d9142202",
+    "tbi_sha256": "5efa96fb84e326329b22e533f808141afbac8336b9889b417de96b77177dc467"
+  },
+  "hc": {
+    "record_sha256": "fb5f692d9a0fcd0f85c570a52b1051aa1898cc57dbe673f83ece03fa1a8c1e62",
+    "records": 851,
+    "samples": [
+      "2188",
+      "2189",
+      "2209"
+    ],
+    "sha256": "23c02df1b9a12d31ae2b3b80a41f3d3bd9ac6b32aa2a4076c8f824af925b1878",
+    "source_sha256": "e904f6eb3cebf4bc394f30d6749145c040e2c93d88bd4b4ae7ce0721dcd65cc0",
+    "tbi_sha256": "b3603aea8a93f99e9cd49e7469b403667f3530d93984123cd50d4b19f640272b"
+  },
+  "mutect": {
+    "record_sha256": "14d3d5e26af7ed8439829e22ba64ae1f9e83490b28e7cec6e4a21312deafd0cb",
+    "records": 713,
+    "samples": [
+      "2189"
+    ],
+    "sha256": "6f7fbe2f59b049acdb8c9ea0cc20b90e47e7bfc4b674fe149ed4a1e532c79620",
+    "source_sha256": "dccc3c101f436a004cb34a8f6241a6c6fd983eeb9e6dd6bbca0a63eaf488774f",
+    "tbi_sha256": "ea1222ca220cee8c72c25151c5cb7af542bfcaef704c973c544d7f83a63bae78"
+  }
+}

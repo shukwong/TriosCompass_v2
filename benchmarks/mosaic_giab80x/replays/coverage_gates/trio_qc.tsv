@@ -1,0 +1,4 @@
+family	sample	role	ped_sex	expected_pattern	expectation_source	autosomal_median_depth	x_to_autosomes	y_to_autosomes	coverage_pattern	status	reason
+GIAB	HG003_NA24149_father	father	1	XY-like	PED	77.187672	0.55883114	0.14692923	XY-like	MATCH	Coverage agrees with expected pattern
+GIAB	HG004_NA24143_mother	mother	2	XX-like	PED	76.582828	1.078219	0.00064472678	XX-like	MATCH	Coverage agrees with expected pattern
+GIAB	HG002_NA24385_son	child	1	XY-like	PED	77.468281	0.57237095	0.13863134	XY-like	MATCH	Coverage agrees with expected pattern

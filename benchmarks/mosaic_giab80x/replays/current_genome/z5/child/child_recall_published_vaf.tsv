@@ -1,0 +1,13 @@
+vaf_basis	scope	vaf_bin	n_truth	raw_discovered	raw_discovered_rate	raw_discovered_ci_low	raw_discovered_ci_high	trio_remeasured	trio_remeasured_rate	trio_remeasured_ci_low	trio_remeasured_ci_high	child_pass	child_pass_rate	child_pass_ci_low	child_pass_ci_high	child_pass_or_review	child_pass_or_review_rate	child_pass_or_review_ci_low	child_pass_or_review_ci_high	archived_germline_overlap	archived_germline_overlap_rate	archived_germline_overlap_ci_low	archived_germline_overlap_ci_high
+published	all_truth	ALL	85	85	1.0	0.956761	1	85	1.0	0.956761	1	79	0.929412	0.854439	0.967249	85	1.0	0.956761	1	1	0.011765	0.00208	0.063672
+published	all_truth	<5%	0	0	.	.	.	0	.	.	.	0	.	.	.	0	.	.	.	0	.	.	.
+published	all_truth	5-<10%	31	31	1.0	0.889745	1	31	1.0	0.889745	1	27	0.870968	0.711476	0.948657	31	1.0	0.889745	1	0	0.0	0	0.110255
+published	all_truth	10-<20%	53	53	1.0	0.932418	1.0	53	1.0	0.932418	1.0	52	0.981132	0.900571	0.996662	53	1.0	0.932418	1.0	0	0.0	0	0.067582
+published	all_truth	20-30%	1	1	1.0	0.206549	1.0	1	1.0	0.206549	1.0	0	0.0	0	0.793451	1	1.0	0.206549	1.0	1	1.0	0.206549	1.0
+published	all_truth	>30%	0	0	.	.	.	0	.	.	.	0	.	.	.	0	.	.	.	0	.	.	.
+published	coverage_callable	ALL	85	85	1.0	0.956761	1	85	1.0	0.956761	1	79	0.929412	0.854439	0.967249	85	1.0	0.956761	1	1	0.011765	0.00208	0.063672
+published	coverage_callable	<5%	0	0	.	.	.	0	.	.	.	0	.	.	.	0	.	.	.	0	.	.	.
+published	coverage_callable	5-<10%	31	31	1.0	0.889745	1	31	1.0	0.889745	1	27	0.870968	0.711476	0.948657	31	1.0	0.889745	1	0	0.0	0	0.110255
+published	coverage_callable	10-<20%	53	53	1.0	0.932418	1.0	53	1.0	0.932418	1.0	52	0.981132	0.900571	0.996662	53	1.0	0.932418	1.0	0	0.0	0	0.067582
+published	coverage_callable	20-30%	1	1	1.0	0.206549	1.0	1	1.0	0.206549	1.0	0	0.0	0	0.793451	1	1.0	0.206549	1.0	1	1.0	0.206549	1.0
+published	coverage_callable	>30%	0	0	.	.	.	0	.	.	.	0	.	.	.	0	.	.	.	0	.	.	.

@@ -1,0 +1,372 @@
+{
+  "inputs": {
+    "commit": "f0e15ba00fc20154b18218f01b6093cf676755a9",
+    "sources": {
+      "mosaic_snv.py": "2d5b173b857afe9fd6fe8897659639361124b141134449e58795c93ae68c125a",
+      "mosaic_report.py": "01f2ca7e942a56c6dea82170221f579952023cd3a63fd3d4dae2b09ae2dc19eb",
+      "mosaic_callable.awk": "823edea1d8884701b2f6ddfdbab3448a0525545897aae727cea9d41343f0bcd5",
+      "score_child.py": "5ea73253c606fadaa769bb20173eace74e5df9bdf5b7d37c4108a839e935caf1"
+    },
+    "runner_sha256": "a738e9730c5afc0dc0d9b0a60543586e8e7ac7658f1deae1eb535e32f6ddc9cd",
+    "python": "3.9.15",
+    "pysam": "0.21.0",
+    "samtools": "1.23+htslib-1.23",
+    "bams": [
+      {
+        "sample": "HG002_NA24385_son",
+        "name": "HG002_NA24385_son_80X.bam",
+        "bytes": 178146137376,
+        "index_sha256": "2de0295963019b3c5919e2296c080734c24fef814a3db08e75b68974d5ca4489"
+      },
+      {
+        "sample": "HG003_NA24149_father",
+        "name": "HG003_NA24149_father_80X.bam",
+        "bytes": 179950435631,
+        "index_sha256": "5de00e780bb01ef8da3453c3209cee5f7e5d9219d8bda79985dde3e651667743"
+      },
+      {
+        "sample": "HG004_NA24143_mother",
+        "name": "HG004_NA24143_mother_80X.bam",
+        "bytes": 181256304139,
+        "index_sha256": "2b754453bfbba7d419c757f3e0807e99c9cfb65b32309ff29e70f786d031f978"
+      }
+    ],
+    "joint_vcf_sha256": {
+      "GIAB.dv_combined.vcf.gz": "193112c70c04d0a5c46d8bbccbe8032e14d14c0cede89dc583544ef77ab323fe",
+      "GIAB.genotype_gvcf.g.vcf.gz": "16dc738b13aa28ccb732074e54970b9e1c5f5f3809bb6abd6b228462fe82b83d"
+    },
+    "mutect_files": 300,
+    "mutect_checksum_list_sha256": "acf3cb80867b01baa448c43beef9613fd585a5743aacdf5b549ec54246937ee0",
+    "dnm_consensus_sha256": {
+      "GIAB.dnm.vcf.gz": "92b8652a182e845772fcd730c14a5a78f96b06e127c14e5b24ba924dc1d0e655",
+      "GIAB.dnm.vcf.gz.tbi": "0e7f2f49e3df8efbebc72850a590e938e781e10b5ff3d4de5be9e466ddf7637a"
+    },
+    "joint_index_sha256": {
+      "GIAB.dv_combined.vcf.gz.tbi": "84b60531fb9ecf7c64e5c3ad3abb72684b34e4aaaa78a1a5e7779e8d97b63218",
+      "GIAB.genotype_gvcf.g.vcf.gz.tbi": "12be1a3f9d440b37fbf9ca3eb9ba3682b121e9f01d2abb7dec37dbb7084c3b4f"
+    },
+    "mutect_index_checksum_list_sha256": "5c09afe14dc6f97f8cc4826824e0b59f122050cee7cb5ceae2a2520925d78c89",
+    "reference_sha256": "93157a161863464c9435062fd67c173fdaf99cb8b32f1455018361387ffa5564",
+    "reference_index_sha256": "edefd93c489dc1baefad312f40388089f8db5cf6dcc3ba0955669ead274e8b6b",
+    "truth_sha256": {
+      "HG002_GRCh38_MosaicSNVv1.1.vcf.gz": "c30fabbb23e25f3eb0bf08c9b39edc3bb731db612b83f8874225d0c1c53a48d0",
+      "HG002_GRCh38_MosaicSNVv1.1.bed": "d80eae760c5581f22205cb4845db99f1f5501662e02be8a03ad3a2aa3873502f",
+      "HG002_GRCh38_MosaicSNVv1.1_GermlineV4.2.1.vcf.gz": "e4420e7090e546341164e486d6f21ac992f16e272dcf5d144981f0f1ab829a71",
+      "HG002_GRCh38_MosaicSNVv1.1_GermlineV4.2.1.vcf.gz.tbi": "45c27846d177b4a154bcba097f93fad9e0a3afba695acc70717ee6ddf5851f90",
+      "HG002_GRCh38_mosaic_database.tsv": "c144be01cd94ffcd3d08d0d18fa9caa913d167805b4fea1bac1efee9bc9294c4"
+    },
+    "qc_sha256": "b36508e1c75f70d5ba9687e828b5088ada70ef8f815c66300fda5d3ef9ac7774",
+    "cores_sha256": "e0138dbdd77623ac0364dcbd9d0e6045f275bdacb2617d9fbee20e733422154c",
+    "cores": 300,
+    "measurement_pieces": 414,
+    "profiles": {
+      "default": {},
+      "z5": {
+        "min_parent_balance_z": 5,
+        "max_parent_depth_ratio": 1.5
+      },
+      "z5_both50": {
+        "min_parent_balance_z": 5,
+        "max_parent_depth_ratio": 1.5,
+        "min_child_alt_mapq": 50,
+        "min_parent_alt_mapq": 50
+      }
+    }
+  },
+  "profiles": {
+    "default": {
+      "settings": {},
+      "complete_output_sha256": {
+        "evidence.tsv.gz": "598a14016ee823d186fb778e9db8955e768e5c09a12a6f5ed5370b8b22c3c2eb",
+        "vcf.gz": "4a5498ce0c5ac3ad1bcc35e96eb830e29f74f34bf85d28a28c13d401a33e02ad",
+        "vcf.gz.tbi": "41bd71d022171524842f87ebc6c47cd7220b8d0c224157bc9bef90e9573a24ae",
+        "summary.json": "497eb6bdbc5f229f74171308f140bc03230097f61a6ad11085580055389e8b7c",
+        "callable.bed.gz": "5b0404f1bc9d4ebf95b79250c56293ec3f54af4ee573d619104602849e564ca1",
+        "parent_fragment_depth.tsv": "25031b28069580a06a9119c2d2141991ffb4ae72a4b670e1fd20268ad287659a"
+      },
+      "counts": [
+        {
+          "tier": "PASS",
+          "classification": "child_mosaic",
+          "count": 1134
+        },
+        {
+          "tier": "PASS",
+          "classification": "maternal_mosaic",
+          "count": 521
+        },
+        {
+          "tier": "PASS",
+          "classification": "paternal_mosaic",
+          "count": 655
+        },
+        {
+          "tier": "REJECT",
+          "classification": "artifact",
+          "count": 130569
+        },
+        {
+          "tier": "REJECT",
+          "classification": "constitutional_de_novo",
+          "count": 1121
+        },
+        {
+          "tier": "REJECT",
+          "classification": "inherited",
+          "count": 75867
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "child_mosaic",
+          "count": 56645
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "maternal_mosaic",
+          "count": 16923
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "paternal_mosaic",
+          "count": 16401
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "unresolved",
+          "count": 439883
+        }
+      ],
+      "total_evidence": 739719,
+      "coverage_callable_bp": 2638404883,
+      "candidate_phase_guard": {
+        "scope": "nominated_alleles_in_supplied_shards",
+        "review_reasons": {
+          "candidate_phase_marker_child": 158,
+          "candidate_phase_marker_father": 17,
+          "candidate_phase_marker_mother": 10
+        }
+      },
+      "normalized_depth_medians": {
+        "HG002_NA24385_son": 77.468281,
+        "HG003_NA24149_father": 77.187672,
+        "HG004_NA24143_mother": 76.582828
+      },
+      "uncompressed_evidence_sha256": "d3efd192825b73de23a67a4587d0452e6b7d259a4600b991f024def4923573a9",
+      "extra_piece_boundary_marker_roles": 0,
+      "verified_vcf_records": 532162
+    },
+    "z5": {
+      "settings": {
+        "min_parent_balance_z": 5,
+        "max_parent_depth_ratio": 1.5
+      },
+      "complete_output_sha256": {
+        "evidence.tsv.gz": "4daf74ea837bdeb1bc06c179f53d0b9b72cddf13af48ead4bfce00bc6a8f80d8",
+        "vcf.gz": "35d41002f4b1f4912f5e9e35a40855c8cd2aab53a7572cf82f01f20177260a7c",
+        "vcf.gz.tbi": "8769f5750824e675fdb94245dbd6002e92d01a278387ee54c850c5970077e0d4",
+        "summary.json": "34af53168db542a8bf311a19703432b9a9eab70c040b8c27a2e508aabb487e95",
+        "callable.bed.gz": "aa2c68effc871e74df66cad115c58d70fc05185b0e50bba1e88c623f4b6a3dbd",
+        "parent_fragment_depth.tsv": "25031b28069580a06a9119c2d2141991ffb4ae72a4b670e1fd20268ad287659a"
+      },
+      "counts": [
+        {
+          "tier": "PASS",
+          "classification": "child_mosaic",
+          "count": 1134
+        },
+        {
+          "tier": "PASS",
+          "classification": "maternal_mosaic",
+          "count": 8
+        },
+        {
+          "tier": "PASS",
+          "classification": "paternal_mosaic",
+          "count": 8
+        },
+        {
+          "tier": "REJECT",
+          "classification": "artifact",
+          "count": 130569
+        },
+        {
+          "tier": "REJECT",
+          "classification": "constitutional_de_novo",
+          "count": 1121
+        },
+        {
+          "tier": "REJECT",
+          "classification": "inherited",
+          "count": 75867
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "child_mosaic",
+          "count": 56645
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "maternal_mosaic",
+          "count": 17436
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "paternal_mosaic",
+          "count": 17048
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "unresolved",
+          "count": 439883
+        }
+      ],
+      "total_evidence": 739719,
+      "coverage_callable_bp": 2638404883,
+      "candidate_phase_guard": {
+        "scope": "nominated_alleles_in_supplied_shards",
+        "review_reasons": {
+          "candidate_phase_marker_child": 5
+        }
+      },
+      "normalized_depth_medians": {
+        "HG002_NA24385_son": 77.468281,
+        "HG003_NA24149_father": 77.187672,
+        "HG004_NA24143_mother": 76.582828
+      },
+      "uncompressed_evidence_sha256": "962fc98b7ac1eb525fc2e4dcddd0bab226d863bc338b45767f778ebe5a14acc0",
+      "extra_piece_boundary_marker_roles": 0,
+      "verified_vcf_records": 532162
+    },
+    "z5_both50": {
+      "settings": {
+        "min_parent_balance_z": 5,
+        "max_parent_depth_ratio": 1.5,
+        "min_child_alt_mapq": 50,
+        "min_parent_alt_mapq": 50
+      },
+      "complete_output_sha256": {
+        "evidence.tsv.gz": "332fd5e29e85b5467435b70fb816a730cf7567ce77bb7eccba51c0995eca4b02",
+        "vcf.gz": "c681d544c3d3d368ae471ce364d559c3899b4bbbc0bd779b75054e6a305b98f0",
+        "vcf.gz.tbi": "18fb7f713213d776ba763cde4dcbc6b0361bd240b7637c85992fb6d293c5b9b5",
+        "summary.json": "ef2fd5c29b8ddeff40a24c70499c14766089d003106095ecb8472ed69138b221",
+        "callable.bed.gz": "7b54a72393ed8e3f523c6f32f5aded258d384c583bc2d8d5d22a70ce55a957f9",
+        "parent_fragment_depth.tsv": "25031b28069580a06a9119c2d2141991ffb4ae72a4b670e1fd20268ad287659a"
+      },
+      "counts": [
+        {
+          "tier": "PASS",
+          "classification": "child_mosaic",
+          "count": 691
+        },
+        {
+          "tier": "PASS",
+          "classification": "maternal_mosaic",
+          "count": 7
+        },
+        {
+          "tier": "PASS",
+          "classification": "paternal_mosaic",
+          "count": 5
+        },
+        {
+          "tier": "REJECT",
+          "classification": "artifact",
+          "count": 130569
+        },
+        {
+          "tier": "REJECT",
+          "classification": "constitutional_de_novo",
+          "count": 1121
+        },
+        {
+          "tier": "REJECT",
+          "classification": "inherited",
+          "count": 75867
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "child_mosaic",
+          "count": 57088
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "maternal_mosaic",
+          "count": 17437
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "paternal_mosaic",
+          "count": 17051
+        },
+        {
+          "tier": "REVIEW",
+          "classification": "unresolved",
+          "count": 439883
+        }
+      ],
+      "total_evidence": 739719,
+      "coverage_callable_bp": 2638404883,
+      "candidate_phase_guard": {
+        "scope": "nominated_alleles_in_supplied_shards",
+        "review_reasons": {
+          "candidate_phase_marker_child": 1
+        }
+      },
+      "normalized_depth_medians": {
+        "HG002_NA24385_son": 77.468281,
+        "HG003_NA24149_father": 77.187672,
+        "HG004_NA24143_mother": 76.582828
+      },
+      "uncompressed_evidence_sha256": "3e0469353b7eaafb39d900618c508f037104f6ca8933f448f578b05167753c46",
+      "extra_piece_boundary_marker_roles": 0,
+      "verified_vcf_records": 532162
+    }
+  },
+  "uncompressed_mask_sha256": "e602f6053c5ac3f3104508ff43605c52c2a46f75c9702f33de76b2b0f225b602",
+  "mask_comparison": {
+    "archived_bp": 2638412351,
+    "current_bp": 2638404883,
+    "intersection_bp": 2638394878,
+    "old_only_bp": 17473,
+    "new_only_bp": 10005
+  },
+  "callable_file": "GIAB.callable.bed.gz",
+  "portable_default_vcf": {
+    "header_sha256": "6d434b5554d96e0e3b673f5db20242815a5bb3813bd9f4b3d5e35d9bf39fb400",
+    "uncompressed_variant_records_sha256": "dd609a373ea3cc0e842fb704bfbbdbce4cf52f37da672238b175c3c529d0dfb6",
+    "variant_records": 532162
+  },
+  "packaged_sha256": {
+    "default/GIAB.evidence.tsv.gz": "598a14016ee823d186fb778e9db8955e768e5c09a12a6f5ed5370b8b22c3c2eb",
+    "default/GIAB.vcf.gz": "27aaf303bca29fd7b8fa5badd3fee9e2eed6c15fa9edf02f0230919afb52a75f",
+    "default/GIAB.vcf.gz.tbi": "a71cfd76214ea0c50c01529ab6b98d272d31b196b451cc77f0dd63c59ac12187",
+    "default/child/child_per_truth.tsv": "2421cbe626fde3e614b8053dc1d06b902299ab7ae93fe7c24f26c1ee87ffe8bb",
+    "default/child/child_precision_by_vaf.tsv": "543be30de991397a1c0ce96b2347784ab1b790e53a74ae74a49da9154d84dc15",
+    "default/child/child_queries.tsv.gz": "54b2351ae0075353d145a6f3c1fbfd761e5acd076a9abd4db02ae31b8d0df49f",
+    "default/child/child_recall_by_vaf.tsv": "f30b51675b812a58af8814f5ac80ba91bf43ba334cfe90458c5b2e73f3dbbcc7",
+    "default/child/child_recall_published_vaf.tsv": "3250aadbd3001acb1075580d7f3231478dafeceab8a7fdd63f6ca48fbe71fdd2",
+    "default/child/child_score_summary.json": "eb36f8d691bab4c7d2121fb21efda5896e3b00f394d1b1f6eba1a81b52d0e282",
+    "default/child/genome_wide_burdens.tsv": "80a1d781f575dddb9b432c33cb31b79fdd6ed54942560451a1e12df284a0a2db",
+    "z5/child/child_per_truth.tsv": "2421cbe626fde3e614b8053dc1d06b902299ab7ae93fe7c24f26c1ee87ffe8bb",
+    "z5/child/child_precision_by_vaf.tsv": "543be30de991397a1c0ce96b2347784ab1b790e53a74ae74a49da9154d84dc15",
+    "z5/child/child_queries.tsv.gz": "6b448af77f70c02c964c10d2a6bfb3fed3edb7932eb59c60371181590fd053ae",
+    "z5/child/child_recall_by_vaf.tsv": "f30b51675b812a58af8814f5ac80ba91bf43ba334cfe90458c5b2e73f3dbbcc7",
+    "z5/child/child_recall_published_vaf.tsv": "3250aadbd3001acb1075580d7f3231478dafeceab8a7fdd63f6ca48fbe71fdd2",
+    "z5/child/child_score_summary.json": "eb36f8d691bab4c7d2121fb21efda5896e3b00f394d1b1f6eba1a81b52d0e282",
+    "z5/child/genome_wide_burdens.tsv": "f71b473a4d51a6fe2b82db036e596101c3b0fbb32102d1864ec8a5b6e036e3c5",
+    "z5/delta.tsv.gz": "7854f348446a372add173490b5dafa83f79c2c78b7d4317688c413da983de456",
+    "z5_both50/child/child_per_truth.tsv": "2421cbe626fde3e614b8053dc1d06b902299ab7ae93fe7c24f26c1ee87ffe8bb",
+    "z5_both50/child/child_precision_by_vaf.tsv": "b66b22ab90b495d67f7d3c0bc2889c47ca9d50681b202d5055ce5aa49490cabb",
+    "z5_both50/child/child_queries.tsv.gz": "ef799ab083b4bb06f3f48fc83cef345b1540e3c0b0c288d05904ab36ace82589",
+    "z5_both50/child/child_recall_by_vaf.tsv": "f30b51675b812a58af8814f5ac80ba91bf43ba334cfe90458c5b2e73f3dbbcc7",
+    "z5_both50/child/child_recall_published_vaf.tsv": "3250aadbd3001acb1075580d7f3231478dafeceab8a7fdd63f6ca48fbe71fdd2",
+    "z5_both50/child/child_score_summary.json": "19dd95d3b61b3c916901e21e82a48cc00969fb5640aab873b74f4a0939251419",
+    "z5_both50/child/genome_wide_burdens.tsv": "578c0f26d28e2a729a9eec1252b8bd422e40adedab871a480a4c40dd7265b69c",
+    "z5_both50/delta.tsv.gz": "12bb03b376ab62097cde553dc6e2f6d34fa4e9bdc80739acf2adf633da94788f",
+    "pass.tsv.gz": "abae7a00956d4414db3759f5fd512524915960cacb7bc553fadeec2e296a0fb0",
+    "broad_parent_mapq.tsv": "cb7db83fb59437dffc05f151a643bd61b8fdd7f8763055aeaab20948887e9740",
+    "GIAB.callable.bed.gz": "5b0404f1bc9d4ebf95b79250c56293ec3f54af4ee573d619104602849e564ca1",
+    "pass_changes.tsv.gz": "23c3b564e3d751847069ebfaca90059c35f9b24bb53eaf77a41dced9acaa1bf8",
+    "archive_comparison.json": "9040c9270c18f91deb1d22333fff2c7467fbb7812848484463cc651888aba4f5"
+  }
+}

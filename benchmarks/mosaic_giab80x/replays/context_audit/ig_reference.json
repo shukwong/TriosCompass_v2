@@ -1,0 +1,41 @@
+{
+  "reference": "Homo_sapiens_assembly38.fasta",
+  "fai_sha256": "edefd93c489dc1baefad312f40388089f8db5cf6dcc3ba0955669ead274e8b6b",
+  "intervals": [
+    {
+      "contig": "chr2",
+      "name": "IGK",
+      "start": 88857361,
+      "end": 90235368,
+      "length": 242193529,
+      "sha256": "9d5d0d8d56269edba707114badae5d351f4165f325c4f9c87414c815bce2a572"
+    },
+    {
+      "contig": "chr14",
+      "name": "IGH",
+      "start": 105586437,
+      "end": 106879844,
+      "length": 107043718,
+      "sha256": "495fa22ac9cf35069beea5c4878ec4437241e650de7dd0ea4d42df8ea925bb2c"
+    },
+    {
+      "contig": "chr22",
+      "name": "IGL",
+      "start": 22026076,
+      "end": 22922913,
+      "length": 50818468,
+      "sha256": "ea80fbaa1d86a7238e63e200ad43b137887629c5e99b0ab99ea30b5176be617f"
+    }
+  ],
+  "reporter_status": {
+    "IGK": {
+      "chr2": "verified"
+    },
+    "IGH": {
+      "chr14": "verified"
+    },
+    "IGL": {
+      "chr22": "verified"
+    }
+  }
+}

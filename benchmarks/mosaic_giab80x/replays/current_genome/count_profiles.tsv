@@ -1,0 +1,17 @@
+profile	autosomal_child_pass	truth_pass	all_truth	observed_vaf	scored_tp	scored_fp	precision
+default	1134	79	85	5-30%	79	108	0.422460
+default	1134	79	85	5-<10%	13	90	0.126214
+default	1134	79	85	10-<20%	64	16	0.800000
+default	1134	79	85	20-30%	2	2	0.500000
+child50	691	79	85	5-30%	79	40	0.663866
+child50	691	79	85	5-<10%	13	35	0.270833
+child50	691	79	85	10-<20%	64	5	0.927536
+child50	691	79	85	20-30%	2	0	1.000000
+child50_min5	418	78	85	5-30%	78	14	0.847826
+child50_min5	418	78	85	5-<10%	12	10	0.545455
+child50_min5	418	78	85	10-<20%	64	4	0.941176
+child50_min5	418	78	85	20-30%	2	0	1.000000
+child50_min5_zero_parent	378	77	85	5-30%	77	5	0.939024
+child50_min5_zero_parent	378	77	85	5-<10%	12	4	0.750000
+child50_min5_zero_parent	378	77	85	10-<20%	63	1	0.984375
+child50_min5_zero_parent	378	77	85	20-30%	2	0	1.000000

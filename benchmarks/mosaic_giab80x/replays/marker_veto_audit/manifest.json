@@ -1,0 +1,11 @@
+{
+  "caller_sha256": "a11c2c5b24899f0d6f2992e88e239070bdd3f1362a3767d7cf2b5eb47fbd98cd",
+  "regional_run_evidence_sha256": "f2dea38816af96798f2f76820458953e724cdf5f849fd63218e94750a29f275d",
+  "files_sha256": {
+    "regional_annotations.tsv.gz": "8b47d1ab396afc8d15eb39e7e4a2cc170a2b02584fcb3ef1c25ae8948ba51caa",
+    "carrier_marker_changes.tsv": "f5074644265bf7c86a854c2dfdf52983f8234d4c5f7db9bb0d58617b1d8e7274",
+    "by_target_vaf.tsv": "ab10e0b1a28402ca615625c96702d71e2af42d802e61009ac3d3928400a5c00b",
+    "marker_genotypes.tsv": "e1712daa8bc31dd55041e40b0317b6e3a0ec9512e8d652b57a46ea7277c6cc9e",
+    "shortlist_mapq.tsv": "ba2978f624f0b583036b91e764792ea9e39d5d09d1d73d20eb8b57641481d229"
+  }
+}

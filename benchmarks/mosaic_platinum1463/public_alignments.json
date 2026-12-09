@@ -1,0 +1,17 @@
+{
+  "child": {
+    "url": "https://platinum-pedigree-data.s3.amazonaws.com/data/illumina/mapped/GRCh38/2189.v4.2.4.grc38.bam",
+    "publisher_md5": "3b32c285d55bafe9fa8a88c900987ac3",
+    "verified_index_sha256": "54a9101737608810744f695c701b0105fd6b7c6e719400007492add729b020ee"
+  },
+  "father": {
+    "url": "https://platinum-pedigree-data.s3.amazonaws.com/data/illumina/mapped/GRCh38/2209.v4.2.4.grc38.bam",
+    "publisher_md5": "a2094b5cf643a2f2a1cc5c34785e15c6",
+    "verified_index_sha256": "3075c9b48dc204ab8ba878ff15915e605bbec6ffc768a6ef6ae4f286af1b2860"
+  },
+  "mother": {
+    "url": "https://platinum-pedigree-data.s3.amazonaws.com/data/illumina/mapped/GRCh38/2188.v4.2.4.grc38.bam",
+    "publisher_md5": "4bf80505b5c61e0d4c8e189676311ddc",
+    "verified_index_sha256": "32a41ac83a978264127b79804bbbc499febdedd108523f9fbe67f6ecc4d592ef"
+  }
+}

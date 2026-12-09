@@ -1,0 +1,15 @@
+{
+  "caller_sha256": "a0d3919e8355e2f9ef9aa446843358756576c97948963b20e5c8ea29be20c1a2",
+  "samtools": "1.23+htslib-1.23",
+  "source_manifest_sha256": "a8da561a8b9c5abc7e6a38cff60b3f4cc1e8d85c6c6aea12d27358f3ce4753d9",
+  "shortlist_manifest_sha256": "7fa6088bdb46e5cbfb6ef280835b602ac9df4f17cac9c7255465d3aa123f6536",
+  "samples": {
+    "child": "HG002_NA24385_son",
+    "father": "HG003_NA24149_father",
+    "mother": "HG004_NA24143_mother"
+  },
+  "outputs": {
+    "bam_depth.tsv": "c6ac2eb9160f57bb14551d3188eae0379ca5cff085b1a571614c796d149ce0e2",
+    "neighborhoods.tsv": "4389fb08b0f64a9100d8919d2aa4ab2c5812565d57138b27acda6eb343fa408c"
+  }
+}

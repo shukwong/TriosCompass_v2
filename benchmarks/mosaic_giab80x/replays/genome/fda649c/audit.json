@@ -1,0 +1,106 @@
+{
+  "child": {
+    "genome_wide_pass": 1131,
+    "inside_giab": 242,
+    "outside_giab": 889,
+    "inside_giab_below_5pct": 55,
+    "below_5pct_exactly_four_alt": 48,
+    "genome_wide_exactly_four_alt": 493,
+    "inside_giab_by_exact_child_alt": {
+      "4": {
+        "truth": 1,
+        "unmatched": 102
+      },
+      "5": {
+        "truth": 3,
+        "unmatched": 33
+      }
+    },
+    "callable_bp_inside_giab": 2446228093,
+    "callable_bp_outside_giab": 192184258,
+    "callable_pass_density_outside_over_inside": 46.76,
+    "one_parent_alt_scored_matches": 1,
+    "one_parent_alt_scored_unmatched": 70,
+    "thresholds": [
+      {
+        "min_child_alt": 4,
+        "require_zero_parental_alt": false,
+        "scored_matches": 79,
+        "scored_unmatched": 108,
+        "pass_truth": 79,
+        "all_truth": 85,
+        "genome_wide_pass": 1131
+      },
+      {
+        "min_child_alt": 5,
+        "require_zero_parental_alt": false,
+        "scored_matches": 78,
+        "scored_unmatched": 54,
+        "pass_truth": 78,
+        "all_truth": 85,
+        "genome_wide_pass": 638
+      },
+      {
+        "min_child_alt": 4,
+        "require_zero_parental_alt": true,
+        "scored_matches": 78,
+        "scored_unmatched": 38,
+        "pass_truth": 78,
+        "all_truth": 85,
+        "genome_wide_pass": 752
+      },
+      {
+        "min_child_alt": 5,
+        "require_zero_parental_alt": true,
+        "scored_matches": 77,
+        "scored_unmatched": 16,
+        "pass_truth": 77,
+        "all_truth": 85,
+        "genome_wide_pass": 453
+      },
+      {
+        "min_child_alt": 6,
+        "require_zero_parental_alt": true,
+        "scored_matches": 74,
+        "scored_unmatched": 6,
+        "pass_truth": 74,
+        "all_truth": 85,
+        "genome_wide_pass": 312
+      }
+    ]
+  },
+  "parental": {
+    "genome_wide_pass": 1427,
+    "by_parent": {
+      "father": 799,
+      "mother": 628
+    },
+    "inside_giab": 382,
+    "outside_giab": 1045,
+    "median_parent_vaf": 0.2593,
+    "parent_vaf_below_10pct": 7,
+    "balance_groups": {
+      "z_lt3": {
+        "n": 214,
+        "median_parent_depth": 75.0,
+        "median_parent_vaf": 0.3731,
+        "parent_depth_above_115": 23,
+        "chr15_20_to_24_Mb": 8
+      },
+      "z_3_to_lt4": {
+        "n": 906,
+        "median_parent_depth": 64.0,
+        "median_parent_vaf": 0.2599,
+        "parent_depth_above_115": 79,
+        "chr15_20_to_24_Mb": 26
+      },
+      "z_ge4": {
+        "n": 307,
+        "median_parent_depth": 117,
+        "median_parent_vaf": 0.2188,
+        "parent_depth_above_115": 158,
+        "chr15_20_to_24_Mb": 128
+      }
+    }
+  }
+}

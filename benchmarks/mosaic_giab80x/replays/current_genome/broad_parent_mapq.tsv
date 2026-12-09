@@ -1,0 +1,4 @@
+parent	off	child50	carrier50	both50	fail_only_child	fail_only_carrier	fail_both
+father	655	478	480	471	9	7	168
+mother	521	335	338	330	8	5	178
+all	1176	813	818	801	17	12	346

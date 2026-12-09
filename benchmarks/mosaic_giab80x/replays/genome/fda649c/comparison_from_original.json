@@ -1,0 +1,147 @@
+{
+  "from": "74c5a93",
+  "to": "fda649c",
+  "candidate_overlap": {
+    "shared": 721588,
+    "only_after": 15758,
+    "only_before": 167
+  },
+  "totals": {
+    "shared_rows_with_any_phase_change": 6978,
+    "all_PASS.before.paternal_mosaic": 793,
+    "all_PASS.after.paternal_mosaic": 799,
+    "all_PASS.before.child_mosaic": 1126,
+    "all_PASS.after.child_mosaic": 1131,
+    "all_PASS.before.maternal_mosaic": 621,
+    "all_PASS.after.maternal_mosaic": 628
+  },
+  "pass_transitions": {
+    "gained.child_mosaic.elsewhere": 5,
+    "gained.child_mosaic.other=child_mosaic/REVIEW": 1,
+    "gained.child_mosaic.other=not_nominated": 4,
+    "gained.maternal_mosaic.elsewhere": 12,
+    "gained.maternal_mosaic.other=inherited/REJECT": 2,
+    "gained.maternal_mosaic.other=maternal_mosaic/REVIEW": 4,
+    "gained.maternal_mosaic.other=not_nominated": 5,
+    "gained.maternal_mosaic.other=unresolved/REVIEW": 1,
+    "gained.paternal_mosaic.elsewhere": 10,
+    "gained.paternal_mosaic.other=inherited/REJECT": 3,
+    "gained.paternal_mosaic.other=not_nominated": 2,
+    "gained.paternal_mosaic.other=paternal_mosaic/REVIEW": 5,
+    "lost.maternal_mosaic.elsewhere": 5,
+    "lost.maternal_mosaic.other=inherited/REJECT": 2,
+    "lost.maternal_mosaic.other=maternal_mosaic/REVIEW": 1,
+    "lost.maternal_mosaic.other=unresolved/REVIEW": 2,
+    "lost.paternal_mosaic.elsewhere": 4,
+    "lost.paternal_mosaic.other=inherited/REJECT": 3,
+    "lost.paternal_mosaic.other=unresolved/REVIEW": 1,
+    "retained.child_mosaic.chr15_20_24Mb": 2,
+    "retained.child_mosaic.elsewhere": 1124,
+    "retained.maternal_mosaic.chr15_20_24Mb": 38,
+    "retained.maternal_mosaic.elsewhere": 578,
+    "retained.paternal_mosaic.chr15_20_24Mb": 124,
+    "retained.paternal_mosaic.elsewhere": 665
+  },
+  "phase_changes_on_shared_alleles": {
+    "child/complete_haplotype/partial_haplotype": 46,
+    "child/complete_haplotype/uninformative": 178,
+    "child/partial_haplotype/complete_haplotype": 14,
+    "child/partial_haplotype/uninformative": 414,
+    "child/uninformative/complete_haplotype": 893,
+    "child/uninformative/partial_haplotype": 1735,
+    "father/complete_haplotype/partial_haplotype": 34,
+    "father/complete_haplotype/uninformative": 143,
+    "father/partial_haplotype/complete_haplotype": 6,
+    "father/partial_haplotype/uninformative": 291,
+    "father/uninformative/complete_haplotype": 489,
+    "father/uninformative/partial_haplotype": 1281,
+    "mother/complete_haplotype/partial_haplotype": 35,
+    "mother/complete_haplotype/uninformative": 161,
+    "mother/partial_haplotype/complete_haplotype": 14,
+    "mother/partial_haplotype/uninformative": 346,
+    "mother/uninformative/complete_haplotype": 530,
+    "mother/uninformative/partial_haplotype": 1245
+  },
+  "assigning_parent_phase_on_changed_parental_PASS": [
+    {
+      "change": "gained",
+      "classification": "maternal_mosaic",
+      "old": "partial_haplotype",
+      "new": "partial_haplotype",
+      "all_nonphase_metrics_equal": true,
+      "n": 1
+    },
+    {
+      "change": "gained",
+      "classification": "maternal_mosaic",
+      "old": "uninformative",
+      "new": "partial_haplotype",
+      "all_nonphase_metrics_equal": true,
+      "n": 4
+    },
+    {
+      "change": "gained",
+      "classification": "maternal_mosaic",
+      "old": "uninformative",
+      "new": "uninformative",
+      "all_nonphase_metrics_equal": true,
+      "n": 2
+    },
+    {
+      "change": "gained",
+      "classification": "paternal_mosaic",
+      "old": "uninformative",
+      "new": "partial_haplotype",
+      "all_nonphase_metrics_equal": true,
+      "n": 4
+    },
+    {
+      "change": "gained",
+      "classification": "paternal_mosaic",
+      "old": "uninformative",
+      "new": "uninformative",
+      "all_nonphase_metrics_equal": true,
+      "n": 4
+    },
+    {
+      "change": "lost",
+      "classification": "maternal_mosaic",
+      "old": "partial_haplotype",
+      "new": "complete_haplotype",
+      "all_nonphase_metrics_equal": true,
+      "n": 1
+    },
+    {
+      "change": "lost",
+      "classification": "maternal_mosaic",
+      "old": "partial_haplotype",
+      "new": "partial_haplotype",
+      "all_nonphase_metrics_equal": true,
+      "n": 3
+    },
+    {
+      "change": "lost",
+      "classification": "maternal_mosaic",
+      "old": "uninformative",
+      "new": "complete_haplotype",
+      "all_nonphase_metrics_equal": true,
+      "n": 1
+    },
+    {
+      "change": "lost",
+      "classification": "paternal_mosaic",
+      "old": "partial_haplotype",
+      "new": "partial_haplotype",
+      "all_nonphase_metrics_equal": true,
+      "n": 1
+    },
+    {
+      "change": "lost",
+      "classification": "paternal_mosaic",
+      "old": "uninformative",
+      "new": "complete_haplotype",
+      "all_nonphase_metrics_equal": true,
+      "n": 3
+    }
+  ]
+}

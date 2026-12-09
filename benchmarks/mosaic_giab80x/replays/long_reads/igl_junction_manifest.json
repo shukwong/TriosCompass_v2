@@ -1,0 +1,101 @@
+{
+  "reference": "GRCh38 chr22",
+  "windows_bed0": [
+    [
+      22355000,
+      22405000
+    ],
+    [
+      22865000,
+      22915000
+    ]
+  ],
+  "coordinates": "0-based interbase [left0,right0) reference deletion; retained bases (1-based) left0 and right0+1",
+  "split_rule": "Same read ID, same strand, same unclipped length, one primary and one supplementary alignment",
+  "min_mapq": 30,
+  "unavailable_mapq": 255,
+  "aligned_flank_bp": 1000,
+  "min_aligned_anchor_bp": 500,
+  "max_abs_query_gap_bp": 100,
+  "cluster_radius_per_end_bp": 150,
+  "sources_sha256": "b1c5ef1dba21ba2fc229687eeb97692f2447e9568d124a7421086469880ef40f",
+  "inputs": {
+    "Revio.HG002": {
+      "slice_sha256": "30090faaa2e8c948697aada28beebe2abef3b34a0975ebe8b6a41030afe519cc",
+      "source_bai_sha256": "5eaf1cc47e3986a098a5860da72854dd4463f1886c0ede8308da3c27afcc7e3b",
+      "window_molecules_mq30": {
+        "left": 158,
+        "right": 86
+      }
+    },
+    "Revio.HG003": {
+      "slice_sha256": "9f22b31c9cffd89c7e02e08803bd80153ee16b39df8bb0202b7b9e417dfc64e8",
+      "source_bai_sha256": "e182506f737c84c99a3f88fd3493a226428076dabf487f024f1ee94108bfbc49",
+      "window_molecules_mq30": {
+        "left": 143,
+        "right": 131
+      }
+    },
+    "Revio.HG004": {
+      "slice_sha256": "74623da4936a23246be608eff068b5fdb3b24e3dbaeb1a5f6e97758b60e17f31",
+      "source_bai_sha256": "36762e9a145b3eff2c119313adf857d0452b8ed80db48de752dc7b8f40440a2b",
+      "window_molecules_mq30": {
+        "left": 134,
+        "right": 91
+      }
+    },
+    "SequelII.HG002": {
+      "slice_sha256": "c2a9a491deb4ae73f8e393d2ea6e19ce1021a256acf5cfeb153745efd16bf790",
+      "source_bai_sha256": "cc80bd1792eee0946cd99f3af0dd14eadd37efac6b201c1386f70989c745b8bb",
+      "window_molecules_mq30": {
+        "left": 306,
+        "right": 172
+      }
+    },
+    "SequelII.HG003": {
+      "slice_sha256": "060f9217016ae47ecf3d69e60fae1494df47356e4aa705e413c3c19a902bfe5c",
+      "source_bai_sha256": "81bd0d94ea73c33ea27bfd93fe1b471cace8328a83a3126e1320e5d5cb56e119",
+      "window_molecules_mq30": {
+        "left": 292,
+        "right": 209
+      }
+    },
+    "SequelII.HG004": {
+      "slice_sha256": "798461e4a3296b1cc7dd270e3f0f93198b12dc4756e21d49af91c8f73bb71ffc",
+      "source_bai_sha256": "810802f562a51651624bb4ebfbd20f98c0637eba7bc1a65aa17f9f7b6cf95ab8",
+      "window_molecules_mq30": {
+        "left": 230,
+        "right": 141
+      }
+    },
+    "ONT_UL.HG002": {
+      "slice_sha256": "0f93ec00db4af2897738dfecf21b84c00bdc32af126a5aea5513696c63254ff5",
+      "source_bai_sha256": "bcc723a6f8467005a75591a22fd148e036311b4d48990ecfe38cd5e37d214368",
+      "window_molecules_mq30": {
+        "left": 178,
+        "right": 142
+      }
+    },
+    "ONT_UL.HG003": {
+      "slice_sha256": "5c3f9894fc0baf5997bc9a944624afcfe392ff29f9d6044acafc824302a09752",
+      "source_bai_sha256": "00c483d222d995ec9ba251a68e025a3002f734094b942e44ffceb0ec937f8b67",
+      "window_molecules_mq30": {
+        "left": 333,
+        "right": 284
+      }
+    },
+    "ONT_UL.HG004": {
+      "slice_sha256": "d80f6b3f2cd4e185f1bd1aab3ab9bebffce803278c47a2ada33e546ae463621e",
+      "source_bai_sha256": "081a416c19dc611d2f2bb6f7355c832ee12e2a0516fbf2075b66284b1dccf835",
+      "window_molecules_mq30": {
+        "left": 272,
+        "right": 198
+      }
+    }
+  },
+  "sha256": {
+    "igl_anchors.tsv.gz": "7c07761516442b5691bde3203f71a001cb6679d06f2e78ee789f2114d463e895",
+    "igl_junction_molecules.tsv": "713f9ed31354ff7939dd7957af8ddb80ba017a51f77ccc0ef488915168d5ec13",
+    "igl_junction_counts.tsv": "fbd81b78ff38a7246542283762aae10b34c849c33c9cfb5f37d49d83fc17bb42"
+  }
+}

@@ -1,0 +1,6 @@
+profile	autosomal_child_pass	outside_GIAB_BED	inside_BED_below_5pct	inside_BED_above_30pct	scored	TP	FP	precision	truth_pass	truth_review	all_truth	recall
+default	1134	892	55	0	187	79	108	0.42246	79	6	85	0.929412
+child_amq50	691	534	38	0	119	79	40	0.663866	79	6	85	0.929412
+child_alt5_amq50	418	322	4	0	92	78	14	0.847826	78	7	85	0.917647
+strict	455	358	4	0	93	77	16	0.827957	77	8	85	0.905882
+strict_child_amq50	378	292	4	0	82	77	5	0.939024	77	8	85	0.905882

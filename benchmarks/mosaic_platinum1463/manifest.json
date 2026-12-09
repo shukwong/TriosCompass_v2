@@ -1,0 +1,41 @@
+{
+  "alignments": {
+    "child": {
+      "bytes": 65774209867,
+      "index_sha256": "54a9101737608810744f695c701b0105fd6b7c6e719400007492add729b020ee",
+      "name": "2189.v4.2.4.grc38.bam"
+    },
+    "father": {
+      "bytes": 61481297627,
+      "index_sha256": "3075c9b48dc204ab8ba878ff15915e605bbec6ffc768a6ef6ae4f286af1b2860",
+      "name": "2209.v4.2.4.grc38.bam"
+    },
+    "mother": {
+      "bytes": 61474672478,
+      "index_sha256": "32a41ac83a978264127b79804bbbc499febdedd108523f9fbe67f6ecc4d592ef",
+      "name": "2188.v4.2.4.grc38.bam"
+    }
+  },
+  "caller_sha256": "2d5b173b857afe9fd6fe8897659639361124b141134449e58795c93ae68c125a",
+  "discovery_bed_sha256": "29cc4f7394451fe53146cc184060eac1f05ad4352c24c067036c69ae27b2b231",
+  "discovery_windows": 147,
+  "forward_chain_sha256": "24fc084cacd12c78b52a6827f1e876eb4968174e2bac8646b4f12ad622829b5f",
+  "output_sha256": {
+    "autosomes.tsv": "8ef897cb5163457e477f80887eb5317a7bc507ed4baa4905bf083ca0ea380d2d",
+    "broad.tsv.gz": "fa746aeb740626f03f0993aa8faa223ce886cfa6488f9abbfc43299829e0806c",
+    "depth.tsv": "bd4dfff097462fb71d96b64bb7824bd5915b1f9d87207422858d865f36f096e2",
+    "fragment_counts.tsv": "81faea4a53b132d495efeb1d6c35a795d01f7152b3ed86b247e1ffb4b81d6e33",
+    "frozen.tsv.gz": "4d5f6775dbb7a7a15de996d0afaef3efa664de5bf7f8a7389a30d3a78f52f4c9",
+    "targets.tsv": "f6bf76b08cf247fabbe6777840793642f039fef505798cd43146f6c1fb14e5e0"
+  },
+  "pysam": "0.21.0",
+  "reference_fai_sha256": "edefd93c489dc1baefad312f40388089f8db5cf6dcc3ba0955669ead274e8b6b",
+  "regional_vcf_sha256": {
+    "dv": "39c9e7dbad89520c6eac7dcfd78e36eb15508f8ce859ad77a50c2d92d9142202",
+    "hc": "e904f6eb3cebf4bc394f30d6749145c040e2c93d88bd4b4ae7ce0721dcd65cc0",
+    "mutect": "dccc3c101f436a004cb34a8f6241a6c6fd983eeb9e6dd6bbca0a63eaf488774f"
+  },
+  "reverse_chain_sha256": "926d4583eda8f90c88434293859b06906573f2469630e898b8b475ac8751327a",
+  "scoring_windows": 147,
+  "truth_sheet_sha256": "34279cdd3bf16e250ea25edde1e2d1e5d26e7deb0ca140a24558acebb67b413f"
+}

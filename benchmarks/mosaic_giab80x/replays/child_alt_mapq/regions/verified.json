@@ -1,0 +1,22 @@
+{
+  "default": {
+    "alleles": 1075,
+    "correct_pass": 276,
+    "calls_sha256": "6d5dd3e65c057f72be3a3819e543deb4d214ffe96eb6bcdf8308aedfc277cc90",
+    "classifier_sha256": "2d5b173b857afe9fd6fe8897659639361124b141134449e58795c93ae68c125a",
+    "scorer_sha256": "40c4e2f30d823616fb2e0e3cf014cea6b47e2e764a647bf3aeb10203f2c9309f",
+    "evidence_sha256": "4c270c76c0b428023890390d2e6d1cad2e1000cc383b4e8888d02593fe5f9630",
+    "by_target_vaf_sha256": "202f38c55889f7965387af9e6a07b0eff12ed4f9c99822656b479dcfaf059166",
+    "by_observed_vaf_sha256": "26199186d7c9d98b9ab71b12a32e22e3e46375b15a462043e1e62038335b98f4"
+  },
+  "z5": {
+    "alleles": 1075,
+    "correct_pass": 161,
+    "calls_sha256": "0be94e8cd9cc08410ec84eba755acee48b437868764998919a33f020d8ee09ed",
+    "classifier_sha256": "2d5b173b857afe9fd6fe8897659639361124b141134449e58795c93ae68c125a",
+    "scorer_sha256": "40c4e2f30d823616fb2e0e3cf014cea6b47e2e764a647bf3aeb10203f2c9309f",
+    "evidence_sha256": "33e328e56e9ae6d4eeab9719748ff2606ac581a42dd1a4afa7a6ac665d6fbc5d",
+    "by_target_vaf_sha256": "b278a794ea1637df98b89134b1618a887de9e44d9149364987e095d77047180d",
+    "by_observed_vaf_sha256": "14ac72dac5b5cccf70119729f1f7f6c8fc9e840dfbe55431c86deb0b63cf1fb8"
+  }
+}

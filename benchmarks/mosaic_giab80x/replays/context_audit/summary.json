@@ -1,0 +1,230 @@
+{
+  "reference": "GRCh38",
+  "diagnostic_counts": {
+    "2610686_default": {
+      "parental_pass": 1366,
+      "relative_depth": 392,
+      "low_alt_mapq": 463,
+      "overlap": 118,
+      "either": 737,
+      "retained": 629
+    },
+    "2610686_default_chr15_20_24Mb": {
+      "parental_pass": 160,
+      "relative_depth": 117,
+      "low_alt_mapq": 22,
+      "overlap": 10,
+      "either": 129,
+      "retained": 31
+    },
+    "6a171b8_z5": {
+      "parental_pass": 19,
+      "relative_depth": 9,
+      "low_alt_mapq": 5,
+      "overlap": 0,
+      "either": 14,
+      "retained": 5
+    },
+    "6a171b8_spike_default": {
+      "parental_pass": 271,
+      "relative_depth": 1,
+      "low_alt_mapq": 3,
+      "overlap": 0,
+      "either": 4,
+      "retained": 267
+    },
+    "6a171b8_spike_z5": {
+      "parental_pass": 162,
+      "relative_depth": 0,
+      "low_alt_mapq": 1,
+      "overlap": 0,
+      "either": 1,
+      "retained": 161
+    }
+  },
+  "chr15_paternal_pass_median_relative_depth": 1.62702,
+  "clustered_shortlist_pass": 4,
+  "clustered_shortlist_pass_or_review": 9,
+  "same_parent_clustered_shortlist": 8,
+  "surviving_pairwise_and_mapq": 3,
+  "surviving_either_and_cluster": 5,
+  "depth_calibration": {
+    "candidate_fragment_medians": {
+      "father": 66.0,
+      "mother": 64.0
+    },
+    "all_480_spike_carrier_fragment_medians": {
+      "father": 84.0,
+      "mother": 83.0
+    },
+    "z5_correct_spike_carrier_fragment_medians": {
+      "father": 87,
+      "mother": 89
+    },
+    "z5_genome_fragment_cap": 13,
+    "z5_low_vaf_read_cap": 138,
+    "z5_low_vaf_fragment_cap": 107
+  },
+  "genomic_windows": [
+    {
+      "window": "IGK_left",
+      "chrom": "chr2",
+      "bed_start": 88750000,
+      "bed_end": 88850000,
+      "median_read_depth": {
+        "child": 78.0,
+        "father": 87.0,
+        "mother": 81.0
+      }
+    },
+    {
+      "window": "IGK_block",
+      "chrom": "chr2",
+      "bed_start": 88850000,
+      "bed_end": 89150000,
+      "median_read_depth": {
+        "child": 6.0,
+        "father": 44.0,
+        "mother": 68.0
+      }
+    },
+    {
+      "window": "IGK_right",
+      "chrom": "chr2",
+      "bed_start": 89150000,
+      "bed_end": 89250000,
+      "median_read_depth": {
+        "child": 39.0,
+        "father": 67.0,
+        "mother": 65.0
+      }
+    },
+    {
+      "window": "IGL_left",
+      "chrom": "chr22",
+      "bed_start": 22280000,
+      "bed_end": 22380000,
+      "median_read_depth": {
+        "child": 79.0,
+        "father": 79.0,
+        "mother": 78.0
+      },
+      "child_het_father_ref_sites": 2,
+      "pooled_fragments": {
+        "child": {
+          "alt": 93,
+          "dp": 186,
+          "vaf": 0.5
+        },
+        "father": {
+          "alt": 0,
+          "dp": 191,
+          "vaf": 0.0
+        },
+        "mother": {
+          "alt": 79,
+          "dp": 163,
+          "vaf": 0.484663
+        }
+      }
+    },
+    {
+      "window": "IGL_block",
+      "chrom": "chr22",
+      "bed_start": 22380000,
+      "bed_end": 22890000,
+      "median_read_depth": {
+        "child": 70.0,
+        "father": 76.0,
+        "mother": 37.0
+      },
+      "child_het_father_ref_sites": 134,
+      "pooled_fragments": {
+        "child": {
+          "alt": 5143,
+          "dp": 10179,
+          "vaf": 0.505256
+        },
+        "father": {
+          "alt": 9,
+          "dp": 10357,
+          "vaf": 0.000869
+        },
+        "mother": {
+          "alt": 2545,
+          "dp": 5251,
+          "vaf": 0.48467
+        }
+      },
+      "maternal_alt_bands": {
+        "below_25pct": {
+          "sites": 75,
+          "alt": 188,
+          "dp": 2893,
+          "vaf": 0.064984
+        },
+        "25_to_75pct": {
+          "sites": 0,
+          "alt": 0,
+          "dp": 0,
+          "vaf": null
+        },
+        "above_75pct": {
+          "sites": 59,
+          "alt": 2357,
+          "dp": 2358,
+          "vaf": 0.999576
+        },
+        "no_depth": {
+          "sites": 0,
+          "alt": 0,
+          "dp": 0,
+          "vaf": null
+        }
+      }
+    },
+    {
+      "window": "IGL_right",
+      "chrom": "chr22",
+      "bed_start": 22890000,
+      "bed_end": 22990000,
+      "median_read_depth": {
+        "child": 71.0,
+        "father": 73.0,
+        "mother": 73.0
+      },
+      "child_het_father_ref_sites": 6,
+      "pooled_fragments": {
+        "child": {
+          "alt": 147,
+          "dp": 291,
+          "vaf": 0.505155
+        },
+        "father": {
+          "alt": 0,
+          "dp": 266,
+          "vaf": 0.0
+        },
+        "mother": {
+          "alt": 112,
+          "dp": 328,
+          "vaf": 0.341463
+        }
+      }
+    }
+  ],
+  "igl_block_maternal_tiers": {
+    "PASS": 8,
+    "REVIEW": 51
+  },
+  "igl_maternal_calls_vaf_range": {
+    "mother": [
+      0.033333,
+      0.176471
+    ],
+    "child": [
+      0.369231,
+      0.619048
+    ]
+  }
+}

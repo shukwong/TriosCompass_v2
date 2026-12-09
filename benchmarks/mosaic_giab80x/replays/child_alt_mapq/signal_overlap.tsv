@@ -1,0 +1,5 @@
+child_median_alt_mapq_below_50	parental_alt_observed	TP	FP
+0	0	78	19
+0	1	1	21
+1	0	0	19
+1	1	0	49
