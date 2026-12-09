@@ -8,15 +8,17 @@ The production caller and family reporter from `f0e15ba` reread the original HG0
 | `z5` | Default child settings. For parental PASS, require carrier balance z ≥5 and depth ≤1.5× the carrier’s autosomal coverage-QC median. |
 | `z5_both50` | Same z and depth thresholds, plus median child ALT MAPQ ≥50 on child and parental calls and median carrier ALT MAPQ ≥50 on parental calls. |
 
-A fresh chromosome-coverage QC run on the same three BAMs with the production bedcov script and samtools 1.23 reproduced all three archived autosomal medians exactly (child 77.468281, father 77.187672, mother 76.582828). Relative-depth modes were off, and parental PASS allowed the ordinary imbalance route without requiring partial phase. In the optional child count profiles, a MAPQ floor of 50 and at least five child ALT fragments gave 78 scored TP and 14 FP (418 autosomal PASS). Also requiring zero ALT fragments in both parents gave 77 TP and five FP (378 autosomal PASS). [Trio calibration](../coverage_gates/trio_qc.tsv) · [Optional count profiles](count_profiles.tsv)
+A fresh chromosome-coverage QC run on the same three BAMs with the production bedcov script and samtools 1.23 reproduced all three archived autosomal medians exactly (child 77.468281, father 77.187672, mother 76.582828). Relative-depth modes were off, and parental PASS allowed the ordinary imbalance route without requiring partial phase. In the optional child count profiles, a MAPQ floor of 50 and at least five child ALT fragments gave 78 TP and 14 FP among 92 scored child calls. Also requiring zero ALT fragments in both parents gave 77 TP and five FP among 82 scored calls. [Trio calibration](../coverage_gates/trio_qc.tsv) · [Optional count profiles](count_profiles.tsv)
 
 ## Genome-wide results
 
-| Profile | Autosomal child PASS | Scored child TP | Scored child FP | Scored precision | Child truth PASS | Paternal PASS | Maternal PASS |
+Child precision counts PASS alleles within the GIAB mosaic benchmark regions and the trio callable mask at 5–30% observed child VAF. Recall uses all 85 GIAB child truth SNVs. Parental candidate counts cover all 22 autosomes. [Which child calls count?](../../README.md#fresh-genome-wide-results-with-the-current-mosaic-caller)
+
+| Profile | Scored child PASS | Child TP | Child FP | Child precision | Child truth PASS | Paternal PASS, all autosomes | Maternal PASS, all autosomes |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `default` | 1,134 | 79 | 108 | 42.2% | 79/85 | 655 | 521 |
-| `z5` | 1,134 | 79 | 108 | 42.2% | 79/85 | 8 | 8 |
-| `z5_both50` | 691 | 79 | 40 | 66.4% | 79/85 | 5 | 7 |
+| `default` | 187 | 79 | 108 | 42.2% | 79/85 | 655 | 521 |
+| `z5` | 187 | 79 | 108 | 42.2% | 79/85 | 8 | 8 |
+| `z5_both50` | 119 | 79 | 40 | 66.4% | 79/85 | 5 | 7 |
 
 All 16 z ≥5 parental PASS alleles and all 12 with both MAPQ floors agreed exactly with the prior targeted shortlist, including the transmitting parent. [Prior per-allele projections](../child_alt_mapq/live/parent_z5.tsv)
 
@@ -29,13 +31,32 @@ Precision below uses the child’s observed 80× VAF. Recall uses the independen
 | 10-<20% | 64/80 | 64/69 | 46/47 |
 | 20-30% | 2/4 | 2/2 | 0/1 |
 
+## Where do the excluded child calls fall?
+
+The GIAB mosaic benchmark excludes some repetitive sequence and loci where the reference study could not confidently establish mosaic status. To investigate calls outside those regions, we compared child PASS alleles per million bases with usable coverage in all three samples, across all observed VAFs. The rate was **4.64 per Mb outside** (892 calls in 192.18 Mb) and **0.099 per Mb inside** (242 calls in 2,446.23 Mb). These are candidate densities. The fraction of true mosaics outside the benchmark remains unknown. [Callable base counts](default/child/child_score_summary.json) · [How GIAB selected its mosaic benchmark regions](https://pmc.ncbi.nlm.nih.gov/articles/PMC13069850/)
+
+| Genomic annotation at the called base | Default outside GIAB (892) | Default inside GIAB (242) | MAPQ ≥50 outside GIAB (534) | MAPQ ≥50 inside GIAB (157) |
+|---|---:|---:|---:|---:|
+| Low short-read mappability | 367 | 72 | 40 | 6 |
+| Segmental duplication | 176 | 59 | 34 | 8 |
+| Tandem repeat | 274 | 6 | 60 | 5 |
+| At least one of the three above | 451 | 96 | 95 | 16 |
+| GIAB general difficult-region annotation, including GC extremes | 536 | 118 | 180 | 38 |
+| HG002-specific complex or structural variation | 323 | 0 | 75 | 0 |
+| UCSC centromeric cytoband | 199 | 1 | 16 | 0 |
+
+Annotations overlap. Of the 358 outside calls moved to REVIEW by the child ALT MAPQ floor, 356 fell in one or more of the first three tracks. The chromosome 1 centromeric bands (GRCh38, 121.7–125.1 Mb) contained 95 outside calls at default and three with the floor. Repeated sequence can make the origin of a short read ambiguous. The general difficult-region track itself covers 53.4% of the callable bases outside the benchmark and contains 60.1% of the outside default calls. Of the 534 outside calls that passed the floor, 330 fell outside both the general and HG002-specific tracks. [Per-allele genomic annotations](child_pass_context.tsv)
+
+The default rule accepts as few as four child ALT fragments. Exactly four supported 391 of the 892 outside calls, and 630 had observed child VAF below 10%. At 107 of the 892 calls, the alternate allele matched an HG002 germline allele in the GIAB v4.2.1 comparison VCF. These observations overlap and give possible explanations for individual candidates. [Fragment counts, ALT MAPQ and germline matches](child_pass_context.tsv)
+
+For each SNV we intersected the single reference base `[POS−1, POS)` with five GRCh38 v3.6 GIAB stratification BEDs (`lowmappabilityall`, `segdups`, `AllTandemRepeats`, `alldifficultregions` and `HG002_v4.2.1_complexandSVs`). We verified the BEDs against GIAB’s release checksums. The centromeric bands use the UCSC hg38 `acen` label. The per-allele table records one row per default child PASS and its tier in the MAPQ-filtered run. [GIAB v3.6 tracks and checksums](https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/genome-stratifications/v3.6/GRCh38@all/) · [HG002-specific track definitions](https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/genome-stratifications/v3.6/GRCh38@all/GenomeSpecific/GRCh38_GenomeSpecific_README.md) · [UCSC cytobands](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/cytoBand.txt.gz)
+
 ## What changed since the 2610686 genome run?
 
-The two full default runs nominated the same 739,719 exact alleles with identical nomination sources and usable fragment depths and ALT counts in all three family members. The selected marker position changed for at least one person at 37,147 alleles, and measured phase changed at 13,930. Overall, 1,043 alleles changed classification and 1,170 changed tier. All 1,134 historical child PASS alleles remained PASS. The fresh broad caller retained 1,140 of the 1,366 old parental PASS, lost 226 and gained 36. Among the 226 losses, 171 now explicitly cite a required candidate phase marker. [Whole-genome change counts](archive_comparison.json) · [Every exact PASS gain and loss](pass_changes.tsv.gz)
+The two full default runs nominated the same 739,719 exact alleles with identical nomination sources and usable fragment depths and ALT counts in all three family members. The selected marker position changed for at least one person at 37,147 alleles, and measured phase changed at 13,930. Overall, 1,043 alleles changed classification and 1,170 changed tier. The two runs called exactly the same child alleles PASS across all autosomes. The fresh broad caller retained 1,140 of the 1,366 old parental PASS, lost 226 and gained 36. Among the 226 losses, 171 now explicitly cite a required candidate phase marker. [Whole-genome change counts](archive_comparison.json) · [Every exact PASS gain and loss](pass_changes.tsv.gz)
 
-| Default PASS origin | Historical PASS | Retained | Lost | Gained | Current PASS | Losses now in candidate-marker REVIEW |
+| Parent of origin, all autosomes | Historical PASS | Retained | Lost | Gained | Current PASS | Losses now in candidate-marker REVIEW |
 |---|---:|---:|---:|---:|---:|---:|
-| Child | 1,134 | 1,134 | 0 | 0 | 1,134 | 0 |
 | Father | 766 | 639 | 127 | 16 | 655 | 99 |
 | Mother | 600 | 501 | 99 | 20 | 521 | 72 |
 

@@ -2,17 +2,21 @@
 
 ## Fresh genome-wide results with the current mosaic caller
 
-The `f0e15ba` caller remeasured all 739,719 nominated alleles directly from the HG002/HG003/HG004 80× BAMs across all 22 autosomes. We reused the original Mutect2, DeepVariant/GLnexus and HaplotypeCaller discovery VCFs, rebuilt the coverage mask, and reran family gathering and the phase-marker check. With the default settings, 1,134 child calls passed. Within the GIAB benchmark regions and trio callable mask at 5–30% observed VAF, 79 of 187 PASS calls matched truth (42.2% precision). All 85 truth alleles were nominated. Of these, 79 passed and six remained in REVIEW. The broad parental burden was **655 paternal and 521 maternal PASS**. [Full profiles, per-VAF scores and allele-level results](replays/current_genome/README.md)
+The `f0e15ba` caller remeasured all 739,719 nominated alleles from the HG002/HG003/HG004 80× BAMs across all 22 autosomes. We reused the original Mutect2, DeepVariant/GLnexus and HaplotypeCaller discovery VCFs, rebuilt the coverage mask, and reran family gathering and the phase-marker check. All three profiles called 79 of the 85 GIAB child mosaic SNVs PASS and the other six REVIEW. [Full profiles, per-VAF scores and allele-level results](replays/current_genome/README.md)
 
-| Fresh genome-wide profile | Child PASS | Child precision in scored regions | Paternal PASS | Maternal PASS |
-|---|---:|---:|---:|---:|
-| Default | 1,134 | 79/187 (42.2%) | 655 | 521 |
-| Parental z ≥ 5 and 1.5× depth cap | 1,134 | 79/187 (42.2%) | 8 | 8 |
-| Same z and cap plus child and carrier ALT MAPQ ≥50 | 691 | 79/119 (66.4%) | 5 | 7 |
+**Which child calls count?** The default run produced 1,134 child PASS calls across all autosomes. Of these, 892 lay outside the GIAB mosaic benchmark regions. All 242 inside had sufficient coverage in the trio. Of those, 55 had an observed child variant allele fraction (VAF) below 5%, leaving **187 scored calls**. The scored child PASS and precision columns use calls inside both the GIAB regions and the trio coverage mask at 5–30% observed child VAF. The parental columns count candidates across all autosomes because GIAB provides mosaic truth for the child only. [Per-call scoring flags](replays/current_genome/default/child/child_queries.tsv.gz)
 
-All 1,134 historical child PASS alleles retained PASS. Among parental calls, 36 alleles gained PASS and 226 lost it, bringing the total from 1,366 to 1,176. Of the 226 losses, 171 now carry a REVIEW reason identifying another nominated candidate as their required phase marker. On these 1,176 current broad parental calls, applying MAPQ ≥50 to the child retains 813, applying it to the carrier retains 818, and requiring it in both retains 801. Seventeen fail only the child floor and 12 only the carrier floor. The archived counts are given separately below. [Exact alleles gaining or losing PASS](replays/current_genome/pass_changes.tsv.gz) · [Default family VCF](replays/current_genome/default/GIAB.vcf.gz)
+| Profile | Scored child PASS | Child TP | Child FP | Child precision | Paternal PASS, all autosomes | Maternal PASS, all autosomes |
+|---|---:|---:|---:|---:|---:|---:|
+| Default | 187 | 79 | 108 | 42.2% | 655 | 521 |
+| Parental z ≥ 5 and 1.5× depth cap | 187 | 79 | 108 | 42.2% | 8 | 8 |
+| Same z and cap plus child and carrier ALT MAPQ ≥50 | 119 | 79 | 40 | 66.4% | 5 | 7 |
 
-On the fresh default family VCF, requiring child ALT MAPQ ≥50 and at least five child ALT fragments retained 418 genome-wide calls. Within the scored regions, 78 of 92 matched truth (84.8%). Also requiring zero parental ALT fragments retained 378 genome-wide calls, with 77 of 82 matches in the scored regions (93.9%). [Direct VCF filter and sample order](../../config/README.md#nuclear-mosaic-snvs) · [Current child operating points by observed VAF](replays/current_genome/count_profiles.tsv)
+**Why do so many child candidates fall outside the GIAB regions?** Only 7.3% of bases with usable trio coverage lie outside the benchmark, but the default caller found about 47 times as many candidates per callable megabase there as inside. Of the 358 outside calls moved to REVIEW by the child mapping-quality floor, 356 overlap low-mappability sequence, a segmental duplication or a tandem repeat. In the centromeric bands of chromosome 1 alone, 95 outside calls passed by default and just three passed with the floor. That pattern is consistent with short reads aligning to the wrong copy of a sequence. The fraction of true mosaics outside the benchmark remains unknown. [Regional counts and individual alleles](replays/current_genome/README.md#where-do-the-excluded-child-calls-fall)
+
+Among parental calls, 36 alleles gained PASS and 226 lost it, bringing the total from 1,366 to 1,176. Of the 226 losses, 171 now carry a REVIEW reason identifying another nominated candidate as their required phase marker. On these 1,176 current broad parental calls, applying MAPQ ≥50 to the child retains 813, applying it to the carrier retains 818, and requiring it in both retains 801. Seventeen fail only the child floor and 12 only the carrier floor. The archived counts are given separately below. [Exact alleles gaining or losing PASS](replays/current_genome/pass_changes.tsv.gz) · [Default family VCF](replays/current_genome/default/GIAB.vcf.gz)
+
+On the fresh default family VCF, requiring child ALT MAPQ ≥50 and at least five child ALT fragments retained 92 scored calls, of which 78 matched truth (84.8%). Also requiring zero parental ALT fragments retained 82 scored calls, of which 77 matched truth (93.9%). [Direct VCF filter and sample order](../../config/README.md#nuclear-mosaic-snvs) · [Current child operating points by observed VAF](replays/current_genome/count_profiles.tsv)
 
 ## Threshold transfer to an independent blood trio
 
@@ -20,19 +24,19 @@ In the CEPH 1463 blood trio, broad calling recovered 8 of 16 published child pos
 
 ## Historical MAPQ comparison on the `2610686` genome
 
-The optional `min_child_alt_mapq: 50` floor applies to the child’s ALT fragments in both child mosaics and parental transmissions. In the archived genome-wide `2610686` replay, it retained all 79 GIAB truth PASS calls and moved 68 of the 108 scored false positives to REVIEW. The table scores child PASS only within both the GIAB benchmark BED and the trio callable mask at 5–30% observed VAF. The last column counts child PASS across all autosomes. [Per-allele evidence checks, precision and recall by VAF](replays/child_alt_mapq/README.md)
+The optional `min_child_alt_mapq: 50` floor applies to the child’s ALT fragments in both child mosaics and parental transmissions. In the archived genome-wide `2610686` replay, it retained all 79 GIAB truth PASS calls and moved 68 of the 108 scored false positives to REVIEW. The same GIAB regions, trio callability requirement and observed VAF range define scored child PASS below. The recall denominator is all 85 GIAB truth SNVs. [Per-allele evidence checks, precision and recall by VAF](replays/child_alt_mapq/README.md)
 
-| Child settings on the archived genome | Scored TP | Scored FP | Precision | Truth PASS | Autosomal child PASS |
+| Child settings on the archived genome | Scored child PASS | TP | FP | Precision | Truth PASS |
 |---|---:|---:|---:|---:|---:|
-| Default | 79 | 108 | 42.2% | 79/85 | 1,134 |
-| Default plus child ALT MAPQ ≥50 | 79 | 40 | 66.4% | 79/85 | 691 |
-| ≥5 child ALT fragments and child ALT MAPQ ≥50, default parental counts | 78 | 14 | 84.8% | 78/85 | 418 |
-| ≥5 child ALT fragments, zero ALT in either parent | 77 | 16 | 82.8% | 77/85 | 455 |
-| Same count criteria plus child ALT MAPQ ≥50 | 77 | 5 | 93.9% | 77/85 | 378 |
+| Default | 187 | 79 | 108 | 42.2% | 79/85 |
+| Default plus child ALT MAPQ ≥50 | 119 | 79 | 40 | 66.4% | 79/85 |
+| ≥5 child ALT fragments and child ALT MAPQ ≥50, default parental counts | 92 | 78 | 14 | 84.8% | 78/85 |
+| ≥5 child ALT fragments, zero ALT in either parent | 93 | 77 | 16 | 82.8% | 77/85 |
+| Same count criteria plus child ALT MAPQ ≥50 | 82 | 77 | 5 | 93.9% | 77/85 |
 
-Most scored errors that survive the floor alone are at low VAF. In the 5–<10% observed VAF bin, 13 of the 48 surviving calls match truth (27.1%). In the 10–<20% bin, 64 of 69 match (92.8%). In the 20–30% bin, both surviving calls match. The threshold was selected on this trio. Of the 1,134 baseline PASS calls, 892 lie outside the GIAB BED and 55 inside it have VAF below 5%. The benchmark gives no precision estimate for either group. [Precision denominators and Wilson intervals](replays/child_alt_mapq/precision_by_vaf.tsv)
+Most scored errors that survive the floor alone are at low VAF. In the 5–<10% observed VAF bin, 13 of the 48 surviving calls match truth (27.1%). In the 10–<20% bin, 64 of 69 match (92.8%). In the 20–30% bin, both surviving calls match. The threshold was selected on this trio. [Precision denominators and Wilson intervals](replays/child_alt_mapq/precision_by_vaf.tsv)
 
-The current caller and family reporter remeasured the neighborhoods of all 85 truth alleles and all 108 previously scored false positives from the original alignments, with the floor off and at 50. The paired calls reproduced all 79 true-positive PASS and the same 68 false-positive demotions. All 12 false positives overlapping known germline alleles moved to REVIEW, as did 56 of the other 96. The genome-wide burdens above use the archived evidence. [Paired allele-level calls and family VCFs](replays/child_alt_mapq/live/README.md)
+The current caller and family reporter remeasured the neighborhoods of all 85 truth alleles and all 108 previously scored false positives from the original alignments, with the floor off and at 50. The paired calls reproduced all 79 true-positive PASS and the same 68 false-positive demotions. All 12 false positives overlapping known germline alleles moved to REVIEW, as did 56 of the other 96. [Paired allele-level calls and family VCFs](replays/child_alt_mapq/live/README.md)
 
 Of the 40 false positives that survived the child floor, 26 had exactly four ALT fragments, compared with one of the 79 true positives. Requiring five child fragments retained 78 true positives and 14 false positives with the default parental counts. A median ALT base quality below 30 and a Mutect2-only nomination each overlapped with these low-count calls. [Per-site quality and nomination evidence](replays/child_alt_mapq/residual_features.tsv)
 
@@ -61,7 +65,7 @@ The child regression remeasured the ±150 bp neighborhoods of all 85 published H
 
 ### Original genome-wide benchmark (`74c5a93`)
 
-The archived 80× callset contains **1,126 child PASS calls and 1,414 parental PASS calls** (793 paternal and 621 maternal). For the child, **79/85 GIAB truth SNVs received PASS** and six received REVIEW. The often-quoted **42.2% precision (79/187)** applies to the 187 child PASS calls with 5–30% observed variant allele fraction (VAF) in the intersection of the GIAB benchmark regions and the trio coverage mask. Another 884 child PASS calls lay outside the GIAB regions and 55 inside were below 5% VAF. The sequenced reads overlap the Illumina data used to establish the child truth set, which can inflate apparent recall.
+The original 80× run had 187 scored child PASS calls, of which 79 matched GIAB truth (42.2% precision). Six more of the 85 truth SNVs received REVIEW. The sequenced reads overlap the Illumina data used to establish the child truth set, which can inflate apparent recall. Across all autosomes, 793 paternal and 621 maternal candidates passed. [Original child scores and genome-wide counts](child/child_score_summary.json)
 
 **Parental PASS has a high candidate burden and unmeasured genome-wide precision.** In the 480 simulated transmissions, 279 received correct-parent PASS and 412 received correct-parent PASS or REVIEW. In the unedited trio, the median VAF of the 1,414 parental PASS calls was 25.9%, and 1,034 fell outside the GIAB child benchmark regions. These calls need independent evidence before being used as parental mosaic findings. The figures in this original benchmark subsection come from commit `74c5a93`. [Genome-wide counts](child/genome_wide_burdens.tsv) · [Callset audit](audit/README.md)
 
