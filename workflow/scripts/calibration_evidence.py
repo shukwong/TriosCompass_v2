@@ -146,19 +146,34 @@ def normalize_reviews(rows, reference, reference_build):
     return output
 
 
-def _pedigree(path, family, child_ids):
-    people = {}
-    with open(path) as source:
+def _ped_rows(path):
+    with open(path, encoding="utf-8-sig") as source:
         for line_num, line in enumerate(source, 1):
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
             fields = line.split()
             if len(fields) < 6:
                 raise ValueError(f"{path}:{line_num}: expected six pedigree fields")
-            if fields[0] == family:
-                if fields[1] in people:
-                    raise ValueError(f"{path}:{line_num}: duplicate individual {fields[1]}")
-                people[fields[1]] = fields[2:5]
+            yield line_num, fields
+
+
+def ped_trio_identity(path):
+    """Identify the single proband in an explicit PED and verify both parents exist."""
+    children = [(f[0], f[1]) for _, f in _ped_rows(path) if f[2] != "0" and f[3] != "0"]
+    if len(children) != 1:
+        raise ValueError(f"{path}: expected exactly one trio with two recorded parents, found {len(children)}")
+    family, child = children[0]
+    _pedigree(path, family, {child})
+    return family, child
+
+
+def _pedigree(path, family, child_ids):
+    people = {}
+    for line_num, fields in _ped_rows(path):
+        if fields[0] == family:
+            if fields[1] in people:
+                raise ValueError(f"{path}:{line_num}: duplicate individual {fields[1]}")
+            people[fields[1]] = fields[2:5]
     complete_children = {child for child, (dad, mom, sex) in people.items()
                          if dad != "0" and mom != "0"}
     if len(complete_children) > 1 or len(child_ids) > 1:

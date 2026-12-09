@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-from calibration_evidence import iter_review_tsv
+from calibration_evidence import assembly_id, iter_review_tsv, ped_trio_identity
 
 
 def read_yaml(path):
@@ -20,8 +20,9 @@ def family_inputs(config, family):
     if not family or family in (".", "..") or Path(family).name != family:
         raise ValueError(f"Invalid family identifier {family!r}")
     source = Path(config["output_dir"])
+    ped = Path(config["ped_files"][family]) if "ped_files" in config else Path(config["ped_dir"]) / f"{family}.ped"
     return {
-        "ped": Path(config["ped_dir"]) / f"{family}.ped",
+        "ped": ped,
         "dv_vcf": source / "glnexus" / f"{family}.dv_combined.vcf.gz",
         "hc_vcf": source / "gatk_cgp" / f"{family}.cgp_norm.vcf.gz",
         "raw_hc_vcf": source / "gatk_genotype_gvcf_pb" / f"{family}.genotype_gvcf.g.vcf.gz",
@@ -41,6 +42,31 @@ def archive_files(files):
         tbi, csi = (Path(str(path) + ext) for ext in (".tbi", ".csi"))
         required.append(csi if not tbi.is_file() and csi.is_file() else tbi)
     return required
+
+
+def _archive_config(directory, row, where, *, explicit_ped):
+    config_path = directory / row["config"]
+    workdir = directory / row["workdir"] if row.get("workdir") else config_path.parent
+    config = read_yaml(config_path)
+    if row.get("output_dir"):
+        config["output_dir"] = str(directory / row["output_dir"])
+    try:
+        paths = [(config, "output_dir"), (config["ref"], "sequence"), (config["call_dnm"], "interval")]
+        if explicit_ped:
+            config.pop("ped_dir", None)
+        else:
+            paths.append((config, "ped_dir"))
+        for mapping, key in paths:
+            value = mapping[key]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{where}: {config_path} requires a nonempty {key}")
+            target = workdir / value
+            mapping[key] = str(target.resolve() if explicit_ped else target)
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"{where}: incomplete archived dataset config {config_path}: {exc}") from exc
+    config["config_path"] = str(config_path)
+    config["workdir"] = str(workdir)
+    return config
 
 
 def read_manifest(path):
@@ -64,36 +90,34 @@ def read_manifest(path):
             run_id = row["run_id"]
             if not run_id or not row["config"] or run_id in runs:
                 raise ValueError(f"{where}: expected a unique run_id and a config path, got {run_id!r}")
-            config_path = path.parent / row["config"]
-            workdir = path.parent / row["workdir"] if row.get("workdir") else config_path.parent
-            config = read_yaml(config_path)
-            if row.get("output_dir"):
-                config["output_dir"] = str(path.parent / row["output_dir"])
-            try:
-                for mapping, key in ((config, "output_dir"), (config, "ped_dir"),
-                                     (config["ref"], "sequence"), (config["call_dnm"], "interval")):
-                    value = mapping[key]
-                    if not isinstance(value, str) or not value.strip():
-                        raise ValueError(f"{where}: {config_path} requires a nonempty {key}")
-                    mapping[key] = str(workdir / value)
-            except (KeyError, TypeError) as exc:
-                raise ValueError(f"{where}: incomplete archived dataset config {config_path}: {exc}") from exc
+            config = _archive_config(path.parent, row, where, explicit_ped=False)
             archive = Path(config["output_dir"]).resolve()
             if archive in roots:
                 raise ValueError(f"{where}: runs {run_id!r} and {roots[archive]!r} point to the same archive {archive}")
             roots[archive] = run_id
-            config["config_path"] = str(config_path)
-            config["workdir"] = str(workdir)
             runs[run_id] = config
     if not runs:
         raise ValueError(f"{path}: no runs in manifest")
     return runs
 
 
+def _sheet_reviews(sheet, run, family, child):
+    labels = {"true": "TP", "false": "FP", "": "unreviewed"}
+    for record, source_row in iter_review_tsv(sheet, ("chr", "pos", "ref", "alt", "Remark")):
+        remark = record["Remark"].lower()
+        if remark not in labels:
+            raise ValueError(f"{source_row}: expected TRUE, FALSE, or blank in Remark, got {record['Remark']!r}")
+        yield {
+            "run_id": run, "family_id": family, "child_id": child,
+            "chrom": record["chr"], "pos_1based": record["pos"], "ref": record["ref"], "alt": record["alt"],
+            "label": labels[remark], "source_row": source_row, "Remark": record["Remark"],
+            "IGV_result": record.get("IGV_result", ""), "Source": record.get("Source", ""),
+        }
+
+
 def read_trio_reviews(path, review_files=None):
     """Attach manifest IDs to each trio's original IGV sheet before allele matching."""
     path = Path(path).absolute()
-    labels = {"true": "TP", "false": "FP", "": "unreviewed"}
     rows = []
     required = ("run_id", "family_id", "child_id", "review_tsv")
     for entry, where in iter_review_tsv(path, required):
@@ -103,19 +127,46 @@ def read_trio_reviews(path, review_files=None):
         sheet = path.parent / entry["review_tsv"]
         if review_files is not None:
             review_files.append(str(sheet))
-        for record, source_row in iter_review_tsv(sheet, ("chr", "pos", "ref", "alt", "Remark")):
-            remark = record["Remark"].lower()
-            if remark not in labels:
-                raise ValueError(f"{source_row}: expected TRUE, FALSE, or blank in Remark, got {record['Remark']!r}")
-            rows.append({
-                "run_id": entry["run_id"], "family_id": entry["family_id"], "child_id": entry["child_id"],
-                "chrom": record["chr"], "pos_1based": record["pos"], "ref": record["ref"], "alt": record["alt"],
-                "label": labels[remark], "source_row": source_row, "Remark": record["Remark"],
-                "IGV_result": record.get("IGV_result", ""), "Source": record.get("Source", ""),
-            })
+        rows.extend(_sheet_reviews(sheet, entry["run_id"], entry["family_id"], entry["child_id"]))
     if not rows:
         raise ValueError(f"{path}: the trio review inputs contain no alleles")
     return rows
+
+
+def read_ped_manifest(path, input_files=None):
+    """Group native review sheets by archive, deriving family and child from each PED."""
+    path = Path(path).absolute()
+    configs, by_run = {}, {}
+    required = ("config", "ped", "review_tsv")
+    for row, where in iter_review_tsv(path, required):
+        for key in required:
+            if not row[key]:
+                raise ValueError(f"{where}: {key} is required")
+        config = _archive_config(path.parent, row, where, explicit_ped=True)
+        archive = str(Path(config["output_dir"]).resolve())
+        ped = path.parent / row["ped"]
+        sheet = path.parent / row["review_tsv"]
+        family, child = ped_trio_identity(ped)
+        if archive in configs:
+            prior = configs[archive]
+            if (prior["call_dnm"] != config["call_dnm"] or
+                    prior["ref"]["sequence"] != config["ref"]["sequence"] or
+                    assembly_id(str(prior["ref"].get("build") or "")) != assembly_id(str(config["ref"].get("build") or ""))):
+                raise ValueError(f"{where}: conflicting calibration settings for archive {archive}")
+        else:
+            config["ped_files"] = {}
+            configs[archive] = config
+        peds = configs[archive]["ped_files"]
+        if family in peds and Path(peds[family]).resolve() != ped.resolve():
+            raise ValueError(f"{where}: different PED files for family {family!r} in archive {archive}")
+        peds[family] = str(ped)
+        if input_files is not None:
+            input_files.extend((config["config_path"], str(ped), str(sheet)))
+        for review in _sheet_reviews(sheet, archive, family, child):
+            by_run.setdefault(archive, []).append(review)
+    if not by_run:
+        raise ValueError(f"{path}: the trio review inputs contain no alleles")
+    return configs, by_run
 
 
 def resolve_run(runs, family_id, explicit_run_id, where):

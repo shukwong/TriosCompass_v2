@@ -192,6 +192,38 @@ class WorkflowConfigurationTests(unittest.TestCase):
         _, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
         self.assertIn("inside the calibration output directory", output)
 
+        # A single manifest can take the family and child from explicitly named
+        # PEDs. The run configs need no ped_dir, and the PED names need no pattern.
+        del self.config["calibration"]["run_manifest"]
+        rows = ["ped\treview_tsv\tconfig\n"]
+        baseline = self.yaml.safe_load((REPO / "config/config.yaml").read_text())["call_dnm"]
+        for run_id, family in (("first", "FAM1"), ("second", "FAM2")):
+            workdir = runs / run_id
+            ped = workdir / "reviewed trio.ped"
+            (workdir / "peds" / f"{family}.ped").rename(ped)
+            dataset = workdir / "dataset.yaml"
+            cfg = self.yaml.safe_load(dataset.read_text())
+            del cfg["ped_dir"]
+            cfg["call_dnm"] = dict(baseline, interval=str(self.interval))
+            dataset.write_text(self.yaml.safe_dump(cfg))
+            rows.append(f"{run_id}/reviewed trio.ped\t{run_id}/IGV review.tsv\t{run_id}/dataset.yaml\n")
+        mapping.write_text("".join(rows))
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        self.assertIn("--trio-reviews", output)
+        self.assertNotIn("--run-manifest", output)
+        self.assertNotIn("--settings-json", output)
+        for run_id, family in (("first", "FAM1"), ("second", "FAM2")):
+            for relative in ("reviewed trio.ped", "IGV review.tsv", "dataset.yaml",
+                             f"out/glnexus/{family}.dv_combined.vcf.gz"):
+                self.assertIn(str(runs / run_id / relative), output)
+
+        nested_ped = nested.parent / "family.ped"
+        ped.rename(nested_ped)
+        rows[-1] = rows[-1].replace("second/reviewed trio.ped", str(nested_ped))
+        mapping.write_text("".join(rows))
+        _, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
+        self.assertIn("inside the calibration output directory", output)
+
     def test_calibration_rejects_invalid_search_settings(self):
         for options, message in (
             ({"auto_search": "true"}, "calibration.auto_search must be true or false"),

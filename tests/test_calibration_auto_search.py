@@ -99,6 +99,48 @@ class AutomaticSearchTests(unittest.TestCase):
                     self.assertEqual(yaml.safe_load((out / "recommended.yaml").read_text())["call_dnm"], candidate)
             self.assertEqual(outcomes[0], outcomes[1])
 
+    def test_ped_manifest_runs_automatic_search_using_original_trio_sheets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ref.fa").write_text(">chr1\n" + "A" * 60 + "\n")
+            (root / "ref.fa.fai").write_text("chr1\t60\t6\t60\t61\n")
+            matrix = ["ped\treview_tsv\tconfig\tworkdir\toutput_dir"]
+            for family, ab in (("A", 0.2), ("B", 0.25)):
+                folder = root / family
+                calls = [(5, 16, 16), (12, 22, 10)]
+                cfg = make_run(folder, family, ab, calls, calls)
+                del cfg["ped_dir"], cfg["output_dir"]
+                (folder / "callable.bed").write_text("chr1\t0\t60\n")
+                cfg_path = root / f"baseline-{family}.yaml"
+                cfg_path.write_text(json.dumps(cfg))
+                # Use an explicit PED whose directory and filename do not match the archive layout.
+                ped = root / f"pedigree for {family}.ped"
+                (folder / "ped" / f"{family}.ped").rename(ped)
+                review = folder / "reviews.tsv"
+                review.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\tSource\n"
+                                  "chr1\t5\tA\tG\t.\tTRUE\tDV\nchr1\t12\tA\tG\t.\tFALSE\tHC\n")
+                matrix.append(f"{ped.name}\t{family}/reviews.tsv\t{cfg_path.name}\t{family}\t{folder}/calls")
+            manifest = root / "trios.tsv"
+            manifest.write_text("\n".join(matrix) + "\n")
+            out = root / "results"
+            result = subprocess.run([sys.executable, str(CLI), "--trio-reviews", str(manifest),
+                                     "--auto-search", "--heldout-family", "B", "--min-labels-per-class", "1",
+                                     "--outdir", str(out)], cwd=root.parent, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-6000:])
+            selection = json.loads((out / "selection.json").read_text())
+            self.assertEqual(selection["status"], "validated_improvement")
+            self.assertEqual(selection["tuning_families"], ["A"])
+            self.assertEqual(selection["heldout_families"], ["B"])
+            audit = read_tsv(out / "baseline_audit.tsv")
+            self.assertEqual(len(audit), 6)
+            self.assertTrue(all(row["mismatched_keys"] == "0" for row in audit))
+            evidence = read_tsv(out / "reviewed_evidence.tsv")
+            self.assertEqual({(r["family_id"], r["child_id"], r["label"]) for r in evidence},
+                             {(f, f + "_child", label) for f in ("A", "B") for label in ("TP", "FP")})
+            metadata = json.loads((out / "run.json").read_text())
+            self.assertEqual({ped for run in metadata["runs"].values() for ped in run["ped_files"].values()},
+                             {str(root / f"pedigree for {f}.ped") for f in ("A", "B")})
+
     def test_requires_independent_families_and_one_search_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

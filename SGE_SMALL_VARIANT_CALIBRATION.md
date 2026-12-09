@@ -24,17 +24,47 @@ The environment supplies Python 3.11, PyYAML, pysam, bcftools 1.17 and slivar 0.
 
 ## 2. Identify the original trio archives
 
-Create `$work/runs.tsv` with **one row per original analysis**. Choose a unique `run_id` for each output archive. Repeat that ID in `trios.tsv` for every trio reviewed from the archive. Absolute paths may point to different shared filesystems. The example uses literal tabs.
+Create `$work/trios.tsv` with one row per trio review sheet. The three required columns are `ped`, `review_tsv`, and `config`. The optional `output_dir` points to the archived directory containing `glnexus/`, `gatk_cgp/`, and `slivar/`. Each file or directory can be on a different shared filesystem.
 
 ```text
-run_id	config	workdir	output_dir
-run_A	/projects/A/config/dataset.yaml	/projects/A	/archive/2024/A/calls
-run_B	/analysis/B/effective.yaml	/analysis/B	/seq-storage/B/final
+ped	review_tsv	config	workdir	output_dir
+/pedigrees/FAM01.ped	/reviews/FAM01.tsv	/projects/A/config/dataset.yaml	/projects/A	/archive/2024/A/calls
+/other/peds/FAM12.ped	/other/reviewed/FAM12.tsv	/analysis/B/effective.yaml	/analysis/B	/seq-storage/B/final
 ```
 
-Use the **effective dataset YAML that generated each archive**, including the original `ped_dir`, `ref.sequence` and complete `call_dnm` settings with `interval`. A config's internal relative paths resolve from its `workdir`. The optional `output_dir` column overrides the location of the archived calls. Point it to the directory containing `glnexus/`, `gatk_cgp/`, `slivar/` and the other caller subdirectories. A blank uses the YAML's output path. Relative paths in `runs.tsv`, including an output override, resolve from the manifest directory. All analyses must use the same assembly.
+The calibrator reads the family ID and child ID from the supplied PED and uses that file for replay. Each PED must identify one child with both parents listed in that family. The family ID must match the archived family VCF filenames. Trios from the same analysis can share a config and archive. All archives must use the same reference assembly.
 
-You need the original reference FASTA and `.fai`, callable BED, `{ped_dir}/{family}.ped`, and these six files per reviewed family under `output_dir`. The first two also require a `.tbi` or `.csi` index.
+Paths in the manifest may be absolute or relative to `trios.tsv`. Relative paths **inside the YAML** resolve from `workdir`, or from the YAML's directory when `workdir` is omitted. If `output_dir` is blank or omitted, calibration reads it from the YAML.
+
+### What to put in the config YAML
+
+The `config` column points to the **effective dataset YAML used to generate that archive**. If you still have the original file, use it directly. If the workflow merged defaults and overrides, use the resolved values. To reconstruct a minimal YAML, copy the original reference, callable BED, and filter thresholds. The numbers below illustrate the file structure. Replace them with the settings actually used for that archive so the baseline replay can match the saved calls.
+
+```yaml
+ref:
+  build: GRCh38
+  sequence: /refs/GRCh38.fa
+call_dnm:
+  interval: /refs/GRCh38.callable.bed
+  AB: 0.30
+  max_err: 0.02
+  dv:
+    min_00_gq: 20
+    min_01_gq: 3
+    min_dp: 20
+    max_dp: 250
+    min_PL: 20
+  hc:
+    min_00_gq: 20
+    min_01_gq: 20
+    min_dp: 30
+    max_dp: 250
+    min_PL: 20
+```
+
+This example takes `output_dir` and `ped` from the manifest. Add a top-level `output_dir` to the YAML if you omit that manifest column. Supply the assembly via `ref.build` or `--reference-build`. The original `runs.tsv` interface also requires a top-level `ped_dir` in each YAML because it looks up `{ped_dir}/{family_id}.ped`.
+
+You need the original reference FASTA and `.fai`, callable BED, the PED identified in the manifest, and these six files per reviewed family under `output_dir`. The first two also require a `.tbi` or `.csi` index.
 
 ```text
 glnexus/{family}.dv_combined.vcf.gz
@@ -47,15 +77,7 @@ GATK_DV/D_and_G.{family}.dnm.vcf.gz
 
 The first three supply caller evidence. The last three supply the original DV, HC and consensus decisions for the baseline audit. [Archive lookup code](https://github.com/shukwong/TriosCompass_v2/blob/feat/small-variant-calibration/workflow/scripts/calibration_manifest.py)
 
-## 3. Map each original review sheet to its trio
-
-Save a tab-separated file, `$work/trios.tsv`, with one row per review sheet. Use the family and child IDs from the PED. Multiple trios from one analysis share its `run_id` from `runs.tsv`. The `review_tsv` paths can be absolute or relative to `trios.tsv`.
-
-```text
-run_id	family_id	child_id	review_tsv
-run_A	FAM01	CHILD01	/reviews/round1/FAM01.tsv
-run_B	FAM12	CHILD12	/other/reviewed/FAM12.tsv
-```
+## 3. Check the original review sheets
 
 Leave the original TSVs in their own directories with their current header.
 
@@ -79,7 +101,7 @@ qsub -terse -cwd -N tc_cal -j y -o "$work/logs" \
   -l h_rt=04:00:00,h_vmem=4G -b y \
   "$conda_exe" run --no-capture-output -p "$envdir" \
   python "$repo/workflow/scripts/calibrate_small_variants.py" \
-    --run-manifest "$work/runs.tsv" --reference-build GRCh38 \
+    --reference-build GRCh38 \
     --trio-reviews "$work/trios.tsv" \
     --auto-search --heldout-family FAM12 --min-tp-retention 0.95 \
     --outdir "$out"

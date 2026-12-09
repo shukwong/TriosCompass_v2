@@ -6,7 +6,8 @@ from pathlib import Path
 import tempfile
 
 from calibration_evidence import assembly_id, extract_family, normalize_reviews, read_review_rows
-from calibration_manifest import archive_files, family_inputs, read_manifest, read_trio_reviews, read_yaml, route_reviews
+from calibration_manifest import (archive_files, family_inputs, read_manifest, read_ped_manifest,
+                                  read_trio_reviews, read_yaml, route_reviews)
 from calibration_profiles import compare_profiles, replay_family, resolve_profiles, validate_score_options
 from calibration_search import learn_profiles
 
@@ -23,7 +24,7 @@ def open_output(path):
 
 
 def configure_run(parser, *, allow_manifest=False):
-    source = parser.add_mutually_exclusive_group(required=True)
+    source = parser.add_mutually_exclusive_group(required=not allow_manifest)
     source.add_argument("--config", help="Effective dataset YAML used for the archived run")
     source.add_argument("--settings-json", help=argparse.SUPPRESS)
     if allow_manifest:
@@ -47,33 +48,47 @@ def reference_build(config, requested):
     return build
 
 
+def load_review_inputs(args):
+    """Resolve either a self-contained trio manifest or the existing archive/review inputs."""
+    sources = [(path, label) for paths, label in (
+        (args.reviews, None), (args.tp, "TP"), (args.fp, "FP")) for path in paths]
+    metadata = {}
+    if args.trio_reviews:
+        if sources or args.config or args.settings_json:
+            raise ValueError("Use --trio-reviews alone for a PED manifest, or with --run-manifest for an ID mapping")
+        metadata["trio_reviews"] = str(args.trio_reviews.absolute())
+        if not args.run_manifest:
+            files = []
+            configs, by_run = read_ped_manifest(args.trio_reviews, files)
+            metadata["manifest_inputs"] = list(dict.fromkeys(files))
+            return configs, by_run, metadata
+        review_files = []
+        raw_rows = read_trio_reviews(args.trio_reviews, review_files)
+        sources = [(path, None) for path in review_files]
+    else:
+        if not (args.config or args.settings_json or args.run_manifest):
+            raise ValueError("Specify --config, --run-manifest, or a PED-based --trio-reviews manifest")
+        if not sources or (args.reviews and (args.tp or args.fp)):
+            raise ValueError("Use --reviews, --tp and/or --fp, or --trio-reviews")
+        raw_rows = read_review_rows(sources)
+    metadata["review_inputs"] = sources
+    if args.run_manifest:
+        configs = read_manifest(args.run_manifest)
+        metadata["run_manifest"] = str(args.run_manifest.absolute())
+        return configs, route_reviews(configs, raw_rows), metadata
+
+    config, _ = run_config(args)
+    if len({row["run_id"] for row in raw_rows if row.get("run_id")}) > 1:
+        raise ValueError("Reviews with multiple run IDs require --run-manifest")
+    return {None: config}, {None: raw_rows}, metadata
+
+
 def calibrate(args):
     validate_score_options(args.min_tp_retention, args.min_labels_per_class)
     heldout = set(args.heldout_family)
     if args.auto_search and not heldout:
         raise ValueError("--auto-search requires at least one --heldout-family for independent validation")
-    sources = [(path, label) for paths, label in (
-        (args.reviews, None), (args.tp, "TP"), (args.fp, "FP")) for path in paths]
-    if args.trio_reviews:
-        if sources or not args.run_manifest:
-            raise ValueError("Use --trio-reviews with --run-manifest and without --reviews, --tp or --fp")
-        review_files = []
-        raw_rows = read_trio_reviews(args.trio_reviews, review_files)
-        sources = [(path, None) for path in review_files]
-    else:
-        if not sources or (args.reviews and (args.tp or args.fp)):
-            raise ValueError("Use --reviews, --tp and/or --fp, or --trio-reviews")
-        raw_rows = read_review_rows(sources)
-    if args.run_manifest:
-        configs = read_manifest(args.run_manifest)
-        by_run = route_reviews(configs, raw_rows)
-    else:
-        config, _ = run_config(args)
-        configs = {None: config}
-        by_run = {None: raw_rows}
-        if len({row["run_id"] for row in raw_rows if row.get("run_id")}) > 1:
-            raise ValueError("Reviews with multiple run IDs require --run-manifest")
-
+    configs, by_run, input_metadata = load_review_inputs(args)
     overrides = read_yaml(args.profiles) if args.profiles else {}
     builds = {run: reference_build(configs[run], args.reference_build) for run in by_run}
     if len({assembly_id(build) for build in builds.values()}) > 1:
@@ -93,11 +108,13 @@ def calibrate(args):
         reference = cfg["ref"]["sequence"]
         families = defaultdict(list)
         for row in normalize_reviews(raw, reference, builds[run]):
-            if args.run_manifest:
+            if run is not None:
                 row["run_id"] = run
             families[row["family_id"]].append(row)
+        ped_files = {}
         for family, reviews in families.items():
             files = family_inputs(cfg, family)
+            ped_files[family] = str(files["ped"])
             missing = [str(path) for path in archive_files(files) if not path.is_file()]
             if missing:
                 raise ValueError(f"Incomplete calibration archive for {family!r} in {cfg['output_dir']}: "
@@ -105,10 +122,12 @@ def calibrate(args):
             units.append((run, family, reviews, files))
         provenance[run] = {
             "reference_build": builds[run], "reference": str(reference), "interval": str(cfg["call_dnm"]["interval"]),
-            "dataset_output": str(cfg["output_dir"]), "ped_dir": str(cfg["ped_dir"]),
+            "dataset_output": str(cfg["output_dir"]), "ped_files": ped_files,
             "families": sorted(families), "profiles": profiles_by_run[run],
         }
-        if args.run_manifest:
+        if "ped_files" not in cfg:
+            provenance[run]["ped_dir"] = str(cfg["ped_dir"])
+        if run is not None:
             provenance[run].update(config=cfg["config_path"], workdir=cfg["workdir"])
 
     all_families = {family for _, family, _, _ in units}
@@ -119,15 +138,14 @@ def calibrate(args):
         raise ValueError("Reserve at least one reviewed family for tuning")
     lock = open_output(args.outdir)
     metadata = {
-        "working_directory": str(Path.cwd()), "review_inputs": sources, "families": sorted(all_families),
+        **input_metadata, "working_directory": str(Path.cwd()), "families": sorted(all_families),
         "heldout_families": args.heldout_family, "min_tp_retention": args.min_tp_retention,
         "min_labels_per_class": args.min_labels_per_class,
         "scope": "full_candidate_pool" if args.full_pool else "reviewed_sites",
     }
-    if args.trio_reviews:
-        metadata["trio_reviews"] = str(args.trio_reviews.absolute())
-    if args.run_manifest:
-        metadata.update(run_manifest=str(args.run_manifest.absolute()), runs=provenance)
+    pooled = None not in by_run
+    if pooled:
+        metadata["runs"] = provenance
     else:
         metadata.update(provenance[None])
     if args.auto_search:
@@ -136,7 +154,7 @@ def calibrate(args):
     rows, replay_inputs, archives, baselines = [], {}, {}, {}
     with tempfile.TemporaryDirectory(dir=args.outdir, prefix=".replay-") as temporary:
         for i, (run, family, reviews, files) in enumerate(units):
-            unit = (run, family) if args.run_manifest else family
+            unit = (run, family) if pooled else family
             archives[unit] = files["archive"]
             baselines[unit] = profiles_by_run[run]["baseline"]
             reference = configs[run]["ref"]["sequence"]
@@ -180,7 +198,7 @@ def calibrate(args):
 
         compare_profiles(
             rows, profiles, replay, archives, output_dir=args.outdir,
-            baselines=baselines if args.run_manifest else None,
+            baselines=baselines if pooled else None,
             heldout_families=heldout, min_tp_retention=args.min_tp_retention,
             min_labels_per_class=args.min_labels_per_class, full_pool=args.full_pool, auto_search=args.auto_search,
         )
@@ -191,7 +209,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     configure_run(parser, allow_manifest=True)
     parser.add_argument("--trio-reviews", type=Path,
-                        help="TSV of run_id, family_id, child_id and review_tsv for per-trio IGV sheets")
+                        help="Single TSV with ped, review_tsv, config and optional workdir/output_dir. "
+                             "With --run-manifest, use the legacy run_id/family_id/child_id/review_tsv mapping.")
     parser.add_argument("--reviews", action="append", default=[], help="Combined TSV with a label column")
     parser.add_argument("--tp", action="append", default=[], help="IGV-reviewed true de novo alleles (TSV)")
     parser.add_argument("--fp", action="append", default=[], help="IGV-reviewed false de novo alleles (TSV)")

@@ -7,20 +7,19 @@ _cal_helpers = [workflow.source_path("../scripts/" + name) for name in (
     "calibration_evidence.py", "calibration_manifest.py", "calibration_profiles.py", "calibration_search.py", "dnm_filter.py")]
 sys.path.insert(0, os.path.dirname(_cal_helpers[0]))
 from calibration_evidence import read_review_rows
-from calibration_manifest import archive_files, family_inputs, read_manifest, read_trio_reviews, route_reviews
+from calibration_manifest import archive_files, family_inputs, read_manifest, read_ped_manifest, read_trio_reviews, route_reviews
 
 _cal = config["calibration"]
 _cal_dir = output_dir + "/calibration"
 _cal_manifest = _cal.get("run_manifest")
 if "run_manifest" in _cal and (not isinstance(_cal_manifest, str) or not _cal_manifest.strip()):
     raise ValueError("calibration.run_manifest must be a TSV path")
-if _cal_manifest and "source_dir" in _cal:
-    raise ValueError("Set only one of calibration.run_manifest and calibration.source_dir")
 _cal_trio_reviews = _cal.get("trio_reviews")
 if "trio_reviews" in _cal and (not isinstance(_cal_trio_reviews, str) or not _cal_trio_reviews.strip()):
     raise ValueError("calibration.trio_reviews must be a TSV path")
-if _cal_trio_reviews and not _cal_manifest:
-    raise ValueError("calibration.trio_reviews requires calibration.run_manifest")
+_cal_ped_manifest = bool(_cal_trio_reviews and not _cal_manifest)
+if (_cal_manifest or _cal_trio_reviews) and "source_dir" in _cal:
+    raise ValueError("Use calibration.source_dir only for a single run without a manifest")
 if sum(map(bool, (_cal_trio_reviews, _cal.get("reviews"), _cal.get("tp") or _cal.get("fp")))) != 1:
     raise ValueError("Specify one review source: calibration.trio_reviews, calibration.reviews, "
                      "or calibration.tp and/or calibration.fp")
@@ -70,15 +69,18 @@ _cal_args.extend(["--min-tp-retention", str(_cal.get("min_tp_retention", 0.95)),
 if _cal_trio_reviews:
     _cal_files.append(_cal_trio_reviews)
     _cal_args.extend(["--trio-reviews", _cal_trio_reviews])
-    _cal_rows = read_trio_reviews(_cal_trio_reviews, review_files=_cal_files)
-else:
-    _cal_rows = read_review_rows(_cal_labels)
-if _cal_manifest:
+if _cal_ped_manifest:
+    _cal_runs, _cal_grouped = read_ped_manifest(_cal_trio_reviews, input_files=_cal_files)
+    _cal_source_args = []
+elif _cal_manifest:
+    _cal_rows = (read_trio_reviews(_cal_trio_reviews, review_files=_cal_files)
+                 if _cal_trio_reviews else read_review_rows(_cal_labels))
     _cal_runs = read_manifest(_cal_manifest)
     _cal_grouped = route_reviews(_cal_runs, _cal_rows)
     _cal_files.extend([_cal_manifest, *[run["config_path"] for run in _cal_runs.values()]])
     _cal_source_args = ["--run-manifest", _cal_manifest]
 else:
+    _cal_rows = read_review_rows(_cal_labels)
     _cal_settings = {key: config[key] for key in ("ped_dir", "ref", "call_dnm")}
     _cal_settings["output_dir"] = _cal.get("source_dir", output_dir)
     _cal_unknown = {r["family_id"] for r in _cal_rows} - set(fam_ids)
@@ -99,7 +101,7 @@ for _run_id, _rows in _cal_grouped.items():
         _vcfs = [p for p in archive_files(_inputs) if p != _inputs["ped"]]
         _missing = [p for p in _vcfs if not p.is_file()]
         _has_vcfs = all(p.is_file() for p in _vcfs if p.name.endswith(".vcf.gz"))
-        if _missing and (_cal_manifest or "source_dir" in _cal or _has_vcfs):
+        if _missing and (_cal_manifest or _cal_ped_manifest or "source_dir" in _cal or _has_vcfs):
             raise ValueError("Incomplete calibration archive. Missing " + ", ".join(map(str, _missing)))
         # Co-located saved calls are the comparison standard. Track changes as params
         # so a changed calling rule cannot regenerate them in the calibration DAG.
@@ -115,7 +117,9 @@ for _run_id, _rows in _cal_grouped.items():
 _cal_destination = Path(_cal_dir).resolve()
 _cal_protected = _cal_files + [p for p, _, _ in _cal_source_stats]
 for _run in _cal_runs.values():
-    _cal_protected.extend([_run["output_dir"], _run["ped_dir"], _run["ref"]["sequence"], _run["call_dnm"]["interval"]])
+    _cal_protected.extend([_run["output_dir"], _run["ref"]["sequence"], _run["call_dnm"]["interval"]])
+    if not _cal_ped_manifest:
+        _cal_protected.append(_run["ped_dir"])
 for _path in _cal_protected:
     if (Path(os.path.abspath(_path)).is_relative_to(Path(os.path.abspath(_cal_dir))) or
             Path(_path).resolve().is_relative_to(_cal_destination)):

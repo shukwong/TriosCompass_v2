@@ -65,7 +65,7 @@ Retention fractions describe the submitted lists. Handpicked TP/FP lists do not 
 
 ## Learn cutoffs from your pooled reviews
 
-Supply the run manifest and review TSVs described below. Choose one or more PED family IDs for validation before inspecting the cutoff results. Use the remaining families for tuning. All runs of a family belong to the same split. This command learns cutoffs directly from the TSVs.
+Supply one PED-based trio manifest for per-trio IGV sheets, or a run manifest and canonical review TSVs as in the example below. Choose one or more PED family IDs for validation before inspecting the cutoff results. Use the remaining families for tuning. All runs of a family belong to the same split. This command learns cutoffs directly from the TSVs.
 
 ```bash
 python "$repo/workflow/scripts/calibrate_small_variants.py" \
@@ -79,6 +79,66 @@ The search uses reviewed TP and FP measurements from tuning families to propose 
 Each archive must reproduce its saved filter decisions. The script then replays the candidates at the reviewed tuning sites using the production filters. Among profiles meeting the requested TP floor, it selects the one retaining the fewest FPs, then the most TPs, then the fewest changes to the tuning baselines. On the held-out families it evaluates the baseline and this single choice. The default minimum for a recommendation is five distinct TPs and five distinct FPs **in each split**. The selected cutoffs must also meet the held-out TP floor and improve on the archived baseline by removing FPs or, at equal FP count, recovering more TPs.
 
 Inspect `search.json` for the tuning families, search settings and proposed cutoffs, `profile_summary.tsv` for TP/FP counts by split, and `selection.json` for the outcome. A successful validation writes an explicit `call_dnm` overlay in `recommended.yaml`. Review that file before applying it to your dataset. With `--full-pool`, calibration also audits genome-wide baseline decisions and measures whole-genome workload for the baseline and tuning winner. Other automatic candidates are evaluated at reviewed tuning sites.
+
+## Use an original IGV review TSV per trio
+
+Create `trios.tsv` with one row per trio review sheet. The three required columns are `ped`, `review_tsv`, and `config`. The optional `output_dir` points to the archived directory containing `glnexus/`, `gatk_cgp/`, and `slivar/`. Each file or directory can be on a different shared filesystem.
+
+```text
+ped	review_tsv	config	workdir	output_dir
+/pedigrees/FAM01.ped	/reviews/FAM01.tsv	/projects/A/config/dataset.yaml	/projects/A	/archive/2024/A/calls
+/other/peds/FAM12.ped	/other/reviewed/FAM12.tsv	/analysis/B/effective.yaml	/analysis/B	/seq-storage/B/final
+```
+
+The calibrator reads the family ID and child ID from the supplied PED and uses that file for replay. Each PED must identify one child with both parents listed in that family. The family ID must match the archived family VCF filenames. Trios from the same analysis can share a config and archive. All archives must use the same reference assembly.
+
+Paths in the manifest may be absolute or relative to `trios.tsv`. Relative paths **inside the YAML** resolve from `workdir`, or from the YAML's directory when `workdir` is omitted. If `output_dir` is blank or omitted, calibration reads it from the YAML.
+
+### What to put in the config YAML
+
+The `config` column points to the **effective dataset YAML used to generate that archive**. If you still have the original file, use it directly. If the workflow merged defaults and overrides, use the resolved values. To reconstruct a minimal YAML, copy the original reference, callable BED, and filter thresholds. The numbers below illustrate the file structure. Replace them with the settings actually used for that archive so the baseline replay can match the saved calls.
+
+```yaml
+ref:
+  build: GRCh38
+  sequence: /refs/GRCh38.fa
+call_dnm:
+  interval: /refs/GRCh38.callable.bed
+  AB: 0.30
+  max_err: 0.02
+  dv:
+    min_00_gq: 20
+    min_01_gq: 3
+    min_dp: 20
+    max_dp: 250
+    min_PL: 20
+  hc:
+    min_00_gq: 20
+    min_01_gq: 20
+    min_dp: 30
+    max_dp: 250
+    min_PL: 20
+```
+
+This example takes `output_dir` and `ped` from the manifest. Add a top-level `output_dir` to the YAML if you omit that manifest column. Supply the assembly via `ref.build` or `--reference-build`. The original `runs.tsv` interface also requires a top-level `ped_dir` in each YAML because it looks up `{ped_dir}/{family_id}.ped`.
+
+### Supply the review labels
+
+Keep each original sheet in place with its tab-separated header.
+
+```text
+chr	pos	ref	alt	IGV_result	Remark	Source
+```
+
+`Remark=TRUE` supplies a reviewed de novo TP and `Remark=FALSE` supplies an FP. A blank stays unreviewed and is excluded from scoring. Unexpected values stop import with the sheet's filename and line number. The evidence table keeps `IGV_result`, `Remark` and `Source` in `review_provenance`. Use 1-based VCF positions and contig names on the original reference.
+
+```bash
+python "$repo/workflow/scripts/calibrate_small_variants.py" \
+  --trio-reviews trios.tsv --auto-search --heldout-family FAM12 \
+  --min-tp-retention 0.95 --outdir pooled-igv
+```
+
+For Snakemake, set `calibration.trio_reviews: trios.tsv` in the controlling workflow config. If you already use separate run and review manifests, continue passing both `--run-manifest runs.tsv` and `--trio-reviews trios.tsv`, with `run_id`, `family_id`, `child_id`, and `review_tsv` in the review manifest.
 
 ## Pool trios from different run directories
 
@@ -112,43 +172,6 @@ Supply the externally reviewed allele even when neither DV nor HC emitted it. Th
 
 The baseline is replayed and audited separately for each run and family. Named candidate profiles must resolve to one set of absolute cutoffs across the pooled runs. If their baseline values differ, specify the fields that differ in the candidate YAML. Omitting both `--profiles` and `--auto-search` runs the per-run baseline audits alone. Output tables identify the run on individual decisions, evidence, archive audits and workload. The profile summary pools run-level observations. Repeated measurements of the same family/child/allele count once toward the minimum distinct labels needed for a recommendation. Keep family, child and contig naming consistent for repeated trios. Holding out a family holds out all its runs. Opposing TP and FP labels for the same biological allele across runs require adjudication before selection.
 
-### Use an original IGV review TSV per trio
-
-Create `runs.tsv` with **one row per original analysis**. Absolute paths may point to different shared filesystems. The example uses literal tabs.
-
-```text
-run_id	config	workdir	output_dir
-run_A	/projects/A/config/dataset.yaml	/projects/A	/archive/2024/A/calls
-run_B	/analysis/B/effective.yaml	/analysis/B	/seq-storage/B/final
-```
-
-Use the **effective dataset YAML that generated each archive**, including the original `ped_dir`, `ref.sequence` and complete `call_dnm` settings with `interval`. A config's internal relative paths resolve from its `workdir`. The optional `output_dir` column overrides the location of the archived calls. Point it to the directory containing `glnexus/`, `gatk_cgp/`, `slivar/` and the other caller subdirectories. A blank uses the YAML's output path. Relative paths in `runs.tsv`, including an output override, resolve from the manifest directory. All analyses must use the same assembly.
-
-Save a tab-separated file, `trios.tsv`, with one row per review sheet. Use the family and child IDs from the PED. Multiple trios from one analysis share its `run_id` from `runs.tsv`. The `review_tsv` paths can be absolute or relative to `trios.tsv`.
-
-```text
-run_id	family_id	child_id	review_tsv
-run_A	FAM01	CHILD01	/reviews/round1/FAM01.tsv
-run_B	FAM12	CHILD12	/other/reviewed/FAM12.tsv
-```
-
-Leave the original TSVs in their own directories with their current header.
-
-```text
-chr	pos	ref	alt	IGV_result	Remark	Source
-```
-
-- `Remark=TRUE` supplies a reviewed de novo TP. `Remark=FALSE` supplies an FP. A blank stays unreviewed and is excluded from scoring. Unexpected values stop import with the sheet's filename and line number. The importer ignores case and surrounding whitespace when reading the label. The evidence table keeps `IGV_result`, `Remark` and `Source` in `review_provenance`.
-- Use 1-based VCF positions and contig names on the original reference. Include independently reviewed de novo TPs even if the archived callers missed them.
-
-```bash
-python "$repo/workflow/scripts/calibrate_small_variants.py" \
-  --run-manifest runs.tsv --trio-reviews trios.tsv --reference-build GRCh38 \
-  --auto-search --heldout-family FAM12 --min-tp-retention 0.95 --outdir pooled-igv
-```
-
-In Snakemake, set `calibration.run_manifest` and `calibration.trio_reviews` to the two manifests. This input mode replaces `reviews`, `tp` and `fp`.
-
 ## Prepare additional IGV reviews
 
 Default JIGV screenshots cover variants that survived both callers. To test a looser cutoff, sample candidates on both sides of the existing thresholds. Choose a discovery profile that relaxes the cutoff of interest, e.g. a YAML file containing `AB: 0.20`. It is a single partial `call_dnm` mapping. Use it to generate the review set before adjudicating labels.
@@ -165,7 +188,7 @@ For JIGV set `JIGV.enable: true` and `JIGV.review_sites_template: "review/{fam}/
 
 ## Snakemake entry point
 
-To include calibration in the main workflow, add the settings below to the dataset YAML, then request `calibrate_small_variants` or run `all`. The workflow reads the families named in the review files and writes `{output_dir}/calibration/`. For an existing run, request the named calibration target. It checks for completed archived inputs and keeps the original decisions out of the build graph. Set `source_dir` explicitly to require a complete archive. For a new workflow run, omitting `source_dir` allows Snakemake to build the prerequisite callsets. For a pooled analysis, set `calibration.run_manifest: runs.tsv` in the controlling workflow config and omit `source_dir`. The named target reads the contributing families and pedigrees from the archived runs. `reviews`, `tp`, and `fp` each accept a path or a list of paths. The standalone CLI also works when only archived VCFs and PEDs are available.
+To include calibration in the main workflow, add the settings below to the dataset YAML, then request `calibrate_small_variants` or run `all`. The workflow reads the families named in the review files and writes `{output_dir}/calibration/`. For an existing run, request the named calibration target. It checks for completed archived inputs and keeps the original decisions out of the build graph. Set `source_dir` explicitly to require a complete archive. For a new workflow run, omitting `source_dir` allows Snakemake to build the prerequisite callsets. For pooled PED-based reviews, set `calibration.trio_reviews: trios.tsv` in the controlling workflow config. For canonical reviews grouped by run, use `calibration.run_manifest: runs.tsv`. Omit `source_dir` when using either pooled input. The named target reads the contributing families and pedigrees from the archived runs. `reviews`, `tp`, and `fp` each accept a path or a list of paths. The standalone CLI also works when only archived VCFs and PEDs are available.
 
 In container-only mode, set `containers.calibration` to an image containing Python, PyYAML, bcftools and slivar. For the GIAB 80× deployment, the archived slivar image passed a one-site Snakemake container-only check. The whole-genome audit used the original slivar 0.2.8 and merge tool bcftools 1.17.
 

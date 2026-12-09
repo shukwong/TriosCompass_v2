@@ -1,0 +1,71 @@
+"""Single-table archive routing and PED-derived review identities."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workflow" / "scripts"))
+from calibration_manifest import family_inputs, read_ped_manifest
+
+
+class PedManifestTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.config = self.root / "baseline.yaml"
+        self.config.write_text("ref: {sequence: ref.fa, build: GRCh38}\ncall_dnm: {interval: regions.bed, AB: 0.3}\n")
+        self.manifest = self.root / "trios.tsv"
+        self.sheet = self.root / "original sheet.tsv"
+        self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\tSource\nchr1\t7\tA\tC\tFALSE\tTRUE\tHC\n")
+        self.ped = self.root / "unrelated filename.ped"
+        self.ped.write_text("# family sample father mother sex phenotype\n"
+                            "A father 0 0 1 1\nA mother 0 0 2 1\nA childA father mother 2 1\n")
+
+    def write_manifest(self, entries):
+        columns = "ped\treview_tsv\tconfig\tworkdir\toutput_dir\n"
+        self.manifest.write_text(columns + "".join("\t".join(map(str, row)) + "\n" for row in entries))
+
+    def test_groups_trios_by_archive_and_keeps_ped_and_sample_ids(self):
+        other_ped = self.root / "other.ped"
+        other_ped.write_text("B childB d m 1 1\nB m 0 0 2 1\nB d 0 0 1 1\n")
+        self.write_manifest([
+            (self.ped.name, self.sheet.name, self.config.name, "work", "archive1"),
+            (other_ped, self.sheet.name, self.config.name, "work", self.root / "archive1"),
+            (self.ped, self.sheet, self.config, "work", "archive2"),
+        ])
+        tracked = []
+        configs, by_run = read_ped_manifest(self.manifest, input_files=tracked)
+        first, second = (str(self.root / name) for name in ("archive1", "archive2"))
+        self.assertEqual(set(configs), {first, second})
+        self.assertEqual([(r["run_id"], r["family_id"], r["child_id"], r["label"]) for r in by_run[first]],
+                         [(first, "A", "childA", "TP"), (first, "B", "childB", "TP")])
+        self.assertEqual([r["run_id"] for r in by_run[second]], [second])
+        self.assertEqual(family_inputs(configs[first], "A")["ped"], self.ped)
+        self.assertEqual(family_inputs(configs[first], "B")["ped"], other_ped)
+        self.assertEqual(configs[first]["ref"]["sequence"], str(self.root / "work/ref.fa"))
+        self.assertEqual(set(tracked), {str(p) for p in (self.ped, other_ped, self.config, self.sheet)})
+
+    def test_requires_one_proband_with_both_parents_present(self):
+        self.write_manifest([(self.ped.name, self.sheet, self.config, "", "archive")])
+        first = self.ped.read_text()
+        for contents, message in [(first + "A sibling father mother 1 1\n", "exactly one trio"),
+                                  ("A childA absent mother 1 1\nA mother 0 0 2 1\n", "incomplete"),
+                                  ("A founder 0 0 1 1\n", "exactly one trio")]:
+            with self.subTest(message=message):
+                self.ped.write_text(contents)
+                with self.assertRaisesRegex(ValueError, message):
+                    read_ped_manifest(self.manifest)
+
+    def test_conflicting_baselines_and_peds_for_same_archive_fail(self):
+        alternate = self.root / "alternate.yaml"
+        alternate.write_text(self.config.read_text().replace("0.3", "0.4"))
+        other_ped = self.root / "other.ped"
+        other_ped.write_text(self.ped.read_text().replace("childA", "otherchild"))
+        original = (self.ped, self.sheet, self.config, "", "archive")
+        for new_ped, config, message in [(self.ped, alternate, "conflicting calibration settings"),
+                                         (other_ped, self.config, "different PED files")]:
+            with self.subTest(message=message):
+                self.write_manifest([original, (new_ped, self.sheet, config, "", "archive")])
+                with self.assertRaisesRegex(ValueError, message):
+                    read_ped_manifest(self.manifest)
