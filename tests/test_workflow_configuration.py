@@ -175,7 +175,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
         rows = ["run_id\tfamily_id\tchild_id\treview_tsv\n"]
         for run_id, family in (("first", "FAM1"), ("second", "FAM2")):
             sheet = runs / run_id / "IGV review.tsv"
-            sheet.write_text(sheet_header + "chr1\t105\tA\tC\t.\tTRUE\t.\n")
+            sheet.write_text(sheet_header + "chr1\t105\tA\tC\tTRUE\tReviewed\t.\n")
             rows.append(f"{run_id}\t{family}\tkid\t{sheet.relative_to(runs)}\n")
         mapping.write_text("".join(rows))
         del self.config["calibration"]["reviews"]
@@ -246,7 +246,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
             if name.startswith(("glnexus/", "gatk_cgp/")):
                 Path(str(path) + ".tbi").touch()
         sheet = self.work / "IGV review.tsv"
-        sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\tSource\nchr1\t10\tA\tC\t.\tTRUE\tDV\n")
+        sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\tSource\nchr1\t10\tA\tC\tTRUE\tReviewed\tDV\n")
         manifest = self.work / "trios.tsv"
         manifest.write_text(f"analysis_dir\treview_tsv\n{analysis.name}\t{sheet.name}\n")
         self.config["calibration"] = {"enable": True, "trio_reviews": str(manifest)}

@@ -89,11 +89,11 @@ NATIVE_HEADER = "chr\tpos\tref\talt\tIGV_result\tRemark\tSource\n"
 
 
 class TrioReviewInputTests(unittest.TestCase):
-    def test_invalid_remark_reports_original_file_and_line(self):
+    def test_invalid_igv_result_reports_original_file_and_line(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sheet = root / "trio.tsv"
-            sheet.write_text(NATIVE_HEADER + "chr1\t3\tA\tG\tTRUE\tmaybe\tHC\n")
+            sheet.write_text(NATIVE_HEADER + "chr1\t3\tA\tG\tmaybe\tTRUE\tHC\n")
             mapping = root / "trios.tsv"
             mapping.write_text("run_id\tfamily_id\tchild_id\treview_tsv\neast\tA\tA_child\ttrio.tsv\n")
             result = subprocess.run([sys.executable, str(CLI), "--run-manifest", str(root / "runs.tsv"),
@@ -101,7 +101,7 @@ class TrioReviewInputTests(unittest.TestCase):
                                     text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(f"{sheet}:2", result.stderr)
-            self.assertIn("Remark", result.stderr)
+            self.assertIn("IGV_result", result.stderr)
             self.assertIn("maybe", result.stderr)
 
 
@@ -183,10 +183,10 @@ class ManifestTests(unittest.TestCase):
         mapping = self.root / "trios.tsv"
         first = self.alpha / "review.tsv"
         second = self.beta / "review.tsv"
-        first.write_text(NATIVE_HEADER + "chr1\t3\tA\tG\tFALSE\t true \tDV\n"
-                         "chr1\t8\tA\tG\tTRUE\tFALSE\tHC\n")
-        second.write_text(NATIVE_HEADER + "chr1\t3\tA\tG\tFALSE\tTRUE\texternal\n"
-                          "chr1\t20\tA\tG\tTRUE\t\tHC\n")
+        first.write_text(NATIVE_HEADER + "chr1\t3\tA\tG\t true \tFALSE\tDV\n"
+                         "chr1\t8\tA\tG\tfalse\tTRUE\tHC\n")
+        second.write_text(NATIVE_HEADER + "chr1\t3\tA\tG\tTRUE\tConfirmed in external caller\texternal\n"
+                          "chr1\t20\tA\tG\t\tTRUE\tHC\n")
         mapping.write_text("run_id\tfamily_id\tchild_id\treview_tsv\n"
                            f"east\tA\tA_child\t{first}\nwest\tB\tB_child\trun B/review.tsv\n")
         native = self.root / "native"
@@ -205,7 +205,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual((missed["label"], missed["dv_present"]), ("TP", "0"))
         source, = json.loads(missed["review_provenance"])
         self.assertEqual((source["Remark"], source["IGV_result"], source["Source"], source["source_row"]),
-                         ("TRUE", "FALSE", "external", f"{second}:2"))
+                         ("Confirmed in external caller", "TRUE", "external", f"{second}:2"))
 
     def test_missing_run_id_for_ambiguous_family(self):
         # A has calls in both independent runs. The external TP sheet includes an

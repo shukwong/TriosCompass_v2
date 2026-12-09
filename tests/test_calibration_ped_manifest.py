@@ -17,7 +17,7 @@ class PedManifestTests(unittest.TestCase):
         self.config.write_text("ref: {sequence: ref.fa, build: GRCh38}\ncall_dnm: {interval: regions.bed, AB: 0.3}\n")
         self.manifest = self.root / "trios.tsv"
         self.sheet = self.root / "original sheet.tsv"
-        self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\tSource\nchr1\t7\tA\tC\tFALSE\tTRUE\tHC\n")
+        self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\tSource\nchr1\t7\tA\tC\tTRUE\tFALSE\tHC\n")
         self.ped = self.root / "unrelated filename.ped"
         self.ped.write_text("# family sample father mother sex phenotype\n"
                             "A father 0 0 1 1\nA mother 0 0 2 1\nA childA father mother 2 1\n")
@@ -45,6 +45,17 @@ class PedManifestTests(unittest.TestCase):
         self.assertEqual(cfg["call_dnm"]["interval"], str(analysis / "ref/hg38.wgs_interval.bed"))
         self.assertEqual(set(tracked), {str(defaults), str(ped), str(self.sheet)})
         self.assertEqual(by_run[archive][0]["child_id"], "childA")
+
+    def test_igv_result_is_required_and_remark_is_optional(self):
+        self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
+        self.sheet.write_text("chr\tpos\tref\talt\tRemark\nchr1\t7\tA\tC\tTRUE\n")
+        with self.assertRaisesRegex(ValueError, "missing columns IGV_result"):
+            read_ped_manifest(self.manifest)
+        self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\nchr1\t7\tA\tC\tFALSE\n")
+        _, by_run = read_ped_manifest(self.manifest)
+        row = by_run[str(self.root / "archive")][0]
+        self.assertEqual(row["label"], "FP")
+        self.assertEqual(row.get("Remark", ""), "")
 
     def test_legacy_directory_is_used_only_when_ped_is_absent(self):
         legacy = self.root / "peds"

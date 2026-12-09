@@ -142,7 +142,7 @@ Keep each original sheet in place with its tab-separated header.
 chr	pos	ref	alt	IGV_result	Remark	Source
 ```
 
-`Remark=TRUE` supplies a reviewed de novo TP and `Remark=FALSE` supplies an FP. A blank stays unreviewed and is excluded from scoring. Unexpected values stop import with the sheet's filename and line number. The evidence table keeps `IGV_result`, `Remark` and `Source` in `review_provenance`. Use 1-based VCF positions and contig names on the original reference.
+`IGV_result=TRUE` supplies a reviewed de novo TP and `IGV_result=FALSE` supplies an FP. A blank stays unreviewed and is excluded from scoring. Unexpected values stop import with the sheet's filename and line number. Use `Remark` for optional notes. The evidence table keeps `IGV_result`, `Remark` and `Source` in `review_provenance`. Use 1-based VCF positions and contig names on the original reference.
 
 ```bash
 python "$repo/workflow/scripts/calibrate_small_variants.py" \

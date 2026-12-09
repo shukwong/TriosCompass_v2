@@ -118,7 +118,7 @@ class AutomaticSearchTests(unittest.TestCase):
                 (folder / "ped" / f"{family}.ped").rename(ped)
                 review = folder / "reviews.tsv"
                 review.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\tSource\n"
-                                  "chr1\t5\tA\tG\t.\tTRUE\tDV\nchr1\t12\tA\tG\t.\tFALSE\tHC\n")
+                                  "chr1\t5\tA\tG\tTRUE\tReviewed in trio\tDV\nchr1\t12\tA\tG\tFALSE\tInherited\tHC\n")
                 matrix.append(f"{ped.name}\t{family}/reviews.tsv\t{cfg_path.name}\t{family}\t{folder}/calls")
             manifest = root / "trios.tsv"
             manifest.write_text("\n".join(matrix) + "\n")
