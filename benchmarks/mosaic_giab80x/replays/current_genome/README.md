@@ -22,6 +22,8 @@ Child precision counts PASS alleles within the GIAB mosaic benchmark regions and
 
 All 16 z ≥5 parental PASS alleles and all 12 with both MAPQ floors agreed exactly with the prior targeted shortlist, including the transmitting parent. [Prior per-allele projections](../child_alt_mapq/live/parent_z5.tsv)
 
+We generated IGV reports for the default and fully tuned profiles using each final family VCF and the original 80× trio BAMs. Every row in the two candidate lists agrees with the corresponding PASS allele, parent, and ALT and total fragment counts in the deposited results. The default run produced a 312 MiB HTML file for 1,176 candidates. The downloadable tuned report contains 12 candidates and opens offline after extraction. [Default candidate list](default/GIAB.transmitted_parental_mosaic.tsv) · [Tuned candidate list](z5_both50/GIAB.transmitted_parental_mosaic.tsv) · [Download the tuned report and TSV](z5_both50/GIAB.transmitted_parental_mosaic.igv.zip)
+
 Precision below uses the child’s observed 80× VAF. Recall uses the independent reference VAF, so the two denominators describe different sets of sites. All three profiles retained every truth allele in child PASS or REVIEW. The `default` and `z5` profiles produced the same child precision in each bin.
 
 | VAF | Precision, default or z5 | Precision, z5 and both MAPQ floors | Child truth PASS / truth, all three profiles |

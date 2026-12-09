@@ -6,7 +6,7 @@
 
 A Snakemake workflow for DNM (de novo mutation) calling.
 
-The optional nuclear mosaic SNV workflow uses trio alignments to identify mosaic alleles in the child and mosaic alleles transmitted by either parent. [Workflow guide](MOSAIC.md) · [Mosaic flowchart](img/trio_mosaic_workflow.png) · [80× GIAB benchmark](benchmarks/mosaic_giab80x/README.md) · [Independent blood trio](benchmarks/mosaic_platinum1463/README.md)
+The optional nuclear mosaic SNV workflow uses trio alignments to identify mosaic alleles in the child and mosaic alleles transmitted by either parent. It produces a candidate list and an interactive IGV report for transmitted parental alleles. [Workflow guide](MOSAIC.md) · [Parental candidate report](MOSAIC.md#inspecting-transmitted-parental-candidates-in-igv) · [Mosaic flowchart](img/trio_mosaic_workflow.png) · [80× GIAB benchmark](benchmarks/mosaic_giab80x/README.md) · [Independent blood trio](benchmarks/mosaic_platinum1463/README.md)
 
 ---
 

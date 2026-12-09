@@ -26,7 +26,8 @@ class MosaicWorkflowTests(unittest.TestCase):
                                  "min_child_alt_mapq": 52}
         _, out = self.dryrun(targets=("mosaic_all",))
         for rule in ("mosaic_discover_child", "mosaic_callable", "mosaic_classify",
-                     "mosaic_family", "parental_sex_gate", "gatk_genotype_gvcf_pb", "glnexus_dv"):
+                     "mosaic_family", "mosaic_parental_igv_report", "parental_sex_gate",
+                     "gatk_genotype_gvcf_pb", "glnexus_dv"):
             self.assertIn("rule " + rule + ":", out)
         for coord in ("chr1:1-600", "chr1:601-1000"):
             self.assertIn("-L " + coord, out)
@@ -40,6 +41,14 @@ class MosaicWorkflowTests(unittest.TestCase):
         self.assertIn("--min-parent-alt-mapq 50", out)
         self.assertIn("--min-child-alt-mapq 52", out)
         self.assertNotIn("rule dnm_vcf_summary:", out)
+
+    def test_parental_igv_report_can_be_disabled(self):
+        self.config["mosaic"] = {"enable": True, "igv_report": False}
+        _, out = self.dryrun(targets=("mosaic_all",))
+        self.assertIn("rule mosaic_family:", out)
+        self.assertNotIn("rule mosaic_parental_igv_report:", out)
+        self.assertNotIn(".transmitted_parental_mosaic.igv.html", out)
+        self.assertNotIn(".transmitted_parental_mosaic.tsv", out)
 
     @unittest.skipUnless(importlib.util.find_spec("pysam") and shutil.which("samtools"),
                          "pysam and samtools are required for the execution test")
@@ -130,6 +139,12 @@ class MosaicWorkflowTests(unittest.TestCase):
         result = subprocess.run(cmd, env=self.env, cwd=self.work, capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         prefix = self.work / "output/mosaic/families/FAM1"
+        report = prefix.with_suffix(".transmitted_parental_mosaic.igv.html").read_text()
+        self.assertIn("No PASS transmitted parental mosaic SNVs", report)
+        with prefix.with_suffix(".transmitted_parental_mosaic.tsv").open() as variants:
+            rows = csv.DictReader(variants, delimiter="\t")
+            self.assertIn("chrom", rows.fieldnames)
+            self.assertEqual(list(rows), [])
         summary = json.loads(prefix.with_suffix(".summary.json").read_text())
         self.assertEqual(summary["n_shards"], 2)
         self.assertEqual(summary["coverage_callable_bp"], 100)

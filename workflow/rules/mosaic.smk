@@ -9,7 +9,7 @@ from mosaic_regions import region as mosaic_region, shards as mosaic_regions
 _mosaic_allowed = {"enable", "shard_bp", "mutect_vcf", "dv_vcf", "hc_vcf", "callable_mask", "error_rate", "het_rho",
                    "min_child_alt", "max_parental_alt", "require_parent_phase", "max_parent_depth_ratio",
                    "parent_depth_table", "min_parent_balance_z", "trio_depth_table", "parent_relative_depth_mode",
-                   "min_parent_alt_mapq", "min_child_alt_mapq"}
+                   "min_parent_alt_mapq", "min_child_alt_mapq", "igv_report"}
 if set(_mosaic) - _mosaic_allowed:
     raise ValueError("Unknown mosaic options: " + ", ".join(sorted(set(_mosaic) - _mosaic_allowed)))
 _mosaic_bp = _mosaic.get("shard_bp", 10000000)
@@ -18,6 +18,9 @@ if type(_mosaic_bp) is not int or _mosaic_bp < 1:
 _mosaic_mask = _mosaic.get("callable_mask", True)
 if not isinstance(_mosaic_mask, bool):
     raise ValueError("mosaic.callable_mask must be a boolean")
+_mosaic_igv = _mosaic.get("igv_report", True)
+if not isinstance(_mosaic_igv, bool):
+    raise ValueError("mosaic.igv_report must be a boolean")
 _mosaic_error = _mosaic.get("error_rate", 0.001)
 _mosaic_rho = _mosaic.get("het_rho", 0.005)
 for _key, _value in (("error_rate", _mosaic_error), ("het_rho", _mosaic_rho)):
@@ -287,6 +290,36 @@ rule mosaic_family:
 
 
 _mosaic_outputs = expand(_mosaic_family + "{suffix}", fam=fam_ids, suffix=_mosaic_suffixes)
+
+if _mosaic_igv:
+    _mosaic_transmitted = _mosaic_family + ".transmitted_parental_mosaic"
+    _mosaic_igv_js = config.get("igv_reports", {}).get("igv_js") or workflow.source_path("../resources/igv/igv-3.5.2.min.js.gz")
+
+    rule mosaic_parental_igv_report:
+        input:
+            vcf=_mosaic_family + ".vcf.gz", tbi=_mosaic_family + ".vcf.gz.tbi",
+            ref=genome, fai=genome_fai, bams=_mosaic_bams, indexes=_mosaic_indexes,
+            helper=workflow.source_path("../scripts/mosaic_igv_report.py"),
+            igv_js=_mosaic_igv_js, igv_license=workflow.source_path("../resources/igv/LICENSE.txt")
+        output:
+            variants=_mosaic_transmitted + ".tsv",
+            html=report(_mosaic_transmitted + ".igv.html", category="Nuclear mosaic SNVs",
+                        subcategory="Transmitted parental candidates",
+                        labels={"Family": "{fam}", "File type": "Interactive HTML"})
+        params: samples=_mosaic_roles
+        resources: mem_mb=4000, runtime=240
+        conda: "../envs/igv-reports.yaml"
+        container: tc_container("igv-reports")
+        log: output_dir + "/logs/mosaic/igv/{fam}.log"
+        shell:
+            """
+            python {input.helper:q} --family {wildcards.fam:q} --vcf {input.vcf:q} --reference {input.ref:q} \
+                --samples {params.samples:q} --bams {input.bams:q} --indexes {input.indexes:q} \
+                --igv-js {input.igv_js:q} --igv-license {input.igv_license:q} \
+                --variants-tsv {output.variants:q} --output {output.html:q} > {log:q} 2>&1
+            """
+
+    _mosaic_outputs.extend(expand(_mosaic_transmitted + "{suffix}", fam=fam_ids, suffix=[".tsv", ".igv.html"]))
 
 rule mosaic_all:
     input: _mosaic_outputs
