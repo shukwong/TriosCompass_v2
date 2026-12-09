@@ -210,7 +210,7 @@ def main():
     configure_run(parser, allow_manifest=True)
     parser.add_argument("--default-config", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--trio-reviews", type=Path,
-                        help="TSV with analysis_dir and review_tsv to use the shipped defaults, peds/*.ped and output/. "
+                        help="TSV with analysis_dir and review_tsv to use the shipped defaults, ped/*.ped and output/. "
                              "Explicit ped/review_tsv/config rows are also supported. With --run-manifest, "
                              "use the run_id/family_id/child_id/review_tsv mapping.")
     parser.add_argument("--reviews", action="append", default=[], help="Combined TSV with a label column")

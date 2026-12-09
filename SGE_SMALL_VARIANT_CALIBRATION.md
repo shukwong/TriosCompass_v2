@@ -24,7 +24,7 @@ The environment supplies Python 3.11, PyYAML, pysam, bcftools 1.17 and slivar 0.
 
 ## 2. Identify the original trio archives
 
-Create `$work/trios.tsv` with one tab-separated row per trio. Give the analysis directory that contains `peds/` and `output/`, and the path to the original IGV sheet. Paths in the table, including `review_tsv`, may be absolute or relative to the directory containing `trios.tsv`.
+Create `$work/trios.tsv` with one tab-separated row per trio. Give the analysis directory that contains `ped/` and `output/`, and the path to the original IGV sheet. Paths in the table, including `review_tsv`, may be absolute or relative to the directory containing `trios.tsv`.
 
 ```text
 analysis_dir	review_tsv
@@ -32,7 +32,7 @@ analysis_dir	review_tsv
 /archive/B/trio12	/reviews/FAM12.tsv
 ```
 
-For each row, calibration reads the single `.ped` file directly under `peds/` and locates the family VCFs under `output/`. The PED supplies the family and child IDs and must identify one child whose two parents are present in the family. If a directory contains multiple PEDs, add a `ped` column with the path to the correct one.
+For each row, calibration reads the single `.ped` file directly under `ped/` and locates the family VCFs under `output/`. Older analyses can use `peds/` when `ped/` is absent. The PED supplies the family and child IDs and must identify one child whose two parents are present in the family. If a directory contains multiple PEDs, add a `ped` column with the path to the correct one.
 
 Calibration uses the default settings in `config/config.yaml` from the cloned TriosCompass branch. Each analysis directory must expose the reference and callable regions at the following paths.
 

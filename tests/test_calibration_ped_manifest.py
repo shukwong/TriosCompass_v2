@@ -28,9 +28,9 @@ class PedManifestTests(unittest.TestCase):
 
     def test_two_column_manifest_finds_default_config_and_local_ped(self):
         analysis = self.root / "trio analysis"
-        peds = analysis / "peds"
-        peds.mkdir(parents=True)
-        ped = peds / self.ped.name
+        ped_dir = analysis / "ped"
+        ped_dir.mkdir(parents=True)
+        ped = ped_dir / self.ped.name
         self.ped.rename(ped)
         self.manifest.write_text(f"analysis_dir\treview_tsv\n{analysis.name}\t{self.sheet.name}\n")
         tracked = []
@@ -45,6 +45,23 @@ class PedManifestTests(unittest.TestCase):
         self.assertEqual(cfg["call_dnm"]["interval"], str(analysis / "ref/hg38.wgs_interval.bed"))
         self.assertEqual(set(tracked), {str(defaults), str(ped), str(self.sheet)})
         self.assertEqual(by_run[archive][0]["child_id"], "childA")
+
+    def test_legacy_directory_is_used_only_when_ped_is_absent(self):
+        legacy = self.root / "peds"
+        legacy.mkdir()
+        (legacy / "old.ped").write_text(self.ped.read_text())
+        self.manifest.write_text(f"review_tsv\tanalysis_dir\n{self.sheet.name}\t.\n")
+        archive = str(self.root / "output")
+        configs, _ = read_ped_manifest(self.manifest)
+        self.assertEqual(family_inputs(configs[archive], "A")["ped"], legacy / "old.ped")
+
+        current = self.root / "ped"
+        current.mkdir()
+        with self.assertRaisesRegex(ValueError, r"one .*ped file in .*[/]ped, found 0"):
+            read_ped_manifest(self.manifest)
+        self.ped.rename(current / "current.ped")
+        configs, _ = read_ped_manifest(self.manifest)
+        self.assertEqual(family_inputs(configs[archive], "A")["ped"], current / "current.ped")
 
     def test_discovery_requires_one_ped_and_accepts_an_explicit_choice(self):
         peds = self.root / "peds"

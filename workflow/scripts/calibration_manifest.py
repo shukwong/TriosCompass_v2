@@ -140,7 +140,10 @@ def _apply_analysis_defaults(directory, row, where, default_config):
     row["output_dir"] = row.get("output_dir") or str(analysis / "output")
     row["config"] = row.get("config") or str(default_config)
     if not row.get("ped"):
-        ped_dir = analysis / "peds"
+        ped_dir = analysis / "ped"
+        legacy_dir = analysis / "peds"
+        if not ped_dir.exists() and legacy_dir.is_dir():
+            ped_dir = legacy_dir
         matches = sorted(p for p in ped_dir.glob("*.ped") if p.is_file())
         if len(matches) != 1:
             raise ValueError(f"{where}: expected one *.ped file in {ped_dir}, found {len(matches)}; "
