@@ -26,6 +26,52 @@ class PedManifestTests(unittest.TestCase):
         columns = "ped\treview_tsv\tconfig\tworkdir\toutput_dir\n"
         self.manifest.write_text(columns + "".join("\t".join(map(str, row)) + "\n" for row in entries))
 
+    def test_two_column_manifest_finds_default_config_and_local_ped(self):
+        analysis = self.root / "trio analysis"
+        peds = analysis / "peds"
+        peds.mkdir(parents=True)
+        ped = peds / self.ped.name
+        self.ped.rename(ped)
+        self.manifest.write_text(f"analysis_dir\treview_tsv\n{analysis.name}\t{self.sheet.name}\n")
+        tracked = []
+        configs, by_run = read_ped_manifest(self.manifest, tracked)
+        archive = str(analysis / "output")
+        cfg = configs[archive]
+        defaults = Path(__file__).resolve().parents[1] / "config/config.yaml"
+        self.assertEqual(cfg["config_path"], str(defaults))
+        self.assertEqual(cfg["workdir"], str(analysis))
+        self.assertEqual(family_inputs(cfg, "A")["ped"], ped)
+        self.assertEqual(cfg["ref"]["sequence"], str(analysis / "ref/Homo_sapiens_assembly38.fasta"))
+        self.assertEqual(cfg["call_dnm"]["interval"], str(analysis / "ref/hg38.wgs_interval.bed"))
+        self.assertEqual(set(tracked), {str(defaults), str(ped), str(self.sheet)})
+        self.assertEqual(by_run[archive][0]["child_id"], "childA")
+
+    def test_discovery_requires_one_ped_and_accepts_an_explicit_choice(self):
+        peds = self.root / "peds"
+        peds.mkdir()
+        self.manifest.write_text(f"analysis_dir\treview_tsv\n.\t{self.sheet.name}\n")
+        for count in (0, 2):
+            with self.subTest(count=count):
+                for i in range(count):
+                    (peds / f"family{i}.ped").write_text(self.ped.read_text())
+                with self.assertRaisesRegex(ValueError, f"one .*ped file in .*peds, found {count}"):
+                    read_ped_manifest(self.manifest)
+        self.manifest.write_text(f"analysis_dir\treview_tsv\tped\n.\t{self.sheet.name}\tpeds/family1.ped\n")
+        configs, _ = read_ped_manifest(self.manifest)
+        self.assertEqual(family_inputs(configs[str(self.root / "output")], "A")["ped"], peds / "family1.ped")
+
+    def test_can_mix_analysis_directory_and_legacy_rows_with_path_overrides(self):
+        self.manifest.write_text(
+            "analysis_dir\treview_tsv\tped\tconfig\tworkdir\toutput_dir\n"
+            f"analysis\t{self.sheet.name}\t{self.ped.name}\t{self.config.name}\treferences\tarchive-1\n"
+            f"\t{self.sheet.name}\t{self.ped.name}\t{self.config.name}\t\tarchive-2\n")
+        configs, _ = read_ped_manifest(self.manifest)
+        first, second = (configs[str(self.root / arc)] for arc in ("archive-1", "archive-2"))
+        self.assertEqual(first["workdir"], str(self.root / "references"))
+        self.assertEqual(first["ref"]["sequence"], str(self.root / "references/ref.fa"))
+        self.assertEqual(second["workdir"], str(self.root))
+        self.assertEqual(second["ref"]["sequence"], str(self.root / "ref.fa"))
+
     def test_groups_trios_by_archive_and_keeps_ped_and_sample_ids(self):
         other_ped = self.root / "other.ped"
         other_ped.write_text("B childB d m 1 1\nB m 0 0 2 1\nB d 0 0 1 1\n")

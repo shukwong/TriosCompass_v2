@@ -59,7 +59,7 @@ def load_review_inputs(args):
         metadata["trio_reviews"] = str(args.trio_reviews.absolute())
         if not args.run_manifest:
             files = []
-            configs, by_run = read_ped_manifest(args.trio_reviews, files)
+            configs, by_run = read_ped_manifest(args.trio_reviews, files, default_config=args.default_config)
             metadata["manifest_inputs"] = list(dict.fromkeys(files))
             return configs, by_run, metadata
         review_files = []
@@ -208,9 +208,11 @@ def calibrate(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     configure_run(parser, allow_manifest=True)
+    parser.add_argument("--default-config", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--trio-reviews", type=Path,
-                        help="Single TSV with ped, review_tsv, config and optional workdir/output_dir. "
-                             "With --run-manifest, use the legacy run_id/family_id/child_id/review_tsv mapping.")
+                        help="TSV with analysis_dir and review_tsv to use the shipped defaults, peds/*.ped and output/. "
+                             "Explicit ped/review_tsv/config rows are also supported. With --run-manifest, "
+                             "use the run_id/family_id/child_id/review_tsv mapping.")
     parser.add_argument("--reviews", action="append", default=[], help="Combined TSV with a label column")
     parser.add_argument("--tp", action="append", default=[], help="IGV-reviewed true de novo alleles (TSV)")
     parser.add_argument("--fp", action="append", default=[], help="IGV-reviewed false de novo alleles (TSV)")

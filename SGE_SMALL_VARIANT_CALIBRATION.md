@@ -24,47 +24,31 @@ The environment supplies Python 3.11, PyYAML, pysam, bcftools 1.17 and slivar 0.
 
 ## 2. Identify the original trio archives
 
-Create `$work/trios.tsv` with one row per trio review sheet. The three required columns are `ped`, `review_tsv`, and `config`. The optional `output_dir` points to the archived directory containing `glnexus/`, `gatk_cgp/`, and `slivar/`. Each file or directory can be on a different shared filesystem.
+Create `$work/trios.tsv` with one tab-separated row per trio. Give the analysis directory that contains `peds/` and `output/`, and the path to the original IGV sheet. Paths in the table, including `review_tsv`, may be absolute or relative to the directory containing `trios.tsv`.
 
 ```text
-ped	review_tsv	config	workdir	output_dir
-/pedigrees/FAM01.ped	/reviews/FAM01.tsv	/projects/A/config/dataset.yaml	/projects/A	/archive/2024/A/calls
-/other/peds/FAM12.ped	/other/reviewed/FAM12.tsv	/analysis/B/effective.yaml	/analysis/B	/seq-storage/B/final
+analysis_dir	review_tsv
+/projects/A/trio01	/reviews/FAM01.tsv
+/archive/B/trio12	/reviews/FAM12.tsv
 ```
 
-The calibrator reads the family ID and child ID from the supplied PED and uses that file for replay. Each PED must identify one child with both parents listed in that family. The family ID must match the archived family VCF filenames. Trios from the same analysis can share a config and archive. All archives must use the same reference assembly.
+For each row, calibration reads the single `.ped` file directly under `peds/` and locates the family VCFs under `output/`. The PED supplies the family and child IDs and must identify one child whose two parents are present in the family. If a directory contains multiple PEDs, add a `ped` column with the path to the correct one.
 
-Paths in the manifest may be absolute or relative to `trios.tsv`. Relative paths **inside the YAML** resolve from `workdir`, or from the YAML's directory when `workdir` is omitted. If `output_dir` is blank or omitted, calibration reads it from the YAML.
+Calibration uses the default settings in `config/config.yaml` from the cloned TriosCompass branch. Each analysis directory must expose the reference and callable regions at the following paths.
 
-### What to put in the config YAML
-
-The `config` column points to the **effective dataset YAML used to generate that archive**. If you still have the original file, use it directly. If the workflow merged defaults and overrides, use the resolved values. To reconstruct a minimal YAML, copy the original reference, callable BED, and filter thresholds. The numbers below illustrate the file structure. Replace them with the settings actually used for that archive so the baseline replay can match the saved calls.
-
-```yaml
-ref:
-  build: GRCh38
-  sequence: /refs/GRCh38.fa
-call_dnm:
-  interval: /refs/GRCh38.callable.bed
-  AB: 0.30
-  max_err: 0.02
-  dv:
-    min_00_gq: 20
-    min_01_gq: 3
-    min_dp: 20
-    max_dp: 250
-    min_PL: 20
-  hc:
-    min_00_gq: 20
-    min_01_gq: 20
-    min_dp: 30
-    max_dp: 250
-    min_PL: 20
+```text
+ref/Homo_sapiens_assembly38.fasta
+ref/Homo_sapiens_assembly38.fasta.fai
+ref/hg38.wgs_interval.bed
 ```
 
-This example takes `output_dir` and `ped` from the manifest. Add a top-level `output_dir` to the YAML if you omit that manifest column. Supply the assembly via `ref.build` or `--reference-build`. The original `runs.tsv` interface also requires a top-level `ped_dir` in each YAML because it looks up `{ped_dir}/{family_id}.ped`.
+If an archive used different paths or cutoffs, set its `config` column to the effective YAML from that run. Multiple rows can reuse the same YAML. For an `analysis_dir` row, relative paths inside the YAML resolve from that analysis directory unless you supply `workdir`. Add `output_dir` to override the standard `output/` location.
 
-You need the original reference FASTA and `.fai`, callable BED, the PED identified in the manifest, and these six files per reviewed family under `output_dir`. The first two also require a `.tbi` or `.csi` index.
+Calibration checks replayed decisions against each archive at the reviewed alleles and stops on a mismatch. Use `--full-pool` for a genome-wide audit. A validated improvement writes `recommended.yaml`.
+
+For other layouts, the explicit `ped`, `review_tsv` and `config` manifest format is also supported. [Explicit PED and config paths](https://github.com/shukwong/TriosCompass_v2/blob/feat/small-variant-calibration/SMALL_VARIANT_CALIBRATION.md#archives-with-explicit-ped-and-config-paths)
+
+You need the original reference FASTA and `.fai`, callable BED, the selected trio PED, and these six files per reviewed family under `output_dir`. The first two also require a `.tbi` or `.csi` index.
 
 ```text
 glnexus/{family}.dv_combined.vcf.gz

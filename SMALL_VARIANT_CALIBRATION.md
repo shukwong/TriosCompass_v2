@@ -1,6 +1,6 @@
 # Calibrating small de novo variant filters
 
-Use IGV reviews of de novo SNVs and indels to compare dataset-specific `call_dnm` settings. Use automatic search to learn cutoffs from pooled TP and FP reviews, or supply named profiles for a comparison. The calibration command reads completed family callsets and replays the production slivar filters and DV/HC merge. It runs on CPUs. Its inputs are the run’s effective YAML, reference FASTA and index, callable BED, family PEDs, and the VCFs listed below. Run commands from the original workflow working directory if the dataset YAML uses relative paths.
+Use IGV reviews of de novo SNVs and indels to compare dataset-specific `call_dnm` settings. Use automatic search to learn cutoffs from pooled TP and FP reviews, or supply named profiles for a comparison. The calibration command reads completed family callsets and replays the production slivar filters and DV/HC merge. It runs on CPUs. Calibration uses the branch defaults for the standard analysis directory layout, or an archived run’s effective YAML for custom settings. It reads the reference FASTA and index, callable BED, family PEDs, and the VCFs listed below. Run commands from the original workflow working directory if the dataset YAML uses relative paths.
 
 For SGE installation and job submission, follow the [SGE calibration guide](SGE_SMALL_VARIANT_CALIBRATION.md).
 
@@ -82,21 +82,33 @@ Inspect `search.json` for the tuning families, search settings and proposed cuto
 
 ## Use an original IGV review TSV per trio
 
-Create `trios.tsv` with one row per trio review sheet. The three required columns are `ped`, `review_tsv`, and `config`. The optional `output_dir` points to the archived directory containing `glnexus/`, `gatk_cgp/`, and `slivar/`. Each file or directory can be on a different shared filesystem.
+Create `trios.tsv` with one tab-separated row per trio. Give the analysis directory that contains `peds/` and `output/`, and the path to the original IGV sheet. Paths in the table, including `review_tsv`, may be absolute or relative to the directory containing `trios.tsv`.
 
 ```text
-ped	review_tsv	config	workdir	output_dir
-/pedigrees/FAM01.ped	/reviews/FAM01.tsv	/projects/A/config/dataset.yaml	/projects/A	/archive/2024/A/calls
-/other/peds/FAM12.ped	/other/reviewed/FAM12.tsv	/analysis/B/effective.yaml	/analysis/B	/seq-storage/B/final
+analysis_dir	review_tsv
+/projects/A/trio01	/reviews/FAM01.tsv
+/archive/B/trio12	/reviews/FAM12.tsv
 ```
 
-The calibrator reads the family ID and child ID from the supplied PED and uses that file for replay. Each PED must identify one child with both parents listed in that family. The family ID must match the archived family VCF filenames. Trios from the same analysis can share a config and archive. All archives must use the same reference assembly.
+For each row, calibration reads the single `.ped` file directly under `peds/` and locates the family VCFs under `output/`. The PED supplies the family and child IDs and must identify one child whose two parents are present in the family. If a directory contains multiple PEDs, add a `ped` column with the path to the correct one.
 
-Paths in the manifest may be absolute or relative to `trios.tsv`. Relative paths **inside the YAML** resolve from `workdir`, or from the YAML's directory when `workdir` is omitted. If `output_dir` is blank or omitted, calibration reads it from the YAML.
+Calibration uses the default settings in `config/config.yaml` from the cloned TriosCompass branch. Each analysis directory must expose the reference and callable regions at the following paths.
 
-### What to put in the config YAML
+```text
+ref/Homo_sapiens_assembly38.fasta
+ref/Homo_sapiens_assembly38.fasta.fai
+ref/hg38.wgs_interval.bed
+```
 
-The `config` column points to the **effective dataset YAML used to generate that archive**. If you still have the original file, use it directly. If the workflow merged defaults and overrides, use the resolved values. To reconstruct a minimal YAML, copy the original reference, callable BED, and filter thresholds. The numbers below illustrate the file structure. Replace them with the settings actually used for that archive so the baseline replay can match the saved calls.
+If an archive used different paths or cutoffs, set its `config` column to the effective YAML from that run. Multiple rows can reuse the same YAML. For an `analysis_dir` row, relative paths inside the YAML resolve from that analysis directory unless you supply `workdir`. Add `output_dir` to override the standard `output/` location.
+
+Calibration checks replayed decisions against each archive at the reviewed alleles and stops on a mismatch. Use `--full-pool` for a genome-wide audit. A validated improvement writes `recommended.yaml`.
+
+### Archives with explicit PED and config paths
+
+You can also supply `ped`, `review_tsv` and `config` directly when your files use a different layout. In that format, supply the effective YAML that produced the archive. Relative paths inside the YAML resolve from `workdir` or, if omitted, from the YAML's directory. The archive location defaults to the YAML's `output_dir`, and the manifest's optional `output_dir` overrides it.
+
+If the workflow merged defaults and overrides, use the resolved values. To reconstruct a minimal YAML, copy the original reference, callable BED, and filter thresholds. The numbers below illustrate the file structure. Replace them with the settings actually used for that archive so the baseline replay can match the saved calls.
 
 ```yaml
 ref:

@@ -70,8 +70,12 @@ if _cal_trio_reviews:
     _cal_files.append(_cal_trio_reviews)
     _cal_args.extend(["--trio-reviews", _cal_trio_reviews])
 if _cal_ped_manifest:
-    _cal_runs, _cal_grouped = read_ped_manifest(_cal_trio_reviews, input_files=_cal_files)
-    _cal_source_args = []
+    # Snakemake copies the Python helpers to its source cache. Keep the default
+    # configuration anchored to the checkout for both DAG inputs and job replay.
+    _cal_default_config = str((Path(workflow.basedir).parent / "config" / "config.yaml").resolve())
+    _cal_runs, _cal_grouped = read_ped_manifest(_cal_trio_reviews, input_files=_cal_files,
+                                               default_config=_cal_default_config)
+    _cal_source_args = ["--default-config", _cal_default_config] if _cal_default_config in _cal_files else []
 elif _cal_manifest:
     _cal_rows = (read_trio_reviews(_cal_trio_reviews, review_files=_cal_files)
                  if _cal_trio_reviews else read_review_rows(_cal_labels))

@@ -133,15 +133,35 @@ def read_trio_reviews(path, review_files=None):
     return rows
 
 
-def read_ped_manifest(path, input_files=None):
+def _apply_analysis_defaults(directory, row, where, default_config):
+    """Fill omitted paths for one analysis without modifying its archived files."""
+    analysis = directory / row["analysis_dir"]
+    row["workdir"] = row.get("workdir") or str(analysis)
+    row["output_dir"] = row.get("output_dir") or str(analysis / "output")
+    row["config"] = row.get("config") or str(default_config)
+    if not row.get("ped"):
+        ped_dir = analysis / "peds"
+        matches = sorted(p for p in ped_dir.glob("*.ped") if p.is_file())
+        if len(matches) != 1:
+            raise ValueError(f"{where}: expected one *.ped file in {ped_dir}, found {len(matches)}; "
+                             "specify the intended file in the ped column")
+        row["ped"] = str(matches[0])
+
+
+def read_ped_manifest(path, input_files=None, *, default_config=None):
     """Group native review sheets by archive, deriving family and child from each PED."""
     path = Path(path).absolute()
+    # Snakemake runs cached scripts and supplies the default YAML from the workflow checkout.
+    if default_config is None:
+        default_config = Path(__file__).resolve().parents[2] / "config" / "config.yaml"
     configs, by_run = {}, {}
-    required = ("config", "ped", "review_tsv")
-    for row, where in iter_review_tsv(path, required):
-        for key in required:
-            if not row[key]:
-                raise ValueError(f"{where}: {key} is required")
+    for row, where in iter_review_tsv(path, ("review_tsv",)):
+        if not row["review_tsv"]:
+            raise ValueError(f"{where}: review_tsv is required")
+        if row.get("analysis_dir"):
+            _apply_analysis_defaults(path.parent, row, where, default_config)
+        elif not row.get("ped") or not row.get("config"):
+            raise ValueError(f"{where}: specify analysis_dir or both ped and config")
         config = _archive_config(path.parent, row, where, explicit_ped=True)
         archive = str(Path(config["output_dir"]).resolve())
         ped = path.parent / row["ped"]

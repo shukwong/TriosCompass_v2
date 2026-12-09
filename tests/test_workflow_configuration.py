@@ -224,6 +224,40 @@ class WorkflowConfigurationTests(unittest.TestCase):
         _, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
         self.assertIn("inside the calibration output directory", output)
 
+    def test_analysis_directory_uses_shipped_baseline_and_archived_inputs(self):
+        analysis = self.work / "analysis one"
+        ped = analysis / "peds" / "original.ped"
+        ped.parent.mkdir(parents=True)
+        ped.write_text((self.ped / "FAM1.ped").read_text())
+        baseline = (REPO / "config/config.yaml").resolve()
+        defaults = self.yaml.safe_load(baseline.read_text())
+        ref = analysis / defaults["ref"]["sequence"]
+        interval = analysis / defaults["call_dnm"]["interval"]
+        for path in (ref, Path(str(ref) + ".fai"), interval):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        archive = analysis / "output"
+        for name in ("glnexus/FAM1.dv_combined.vcf.gz", "gatk_cgp/FAM1.cgp_norm.vcf.gz",
+                     "gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf.gz", "slivar/DV_FAM1.dnm.vcf.gz",
+                     "slivar/GATK_FAM1.dnm.vcf.gz", "GATK_DV/D_and_G.FAM1.dnm.vcf.gz"):
+            path = archive / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.touch()
+            if name.startswith(("glnexus/", "gatk_cgp/")):
+                Path(str(path) + ".tbi").touch()
+        sheet = self.work / "IGV review.tsv"
+        sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\tSource\nchr1\t10\tA\tC\t.\tTRUE\tDV\n")
+        manifest = self.work / "trios.tsv"
+        manifest.write_text(f"analysis_dir\treview_tsv\n{analysis.name}\t{sheet.name}\n")
+        self.config["calibration"] = {"enable": True, "trio_reviews": str(manifest)}
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        inputs = next(line for line in output.splitlines() if line.lstrip().startswith("input:"))
+        for path in (baseline, ped, sheet, manifest, ref, interval, archive / "glnexus/FAM1.dv_combined.vcf.gz"):
+            self.assertIn(str(path), inputs)
+        self.assertIn(f"--default-config {baseline}", output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+        self.assertNotIn("rule call_dnm_gatk:", output)
+
     def test_calibration_rejects_invalid_search_settings(self):
         for options, message in (
             ({"auto_search": "true"}, "calibration.auto_search must be true or false"),
