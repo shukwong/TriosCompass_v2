@@ -106,15 +106,33 @@ _IGV_VERDICT = re.compile(r"\b(?:estimated_true|true|false)\b")
 _IGV_LABELS = {"true": "TP", "estimated_true": "TP", "false": "FP"}
 
 
+def _igv_verdict_text(value, source_row):
+    """Return text outside balanced review annotations, preserving word boundaries."""
+    outside = []
+    expected_closers = []
+    for char in value:
+        if char in "([":
+            expected_closers.append(")" if char == "(" else "]")
+            outside.append(" ")
+        elif char in ")]":
+            if not expected_closers or expected_closers.pop() != char:
+                raise ValueError(f"{source_row}: unmatched bracket {char!r} in IGV_result {value!r}")
+        elif not expected_closers:
+            outside.append(char)
+    if expected_closers:
+        raise ValueError(f"{source_row}: missing closing bracket {expected_closers[-1]!r} in IGV_result {value!r}")
+    return "".join(outside).strip()
+
+
 def _igv_label(value, source_row):
-    if not value:
+    text = _igv_verdict_text(value, source_row)
+    if not text:
         return "unreviewed"
-    text = value.lower()
-    labels = {_IGV_LABELS[token] for token in _IGV_VERDICT.findall(text)}
+    labels = {_IGV_LABELS[token] for token in _IGV_VERDICT.findall(text.lower())}
     if not labels:
         raise ValueError(f"{source_row}: expected TRUE, Estimated_TRUE, FALSE, or blank in IGV_result, got {value!r}")
     if len(labels) > 1:
-        raise ValueError(f"{source_row}: IGV_result {value!r} contains both TRUE and FALSE. "
+        raise ValueError(f"{source_row}: IGV_result {value!r} contains both TRUE and FALSE outside brackets. "
                          "Resolve the verdict in this row before rerunning calibration.")
     return labels.pop()
 

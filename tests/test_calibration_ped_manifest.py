@@ -58,7 +58,11 @@ class PedManifestTests(unittest.TestCase):
 
     def test_annotated_single_verdicts(self):
         self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
-        cases = [("reviewed: tRuE", "TP"), ("reviewed: FALSE", "FP"), ("Estimated_TRUE (IGV review)", "TP")]
+        cases = [
+            ("reviewed: tRuE", "TP"), ("reviewed: FALSE", "FP"),
+            ("TRUE (false till 20261110)", "TP"), ("[formerly TRUE] False", "FP"),
+            ("Estimated_TRUE (note [was FALSE])", "TP"), ("(TRUE) [FALSE]", "unreviewed"),
+        ]
         self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\n" +
                               "".join(f"chr1\t{i}\tA\tC\t{verdict}\n" for i, (verdict, _) in enumerate(cases, 1)))
         _, by_run = read_ped_manifest(self.manifest)
@@ -67,8 +71,7 @@ class PedManifestTests(unittest.TestCase):
 
     def test_mixed_verdicts_fail_with_original_cell_and_location(self):
         self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
-        for verdict in ("TRUE (false till 20261110)", "False (formerly TRUE)", "undecided: TRUE or FALSE",
-                        "Estimated_TRUE (previously FALSE)"):
+        for verdict in ("TRUE or FALSE", "TRUE [previous review] FALSE", "Estimated_TRUE / FALSE (recheck)"):
             with self.subTest(verdict=verdict):
                 self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\nchr1\t1\tA\tC\tTRUE\n"
                                       f"chr1\t7\tA\tC\t{verdict}\n")
@@ -76,6 +79,16 @@ class PedManifestTests(unittest.TestCase):
                     read_ped_manifest(self.manifest)
                 self.assertIn(f"{self.sheet}:3", str(raised.exception))
                 self.assertIn("IGV_result", str(raised.exception))
+                self.assertIn(verdict, str(raised.exception))
+
+    def test_malformed_verdict_brackets_identify_the_review_row(self):
+        self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
+        for verdict in ("TRUE (formerly false", "TRUE [formerly false)", "TRUE ] FALSE"):
+            with self.subTest(verdict=verdict):
+                self.sheet.write_text(f"chr\tpos\tref\talt\tIGV_result\nchr1\t7\tA\tC\t{verdict}\n")
+                with self.assertRaisesRegex(ValueError, "bracket") as raised:
+                    read_ped_manifest(self.manifest)
+                self.assertIn(f"{self.sheet}:2", str(raised.exception))
                 self.assertIn(verdict, str(raised.exception))
 
     def test_igv_result_requires_a_verdict_token(self):
