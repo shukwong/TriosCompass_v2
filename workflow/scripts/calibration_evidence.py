@@ -36,8 +36,15 @@ def _bcftools(*args):
 
 
 def _contigs(reference):
-    with open(f"{reference}.fai") as index:
-        return {fields[0]: int(fields[1]) for fields in (line.split("\t") for line in index)}
+    try:
+        with open(f"{reference}.fai") as index:
+            return {fields[0]: int(fields[1]) for fields in (line.split("\t") for line in index)}
+    except FileNotFoundError as exc:
+        if not Path(reference).is_file():
+            raise ValueError(f"Reference FASTA not found at {reference}. "
+                             "Use --ref-dir to point to the original reference directory.") from exc
+        raise ValueError(f"Missing FASTA index {reference}.fai. Index the original FASTA with samtools faidx, "
+                         "or use --ref-dir to select its indexed copy.") from exc
 
 
 def _sites_vcf(path, records, contigs):

@@ -45,14 +45,31 @@ def archive_files(files):
     return required
 
 
-def _archive_config(directory, row, where, *, explicit_ped):
+def apply_ref_dir(config, ref_dir):
+    """Use one shared directory for the configured FASTA, its adjacent index, and callable BED."""
+    if ref_dir is None:
+        return
+    directory = Path(ref_dir).resolve()
+    for section, key in (("ref", "sequence"), ("call_dnm", "interval")):
+        value = config[section][key]
+        if not isinstance(value, str) or not value.strip() or not Path(value).name:
+            raise ValueError(f"Expected a filename in {section}.{key} when using --ref-dir")
+        # Keep the configured filename, including when it is a symlink with an adjacent .fai.
+        config[section][key] = str(directory / Path(value).name)
+
+
+def _archive_config(directory, row, where, *, explicit_ped, ref_dir):
     config_path = directory / row["config"]
     workdir = directory / row["workdir"] if row.get("workdir") else config_path.parent
     config = read_yaml(config_path)
     if row.get("output_dir"):
         config["output_dir"] = str(directory / row["output_dir"])
     try:
-        paths = [(config, "output_dir"), (config["ref"], "sequence"), (config["call_dnm"], "interval")]
+        paths = [(config, "output_dir")]
+        if ref_dir is None:
+            paths.extend(((config["ref"], "sequence"), (config["call_dnm"], "interval")))
+        else:
+            apply_ref_dir(config, ref_dir)
         if explicit_ped:
             config.pop("ped_dir", None)
         else:
@@ -70,7 +87,7 @@ def _archive_config(directory, row, where, *, explicit_ped):
     return config
 
 
-def read_manifest(path):
+def read_manifest(path, *, ref_dir=None):
     """Load dataset paths from each run's workdir and archive overrides from the manifest."""
     path = Path(path).absolute()
     runs = {}
@@ -91,7 +108,7 @@ def read_manifest(path):
             run_id = row["run_id"]
             if not run_id or not row["config"] or run_id in runs:
                 raise ValueError(f"{where}: expected a unique run_id and a config path, got {run_id!r}")
-            config = _archive_config(path.parent, row, where, explicit_ped=False)
+            config = _archive_config(path.parent, row, where, explicit_ped=False, ref_dir=ref_dir)
             archive = Path(config["output_dir"]).resolve()
             if archive in roots:
                 raise ValueError(f"{where}: runs {run_id!r} and {roots[archive]!r} point to the same archive {archive}")
@@ -184,7 +201,7 @@ def _apply_analysis_defaults(directory, row, where, default_config):
         row["ped"] = str(matches[0])
 
 
-def read_ped_manifest(path, input_files=None, *, default_config=None):
+def read_ped_manifest(path, input_files=None, *, default_config=None, ref_dir=None):
     """Group native review sheets by archive, deriving family and child from each PED."""
     path = Path(path).absolute()
     # Snakemake runs cached scripts and supplies the default YAML from the workflow checkout.
@@ -198,7 +215,7 @@ def read_ped_manifest(path, input_files=None, *, default_config=None):
             _apply_analysis_defaults(path.parent, row, where, default_config)
         elif not row.get("ped") or not row.get("config"):
             raise ValueError(f"{where}: specify analysis_dir or both ped and config")
-        config = _archive_config(path.parent, row, where, explicit_ped=True)
+        config = _archive_config(path.parent, row, where, explicit_ped=True, ref_dir=ref_dir)
         archive = str(Path(config["output_dir"]).resolve())
         ped = path.parent / row["ped"]
         sheet = path.parent / row["review_tsv"]

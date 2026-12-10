@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 
 from calibration_evidence import assembly_id, extract_family, normalize_reviews, read_review_rows
-from calibration_manifest import (archive_files, family_inputs, read_manifest, read_ped_manifest,
+from calibration_manifest import (apply_ref_dir, archive_files, family_inputs, read_manifest, read_ped_manifest,
                                   read_trio_reviews, read_yaml, route_reviews)
 from calibration_profiles import compare_profiles, replay_family, resolve_profiles, validate_score_options
 from calibration_search import learn_profiles
@@ -29,12 +29,15 @@ def configure_run(parser, *, allow_manifest=False):
     source.add_argument("--settings-json", help=argparse.SUPPRESS)
     if allow_manifest:
         source.add_argument("--run-manifest", type=Path, help="TSV of run_id, config and optional workdir and output_dir")
+    parser.add_argument("--ref-dir", type=Path, help="Shared directory containing the configured FASTA, its .fai, "
+                        "and the callable BED for all trios (filenames from the dataset YAML)")
     parser.add_argument("--reference-build", help="Build name used in review files (defaults to ref.build)")
     parser.add_argument("--outdir", type=Path, required=True, help="New or empty output directory")
 
 
 def run_config(args):
     config = read_yaml(args.config) if args.config else json.loads(args.settings_json)
+    apply_ref_dir(config, args.ref_dir)
     return config, reference_build(config, args.reference_build)
 
 
@@ -59,7 +62,8 @@ def load_review_inputs(args):
         metadata["trio_reviews"] = str(args.trio_reviews.absolute())
         if not args.run_manifest:
             files = []
-            configs, by_run = read_ped_manifest(args.trio_reviews, files, default_config=args.default_config)
+            configs, by_run = read_ped_manifest(args.trio_reviews, files, default_config=args.default_config,
+                                                ref_dir=args.ref_dir)
             metadata["manifest_inputs"] = list(dict.fromkeys(files))
             return configs, by_run, metadata
         review_files = []
@@ -73,7 +77,7 @@ def load_review_inputs(args):
         raw_rows = read_review_rows(sources)
     metadata["review_inputs"] = sources
     if args.run_manifest:
-        configs = read_manifest(args.run_manifest)
+        configs = read_manifest(args.run_manifest, ref_dir=args.ref_dir)
         metadata["run_manifest"] = str(args.run_manifest.absolute())
         return configs, route_reviews(configs, raw_rows), metadata
 

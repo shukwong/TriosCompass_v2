@@ -46,6 +46,15 @@ class PedManifestTests(unittest.TestCase):
         self.assertEqual(set(tracked), {str(defaults), str(ped), str(self.sheet)})
         self.assertEqual(by_run[archive][0]["child_id"], "childA")
 
+        shared = self.root / "shared resources"
+        shared.mkdir()
+        overridden, _ = read_ped_manifest(self.manifest, ref_dir=shared)
+        config = overridden[archive]
+        self.assertEqual(config["ref"]["sequence"], str(shared / "Homo_sapiens_assembly38.fasta"))
+        self.assertEqual(config["call_dnm"]["interval"], str(shared / "hg38.wgs_interval.bed"))
+        self.assertEqual(config["output_dir"], archive)
+        self.assertEqual(family_inputs(config, "A")["ped"], ped)
+
     def test_estimated_true_and_true_share_tp_label_and_keep_review_values(self):
         self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
         self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\n"

@@ -258,6 +258,22 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.assertNotIn("rule call_dnm_dv:", output)
         self.assertNotIn("rule call_dnm_gatk:", output)
 
+        # Only the external reference directory contains these files for the second dry run.
+        shared = self.work / "central-ref"
+        shared.mkdir()
+        original_inputs = (ref, Path(str(ref) + ".fai"), interval)
+        for path in original_inputs:
+            path.rename(shared / path.name)
+        self.config["calibration"]["ref_dir"] = shared.name
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        inputs = next(line for line in output.splitlines() if line.lstrip().startswith("input:"))
+        for path in original_inputs:
+            self.assertIn(str(shared / path.name), inputs)
+            self.assertNotIn(str(path), inputs)
+        self.assertIn(f"--ref-dir {shared}", output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+        self.assertNotIn("rule call_dnm_gatk:", output)
+
     def test_calibration_rejects_invalid_search_settings(self):
         for options, message in (
             ({"auto_search": "true"}, "calibration.auto_search must be true or false"),

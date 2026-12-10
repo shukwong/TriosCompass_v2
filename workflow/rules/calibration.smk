@@ -7,7 +7,8 @@ _cal_helpers = [workflow.source_path("../scripts/" + name) for name in (
     "calibration_evidence.py", "calibration_manifest.py", "calibration_profiles.py", "calibration_search.py", "dnm_filter.py")]
 sys.path.insert(0, os.path.dirname(_cal_helpers[0]))
 from calibration_evidence import read_review_rows
-from calibration_manifest import archive_files, family_inputs, read_manifest, read_ped_manifest, read_trio_reviews, route_reviews
+from calibration_manifest import (apply_ref_dir, archive_files, family_inputs, read_manifest, read_ped_manifest,
+                                  read_trio_reviews, route_reviews)
 
 _cal = config["calibration"]
 _cal_dir = output_dir + "/calibration"
@@ -26,6 +27,12 @@ if sum(map(bool, (_cal_trio_reviews, _cal.get("reviews"), _cal.get("tp") or _cal
 
 _cal_labels = []
 _cal_args = []
+_cal_ref_dir = _cal.get("ref_dir")
+if "ref_dir" in _cal:
+    if not isinstance(_cal_ref_dir, str) or not _cal_ref_dir.strip():
+        raise ValueError("calibration.ref_dir must be a directory path")
+    _cal_ref_dir = str(Path(_cal_ref_dir).absolute())
+    _cal_args.extend(["--ref-dir", _cal_ref_dir])
 for _key, _label in (("reviews", None), ("tp", "TP"), ("fp", "FP")):
     _paths = _cal.get(_key)
     if _paths is None or _paths == "":
@@ -74,19 +81,21 @@ if _cal_ped_manifest:
     # configuration anchored to the checkout for both DAG inputs and job replay.
     _cal_default_config = str((Path(workflow.basedir).parent / "config" / "config.yaml").resolve())
     _cal_runs, _cal_grouped = read_ped_manifest(_cal_trio_reviews, input_files=_cal_files,
-                                               default_config=_cal_default_config)
+                                               default_config=_cal_default_config, ref_dir=_cal_ref_dir)
     _cal_source_args = ["--default-config", _cal_default_config] if _cal_default_config in _cal_files else []
 elif _cal_manifest:
     _cal_rows = (read_trio_reviews(_cal_trio_reviews, review_files=_cal_files)
                  if _cal_trio_reviews else read_review_rows(_cal_labels))
-    _cal_runs = read_manifest(_cal_manifest)
+    _cal_runs = read_manifest(_cal_manifest, ref_dir=_cal_ref_dir)
     _cal_grouped = route_reviews(_cal_runs, _cal_rows)
     _cal_files.extend([_cal_manifest, *[run["config_path"] for run in _cal_runs.values()]])
     _cal_source_args = ["--run-manifest", _cal_manifest]
 else:
     _cal_rows = read_review_rows(_cal_labels)
-    _cal_settings = {key: config[key] for key in ("ped_dir", "ref", "call_dnm")}
-    _cal_settings["output_dir"] = _cal.get("source_dir", output_dir)
+    _cal_settings = {"ped_dir": config["ped_dir"], "ref": dict(config["ref"]), "call_dnm": dict(config["call_dnm"]),
+                     "output_dir": _cal.get("source_dir", output_dir)}
+    if _cal_ref_dir:
+        apply_ref_dir(_cal_settings, _cal_ref_dir)
     _cal_unknown = {r["family_id"] for r in _cal_rows} - set(fam_ids)
     if _cal_unknown:
         raise ValueError(f"Review families absent from configured pedigrees: {sorted(_cal_unknown)}")

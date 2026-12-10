@@ -102,15 +102,20 @@ class AutomaticSearchTests(unittest.TestCase):
     def test_ped_manifest_runs_automatic_search_using_original_trio_sheets(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "ref.fa").write_text(">chr1\n" + "A" * 60 + "\n")
-            (root / "ref.fa.fai").write_text("chr1\t60\t6\t60\t61\n")
+            submit = root / "submission"
+            shared = submit / "shared resources"
+            shared.mkdir(parents=True)
+            (shared / "callable.bed").write_text("chr1\t0\t60\n")
+            (shared / "ref.fa").write_text(">chr1\n" + "A" * 60 + "\n")
+            (shared / "ref.fa.fai").write_text("chr1\t60\t6\t60\t61\n")
             matrix = ["ped\treview_tsv\tconfig\tworkdir\toutput_dir"]
             for family, ab in (("A", 0.2), ("B", 0.25)):
                 folder = root / family
                 calls = [(5, 16, 16), (12, 22, 10)]
                 cfg = make_run(folder, family, ab, calls, calls)
                 del cfg["ped_dir"], cfg["output_dir"]
-                (folder / "callable.bed").write_text("chr1\t0\t60\n")
+                # The YAML retains its original relative FASTA and absolute BED paths.
+                cfg["call_dnm"]["interval"] = str(root / "retired" / family / "callable.bed")
                 cfg_path = root / f"baseline-{family}.yaml"
                 cfg_path.write_text(json.dumps(cfg))
                 # Use an explicit PED whose directory and filename do not match the archive layout.
@@ -125,7 +130,8 @@ class AutomaticSearchTests(unittest.TestCase):
             out = root / "results"
             result = subprocess.run([sys.executable, str(CLI), "--trio-reviews", str(manifest),
                                      "--auto-search", "--heldout-family", "B", "--min-labels-per-class", "1",
-                                     "--outdir", str(out)], cwd=root.parent, text=True, capture_output=True)
+                                     "--ref-dir", shared.name, "--outdir", str(out)],
+                                    cwd=submit, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr[-6000:])
             selection = json.loads((out / "selection.json").read_text())
             self.assertEqual(selection["status"], "validated_improvement")
@@ -138,6 +144,8 @@ class AutomaticSearchTests(unittest.TestCase):
             self.assertEqual({(r["family_id"], r["child_id"], r["label"]) for r in evidence},
                              {(f, f + "_child", label) for f in ("A", "B") for label in ("TP", "FP")})
             metadata = json.loads((out / "run.json").read_text())
+            self.assertEqual({run["reference"] for run in metadata["runs"].values()}, {str(shared / "ref.fa")})
+            self.assertEqual({run["interval"] for run in metadata["runs"].values()}, {str(shared / "callable.bed")})
             self.assertEqual({ped for run in metadata["runs"].values() for ped in run["ped_files"].values()},
                              {str(root / f"pedigree for {f}.ped") for f in ("A", "B")})
 

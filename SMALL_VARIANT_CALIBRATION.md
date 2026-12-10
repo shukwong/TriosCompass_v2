@@ -92,12 +92,18 @@ analysis_dir	review_tsv
 
 For each row, calibration reads the single `.ped` file directly under `ped/` and locates the family VCFs under `output/`. Older analyses can use `peds/` when `ped/` is absent. The PED supplies the family and child IDs and must identify one child whose two parents are present in the family. If a directory contains multiple PEDs, add a `ped` column with the path to the correct one.
 
-Calibration uses the default settings in `config/config.yaml` from the cloned TriosCompass branch. Each analysis directory must expose the reference and callable regions at the following paths.
+Calibration uses the original reference FASTA and callable BED. With the branch defaults, it looks in `<analysis_dir>/ref/` for `Homo_sapiens_assembly38.fasta`, `Homo_sapiens_assembly38.fasta.fai`, and `hg38.wgs_interval.bed`.
 
-```text
-ref/Homo_sapiens_assembly38.fasta
-ref/Homo_sapiens_assembly38.fasta.fai
-ref/hg38.wgs_interval.bed
+For one reference directory shared by all trios, pass `--ref-dir /shared/ref` to the calibration command. Supply the directory that directly contains the files and is visible on the compute nodes. For each archive the calibrator takes the filenames from its configured `ref.sequence` and `call_dnm.interval` and looks for both in the shared directory. If the FASTA and BED are stored separately, set their full paths in the effective YAML and omit `--ref-dir`.
+
+The `.fai` index lists contig names, lengths and byte offsets for the matching FASTA. Calibration reads it to validate review coordinates. Indexed FASTA access also lets bcftools check REF alleles and left-align indels against the original sequence. If you manage the reference directory and its FASTA is missing the index, create it once with samtools. Replace the example path below.
+
+```bash
+ref_dir=/shared/ref
+fasta="$ref_dir/Homo_sapiens_assembly38.fasta"
+if [[ -f "$fasta" && ! -e "$fasta.fai" && -w "$ref_dir" ]]; then
+  samtools faidx "$fasta"
+fi
 ```
 
 If an archive used different paths or cutoffs, set its `config` column to the effective YAML from that run. Multiple rows can reuse the same YAML. For an `analysis_dir` row, relative paths inside the YAML resolve from that analysis directory unless you supply `workdir`. Add `output_dir` to override the standard `output/` location.
@@ -146,11 +152,11 @@ Calibration ignores text in parentheses `()` and square brackets `[]` before mat
 
 ```bash
 python "$repo/workflow/scripts/calibrate_small_variants.py" \
-  --trio-reviews trios.tsv --auto-search --heldout-family FAM12 \
+  --trio-reviews trios.tsv --ref-dir "$ref_dir" --auto-search --heldout-family FAM12 \
   --min-tp-retention 0.95 --outdir pooled-igv
 ```
 
-For Snakemake, set `calibration.trio_reviews: trios.tsv` in the controlling workflow config. If you already use separate run and review manifests, continue passing both `--run-manifest runs.tsv` and `--trio-reviews trios.tsv`, with `run_id`, `family_id`, `child_id`, and `review_tsv` in the review manifest.
+For Snakemake, set `calibration.trio_reviews: trios.tsv` in the controlling workflow config. To share references there, set `calibration.ref_dir: /shared/ref`. If you already use separate run and review manifests, continue passing both `--run-manifest runs.tsv` and `--trio-reviews trios.tsv`, with `run_id`, `family_id`, `child_id`, and `review_tsv` in the review manifest.
 
 ## Pool trios from different run directories
 
@@ -212,6 +218,7 @@ calibration:
   heldout_families: [FAM12, FAM13]
   min_tp_retention: 0.95
   full_pool: false
+  # ref_dir: /shared/ref          # optional shared FASTA, index and BED directory
   # source_dir: /path/to/existing/output   # defaults to output_dir
 ```
 

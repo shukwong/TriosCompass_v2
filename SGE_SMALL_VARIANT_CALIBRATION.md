@@ -34,12 +34,18 @@ analysis_dir	review_tsv
 
 For each row, calibration reads the single `.ped` file directly under `ped/` and locates the family VCFs under `output/`. Older analyses can use `peds/` when `ped/` is absent. The PED supplies the family and child IDs and must identify one child whose two parents are present in the family. If a directory contains multiple PEDs, add a `ped` column with the path to the correct one.
 
-Calibration uses the default settings in `config/config.yaml` from the cloned TriosCompass branch. Each analysis directory must expose the reference and callable regions at the following paths.
+Calibration uses the original reference FASTA and callable BED. With the branch defaults, it looks in `<analysis_dir>/ref/` for `Homo_sapiens_assembly38.fasta`, `Homo_sapiens_assembly38.fasta.fai`, and `hg38.wgs_interval.bed`.
 
-```text
-ref/Homo_sapiens_assembly38.fasta
-ref/Homo_sapiens_assembly38.fasta.fai
-ref/hg38.wgs_interval.bed
+For one reference directory shared by all trios, pass `--ref-dir /shared/ref` to the calibration command. Supply the directory that directly contains the files and is visible on the compute nodes. For each archive the calibrator takes the filenames from its configured `ref.sequence` and `call_dnm.interval` and looks for both in the shared directory. If the FASTA and BED are stored separately, set their full paths in the effective YAML and omit `--ref-dir`.
+
+The `.fai` index lists contig names, lengths and byte offsets for the matching FASTA. Calibration reads it to validate review coordinates. Indexed FASTA access also lets bcftools check REF alleles and left-align indels against the original sequence. If you manage the reference directory and its FASTA is missing the index, create it once with samtools. Replace the example path below.
+
+```bash
+ref_dir=/shared/ref
+fasta="$ref_dir/Homo_sapiens_assembly38.fasta"
+if [[ -f "$fasta" && ! -e "$fasta.fai" && -w "$ref_dir" ]]; then
+  samtools faidx "$fasta"
+fi
 ```
 
 If an archive used different paths or cutoffs, set its `config` column to the effective YAML from that run. Multiple rows can reuse the same YAML. For an `analysis_dir` row, relative paths inside the YAML resolve from that analysis directory unless you supply `workdir`. Add `output_dir` to override the standard `output/` location.
@@ -76,7 +82,7 @@ chr	pos	ref	alt	IGV_result	Remark	Source
 
 ## 4. Submit one CPU calibration job
 
-In the same shell, replace `FAM12` with a reviewed PED family ID and `GRCh38` with the original assembly. Repeat `--heldout-family` for additional validation families. Choose the TP retention floor in advance. The example uses the branch default of 95%. Four hours and 4 GB are example starting resources for a reviewed-sites run. Substitute the memory resource, queue or project required by your SGE site.
+The example uses the shared `ref_dir` from step 2. Omit `--ref-dir "$ref_dir"` to use the reference paths from each run. In the same shell, replace `FAM12` with a reviewed PED family ID and `GRCh38` with the original assembly. Repeat `--heldout-family` for additional validation families. Choose the TP retention floor in advance. The example uses the branch default of 95%. Four hours and 4 GB are example starting resources for a reviewed-sites run. Substitute the memory resource, queue or project required by your SGE site.
 
 ```bash
 cd "$work"
@@ -85,7 +91,7 @@ qsub -terse -cwd -N tc_cal -j y -o "$work/logs" \
   -l h_rt=04:00:00,h_vmem=4G -b y \
   "$conda_exe" run --no-capture-output -p "$envdir" \
   python "$repo/workflow/scripts/calibrate_small_variants.py" \
-    --reference-build GRCh38 \
+    --ref-dir "$ref_dir" --reference-build GRCh38 \
     --trio-reviews "$work/trios.tsv" \
     --auto-search --heldout-family FAM12 --min-tp-retention 0.95 \
     --outdir "$out"
