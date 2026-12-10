@@ -1,16 +1,21 @@
 """Learn a bounded shortlist of absolute DNM cutoff profiles from tuning reviews."""
 
 from collections import Counter
+from fractions import Fraction
 from itertools import combinations, product
 import math
 
-from calibration_profiles import CALLERS, CALLER_CUTOFFS, _eligible
+from calibration_profiles import CALLERS, CALLER_CUTOFFS, _eligible, normalize_fp_targets
 
 
 FIELDS = ("AB", "max_err", *(f"{c}.{f}" for c in CALLERS for f in CALLER_CUTOFFS))
 ROLES = ("child", "father", "mother")
 MAX_PROFILES = 16
 GRID_QUANTILES = 7
+TARGET_GRID_QUANTILES = 31
+TARGET_BEAM_WIDTH = 4
+TARGET_MAX_CHANGES = 6
+TARGET_FINALISTS = 4
 _count_bits = getattr(int, "bit_count", lambda n: bin(n).count("1"))
 
 
@@ -79,14 +84,23 @@ def _channels(field):
     return tuple(f"{caller}_{role}_{metric}" for role in roles)
 
 
-def _grid(samples, channels, field, anchor):
+def _grid(samples, channels, field, anchor, ranks, retention_counts):
     # Sample ranks within each class so a large FP list cannot crowd out rare TPs.
     points = set()
     for label in ("TP", "FP"):
         vals = sorted({s[key] for kind, s in samples if kind == label for key in channels
                        if s[key] is not None and math.isfinite(s[key])})
         if vals:
-            points.update(vals[i * (len(vals) - 1) // (GRID_QUANTILES - 1)] for i in range(GRID_QUANTILES))
+            points.update(vals[i * (len(vals) - 1) // (ranks - 1)] for i in range(ranks))
+        if retention_counts:
+            # Use the two observations bracketing each proposed retained count,
+            # with tied measurements weighted by their number of reviewed rows.
+            for key in channels:
+                observed = sorted(s[key] for kind, s in samples if kind == label
+                                  and s[key] is not None and math.isfinite(s[key]))
+                for count in retention_counts[label]:
+                    cut = count if field == "max_err" or field.endswith(".max_dp") else len(observed) - count
+                    points.update(observed[i] for i in (cut - 1, cut) if 0 <= i < len(observed))
     if not points:
         return [anchor]
     fraction = field in ("AB", "max_err")
@@ -133,7 +147,14 @@ def _consensus(masks, values):
     return hits
 
 
-def learn_profiles(tuning_rows, tuning_baselines, *, min_tp_retention=0.95):
+def _target_rank(entry, fp_limit):
+    rank, _ = entry
+    tp_shortfall, fp, negative_tp, changes, distance, values = rank
+    # Once both constraints are satisfied, preserve as many TPs as possible.
+    return tp_shortfall, max(0, fp - fp_limit), negative_tp, fp, changes, distance, values
+
+
+def learn_profiles(tuning_rows, tuning_baselines, *, min_tp_retention=0.95, fp_targets=()):
     """Propose common profiles. The caller provides only tuning rows and their runs' baselines.
 
     A compact gate model proposes profiles; production slivar replay decides which one wins.
@@ -141,18 +162,33 @@ def learn_profiles(tuning_rows, tuning_baselines, *, min_tp_retention=0.95):
     """
     if not 0 <= min_tp_retention <= 1 or not math.isfinite(min_tp_retention):
         raise ValueError("min_tp_retention must be between 0 and 1")
+    targets = sorted(normalize_fp_targets(fp_targets))
     reviewed = [r for r in tuning_rows if _eligible(r)]
-    counts = Counter(r["label"] for r in reviewed)
     samples = []
     for row in reviewed:
         entry = _features(row)
         if entry is not None:
             samples.append((row["label"], entry))
+    profiles, details = _propose(reviewed, samples, tuning_baselines, min_tp_retention, (), {})
+    if not targets:
+        return profiles, details
+    return _propose(reviewed, samples, tuning_baselines, min_tp_retention, targets, profiles)
+
+
+def _propose(reviewed, samples, tuning_baselines, min_tp_retention, targets, standard_profiles):
+    counts = Counter(r["label"] for r in reviewed)
+    grid_ranks = TARGET_GRID_QUANTILES if targets else GRID_QUANTILES
     meta = dict(method="bounded empirical midpoint search", max_profiles=MAX_PROFILES,
                 tuning_label_counts={k: counts[k] for k in ("TP", "FP")},
                 modelled_observations=len(samples), fields=list(FIELDS),
-                max_ranks_per_class=GRID_QUANTILES, max_changed_cutoffs=4,
+                max_ranks_per_class=grid_ranks, max_changed_cutoffs=4,
                 anchor_rule="most frequent tuning-run baseline, ties by cutoff vector in fields order")
+    if targets:
+        meta.update(method="bounded target-aware empirical midpoint search",
+                    fp_retention_targets=targets, max_changed_cutoffs=TARGET_MAX_CHANGES,
+                    target_beam_width=TARGET_BEAM_WIDTH, extra_finalists_per_target=TARGET_FINALISTS,
+                    preserved_standard_profiles=len(standard_profiles),
+                    max_profiles=MAX_PROFILES + 1 + len(targets) * TARGET_FINALISTS)
     if not (counts["TP"] and counts["FP"] and samples):
         return {}, dict(meta, status="insufficient_tuning_evidence", candidates=0)
     # One vote per contributing tuning run. Ties use the lexicographic cutoff vector.
@@ -163,15 +199,18 @@ def learn_profiles(tuning_rows, tuning_baselines, *, min_tp_retention=0.95):
     tps = _mask(label == "TP" for label, _ in samples)
     fps = _mask(label == "FP" for label, _ in samples)
     required = math.ceil(counts["TP"] * min_tp_retention - 1e-12)
+    # For a strict cap (e.g. <30% of 10 FPs), 3 FPs already fails.
+    fp_limits = sorted({math.ceil(Fraction(str(cap)) * counts["FP"]) - 1 for cap in targets})
+    retention_counts = {"TP": [required], "FP": fp_limits} if targets else {}
 
     def score(mask):
         tp = _count_bits(mask & tps)
         return max(0, required - tp), _count_bits(mask & fps), -tp
 
-    masks, grids, paired = [], [], []
+    masks, grids, paired, distinct = [], [], [], []
     for idx, (field, default) in enumerate(zip(FIELDS, anchor)):
         channels = _channels(field)
-        cuts = _grid(samples, channels, field, default)
+        cuts = _grid(samples, channels, field, default, grid_ranks, retention_counts)
         masks.append({v: tuple(_mask(_passes(s[k], v, field) for _, s in samples) for k in channels)
                       for v in cuts})
         grids.append([v for v in cuts if v != default])
@@ -187,7 +226,8 @@ def learn_profiles(tuning_rows, tuning_baselines, *, min_tp_retention=0.95):
             rank = (*score(together), abs(v - default), v)
             if gate not in outcomes or rank < outcomes[gate][0]:
                 outcomes[gate] = (rank, v)
-        paired.append([v for _, v in sorted(outcomes.values())[:2]])
+        distinct.append([v for _, v in sorted(outcomes.values())])
+        paired.append(distinct[-1][:2])
 
     ranked = {}
     baseline_mask = _consensus(masks, anchor)
@@ -226,11 +266,48 @@ def learn_profiles(tuning_rows, tuning_baselines, *, min_tp_retention=0.95):
                     for v in cuts:
                         consider([*changed, (i, v)])
 
-    finalists = [v for _, v in sorted(ranked.values())]
-    # Pooled archives can have different baselines. A complete common anchor is a
-    # meaningful comparison even when no single cutoff changes its training calls.
-    if len(anchors) > 1:
-        finalists.insert(0, anchor)
-    profiles = {f"auto_{i:02d}": _profile(v) for i, v in enumerate(finalists[:MAX_PROFILES], 1)}
+    if targets:
+        # GQ or PL can independently rescue each genotype; a one-axis move can
+        # have no effect until its complementary quality gate is changed too.
+        for caller in CALLERS:
+            pl = FIELDS.index(f"{caller}.min_PL")
+            for quality in ("min_00_gq", "min_01_gq"):
+                gq = FIELDS.index(f"{caller}.{quality}")
+                for a, b in product(distinct[gq], distinct[pl]):
+                    consider([(gq, a), (pl, b)])
+        # Expand leaders *at each depth* for each distinct FP budget. Global
+        # leaders alone can eliminate higher-TP tradeoffs or stall at depth one.
+        for depth in range(1, TARGET_MAX_CHANGES):
+            layer = [entry for entry in ranked.values() if entry[0][3] == depth]
+            leaders = set()
+            for limit in fp_limits:
+                best = sorted(layer, key=lambda entry: _target_rank(entry, limit))[:TARGET_BEAM_WIDTH]
+                leaders.update(values for _, values in best)
+            for values in sorted(leaders):
+                changed = [(i, v) for i, v in enumerate(values) if v != anchor[i]]
+                for i, cuts in enumerate(distinct):
+                    if values[i] == anchor[i]:
+                        for v in cuts:
+                            consider([*changed, (i, v)])
+
+    if targets:
+        # Preserve the cutoffs and names from a run without targets; the wider
+        # rank grid can pick different numerical boundaries for the same metric.
+        finalists = [_flatten(profile) for profile in standard_profiles.values()]
+        if ranked:
+            best_global = min(ranked.values())[1]
+            if best_global not in finalists:
+                finalists.append(best_global)
+        for limit in fp_limits:
+            best = sorted(ranked.values(), key=lambda entry: _target_rank(entry, limit))[:TARGET_FINALISTS]
+            finalists.extend(values for _, values in best if values not in finalists)
+    else:
+        finalists = [v for _, v in sorted(ranked.values())[:MAX_PROFILES]]
+        # Pooled archives can have different baselines. A complete common anchor
+        # is a meaningful comparison independently of its observed calls.
+        if len(anchors) > 1:
+            finalists.insert(0, anchor)
+        finalists = finalists[:MAX_PROFILES]
+    profiles = {f"auto_{i:02d}": _profile(v) for i, v in enumerate(finalists, 1)}
     return profiles, dict(meta, status="candidates_generated" if profiles else "no_distinct_training_decisions",
                           candidates=len(profiles))

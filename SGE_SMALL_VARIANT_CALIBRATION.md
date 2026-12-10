@@ -86,7 +86,7 @@ chr	pos	ref	alt	IGV_result	Remark	Source
 
 ## 4. Submit one CPU calibration job
 
-The example uses the shared `ref_dir` from step 2. Omit `--ref-dir "$ref_dir"` to use the reference paths from each run. In the same shell, replace `FAM12 FAM13` with the reviewed PED family IDs you reserved and `GRCh38` with the original assembly. You can also write `--heldout-family FAM12 --heldout-family FAM13`. Choose the TP retention floor in advance. The example uses the branch default of 95%. Four hours and 4 GB are example starting resources for a reviewed-sites run. Substitute the memory resource, queue or project required by your SGE site.
+The example uses the shared `ref_dir` from step 2. Omit `--ref-dir "$ref_dir"` to use the reference paths from each run. In the same shell, replace `FAM12 FAM13` with the reviewed PED family IDs you reserved and `GRCh38` with the original assembly. You can also write `--heldout-family FAM12 --heldout-family FAM13`. Choose the TP retention floor and any FP caps in advance. The example uses the branch default TP floor of 95% and requests profiles retaining strictly less than 40% and 30% of reviewed FPs. Four hours and 4 GB are example starting resources for a reviewed-sites run. Substitute the memory resource, queue or project required by your SGE site.
 
 ```bash
 cd "$work"
@@ -98,6 +98,7 @@ qsub -terse -cwd -N tc_cal -j y -o "$work/logs" \
     --ref-dir "$ref_dir" --reference-build GRCh38 \
     --trio-reviews "$work/trios.tsv" \
     --auto-search --heldout-family FAM12 FAM13 --min-tp-retention 0.95 \
+    --max-fp-retention 0.40 0.30 \
     --outdir "$out"
 ```
 
@@ -108,13 +109,15 @@ SGE prints a job ID. Use `qstat -u "$USER"` while it runs and `qacct -j JOB_ID` 
 ```bash
 cat "$out/baseline_audit.tsv"
 cat "$out/selection.json"
+cat "$out/fp_target_summary.tsv"
 awk -F '\t' 'NR == 1 || ($2 == "heldout" && $3 == "all")' "$out/profile_summary.tsv"
 ```
 
 1. Check `mismatched_keys` in the audit. Each family should have zero mismatches for DV, HC and consensus. On a mismatch the comparison stops. Read `baseline_disagreements.tsv` and the job log, check the original thresholds, PED, reference, callable BED and VCFs, then retry in a fresh directory.
 2. Automatic search considers child allele balance, parental alternate fraction and caller-specific GQ, PL and AD-derived depth. Among evaluated candidates meeting the tuning TP floor, it prioritizes fewer retained FPs, more retained TPs and fewer changes, in that order. The held-out rows of `profile_summary.tsv` pool the reviewed families reserved for validation. Compare held-out `TP_retained`, `FP_retained` and `TP_fraction` for baseline and the chosen profile. Check the SNV and indel rows separately as well. The floor applies to their combined score.
-3. When `selection.json` says `validated_improvement`, the winner met the held-out TP floor and either removed more FPs or retained more TPs at equal FP count compared with baseline. Open `recommended.yaml` and merge its `AB`, `max_err`, `dv` and `hc` entries into **a copy of the effective production YAML** under `call_dnm`. Preserve `call_dnm.interval` and other workflow settings. Use the copy for a subsequent production run in a separate output directory.
-4. If a completed run has no recommendation, `selection.json` gives the reason. Keep the baseline for production. Inspect `reviewed_evidence.tsv` for caller measurements and `decisions.tsv` for individual gains and losses. [Selection and recommendation code](https://github.com/shukwong/TriosCompass_v2/blob/feat/small-variant-calibration/workflow/scripts/calibration_profiles.py)
+3. Read one row per requested cap in `fp_target_summary.tsv`. Compare the retained TP/FP counts and fractions on held-out families with the archived baseline. Among profiles meeting each cap and the TP floor in tuning, the target search selects the one keeping the most TPs. A strict cap of 30% among 32 reviewed FPs allows at most nine FPs. `status` says whether the chosen profile also meets the held-out criteria. `config_file` points to its cutoff YAML when the chosen profile differs from baseline.
+4. When `selection.json` says `validated_improvement`, the winner met the held-out TP floor and either removed more FPs or retained more TPs at equal FP count compared with baseline. Open `recommended.yaml` and merge its `AB`, `max_err`, `dv` and `hc` entries into **a copy of the effective production YAML** under `call_dnm`. Preserve `call_dnm.interval` and other workflow settings. Use the copy for a subsequent production run in a separate output directory.
+5. If a completed run has no recommendation, `selection.json` gives the reason. Keep the baseline for production. Inspect `reviewed_evidence.tsv` for caller measurements and `decisions.tsv` for individual gains and losses. [Selection and recommendation code](https://github.com/shukwong/TriosCompass_v2/blob/feat/small-variant-calibration/workflow/scripts/calibration_profiles.py)
 
 ## If your starting inputs are BAMs or FASTQs
 

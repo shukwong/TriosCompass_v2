@@ -8,7 +8,7 @@ import tempfile
 from calibration_evidence import assembly_id, extract_family, normalize_reviews, read_review_rows
 from calibration_manifest import (apply_ref_dir, archive_files, family_inputs, read_manifest, read_ped_manifest,
                                   read_trio_reviews, read_yaml, route_reviews)
-from calibration_profiles import compare_profiles, replay_family, resolve_profiles, validate_score_options
+from calibration_profiles import compare_profiles, normalize_fp_targets, replay_family, resolve_profiles, validate_score_options
 from calibration_search import learn_profiles
 
 
@@ -87,8 +87,32 @@ def load_review_inputs(args):
     return {None: config}, {None: raw_rows}, metadata
 
 
+def print_fp_target_results(report):
+    def retained(row, prefix, label):
+        count = row[f"{prefix}_{label}"]
+        kept = row[f"{prefix}_{label}_retained"]
+        fraction = row[f"{prefix}_{label}_fraction"]
+        percent = "n/a" if fraction is None else f"{fraction:.1%}"
+        return f"kept {kept}/{count} reviewed {label}s ({percent})"
+
+    rows = report["fp_targets"]
+    print("Held-out families:", ", ".join(report["heldout_families"]))
+    baseline = [retained(rows[0], "baseline_heldout", label) for label in ("TP", "FP")]
+    print("baseline:", "; ".join(baseline))
+    for row in rows:
+        target = f"FP < {row['fp_target'] * 100:.12g}%"
+        if row["profile"] is None:
+            print(f"{target}: {row['status']}")
+        else:
+            counts = [retained(row, "heldout", label) for label in ("TP", "FP")]
+            print(f"{target}, {row['profile']}: {'; '.join(counts)} [{row['status']}]")
+
+
 def calibrate(args):
     validate_score_options(args.min_tp_retention, args.min_labels_per_class)
+    fp_targets = normalize_fp_targets(args.max_fp_retention)
+    if fp_targets and not args.auto_search:
+        raise ValueError("--max-fp-retention requires --auto-search")
     heldout = set(args.heldout_family)
     if args.auto_search and not heldout:
         raise ValueError("--auto-search requires at least one --heldout-family for independent validation")
@@ -154,6 +178,8 @@ def calibrate(args):
         metadata.update(provenance[None])
     if args.auto_search:
         metadata["search_file"] = "search.json"
+    if fp_targets:
+        metadata["max_fp_retention"] = fp_targets
     (args.outdir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
     rows, replay_inputs, archives, baselines = [], {}, {}, {}
     with tempfile.TemporaryDirectory(dir=args.outdir, prefix=".replay-") as temporary:
@@ -184,7 +210,7 @@ def calibrate(args):
             tuning_runs = {row.get("run_id") for row in tuning}
             candidates, details = learn_profiles(
                 tuning, {run: profiles_by_run[run]["baseline"] for run in tuning_runs},
-                min_tp_retention=args.min_tp_retention,
+                min_tp_retention=args.min_tp_retention, fp_targets=fp_targets,
             )
             profiles.update(candidates)
             search = dict(details, tuning_families=sorted(all_families - heldout), candidate_profiles=candidates)
@@ -200,13 +226,16 @@ def calibrate(args):
             return replay_family(profile, **inputs, regions=None if full_pool else review_bed,
                                  workdir=review_bed.parent / scope / str(profile_index[name]))
 
-        compare_profiles(
+        report = compare_profiles(
             rows, profiles, replay, archives, output_dir=args.outdir,
             baselines=baselines if pooled else None,
             heldout_families=heldout, min_tp_retention=args.min_tp_retention,
             min_labels_per_class=args.min_labels_per_class, full_pool=args.full_pool, auto_search=args.auto_search,
+            fp_targets=fp_targets,
         )
     lock.unlink()
+    if fp_targets:
+        print_fp_target_results(report)
 
 
 def main():
@@ -227,6 +256,9 @@ def main():
     parser.add_argument("--heldout-family", metavar="FAMILY_ID", nargs="+", action="extend", default=[],
                         help="One or more PED family IDs to reserve for validation. May be repeated.")
     parser.add_argument("--min-tp-retention", type=float, default=0.95)
+    parser.add_argument("--max-fp-retention", metavar="FRACTION", type=float, nargs="+", action="extend", default=[],
+                        help="With --auto-search, select a profile per strict FP retention limit on tuning families "
+                             "(e.g. 0.40 0.30), then report each on held-out families.")
     parser.add_argument("--min-labels-per-class", type=int, default=5)
     parser.add_argument("--full-pool", action="store_true", help="Replay genome-wide and count all candidates per family")
     args = parser.parse_args()

@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(_cal_helpers[0]))
 from calibration_evidence import read_review_rows
 from calibration_manifest import (apply_ref_dir, archive_files, family_inputs, read_manifest, read_ped_manifest,
                                   read_trio_reviews, route_reviews)
+from calibration_profiles import normalize_fp_targets
 
 _cal = config["calibration"]
 _cal_dir = output_dir + "/calibration"
@@ -62,6 +63,11 @@ if _cal_auto_search:
     if not _cal_heldout:
         raise ValueError("calibration.auto_search requires calibration.heldout_families")
     _cal_args.append("--auto-search")
+_cal_fp_targets = normalize_fp_targets(_cal.get("max_fp_retention", []))
+if _cal_fp_targets:
+    if not _cal_auto_search:
+        raise ValueError("calibration.max_fp_retention requires calibration.auto_search")
+    _cal_args.extend(["--max-fp-retention", *map(str, _cal_fp_targets)])
 if not isinstance(_cal.get("full_pool", False), bool):
     raise ValueError("calibration.full_pool must be true or false")
 for _family in _cal_heldout:

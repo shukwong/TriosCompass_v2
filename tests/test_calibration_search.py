@@ -25,6 +25,41 @@ def review(label, run="east", child_ad="16,16", chrom="chr1"):
 
 
 class SearchTests(unittest.TestCase):
+    def test_target_sweep_preserves_standard_names_and_reserves_strict_tradeoffs(self):
+        base = copy.deepcopy(BASE)
+        base["AB"] = 0
+        for caller in ("dv", "hc"):
+            base[caller]["max_dp"] = 120
+        # Equal TP and FP distributions make the optimal strict counts known.
+        rows = [review(label, child_ad=f"{100 - alt},{alt}") for alt in range(1, 51) for label in ("TP", "FP")]
+        standard, _ = learn_profiles(rows, {"east": base}, min_tp_retention=0.1)
+        profiles, meta = learn_profiles(iter(rows), {"east": base}, min_tp_retention=0.1,
+                                        fp_targets=[0.40, 0.30, 0.80, 0.40])
+        self.assertEqual(list(profiles.items())[:len(standard)], list(standard.items()))
+        self.assertEqual(meta["preserved_standard_profiles"], len(standard))
+        self.assertEqual(meta["fp_retention_targets"], [0.30, 0.40, 0.80])
+        self.assertLessEqual(len(profiles), meta["max_profiles"])
+        self.assertEqual((profiles, meta), learn_profiles(reversed(rows), {"east": base}, min_tp_retention=0.1,
+                                                          fp_targets=[0.8, 0.4, 0.3]))
+        ab_only = [p["AB"] for p in profiles.values()
+                   if all(p[k] == base[k] for k in ("dv", "hc", "max_err"))]
+        kept = {sum(alt / 100 > cutoff for alt in range(1, 51)) for cutoff in ab_only}
+        self.assertTrue({14, 19, 39}.issubset(kept))  # 15/50, 20/50 and 40/50 are exactly at the caps.
+
+    def test_target_beam_can_resolve_six_independent_fp_causes(self):
+        base = dict(BASE, max_err=1)
+        rows = [review("TP")]
+        for key, ad in (("dv_child_AD", "21,11"), ("dv_mother_AD", "31,1"),
+                        ("dv_child_AD", "10,10"), ("dv_child_AD", "30,30"),
+                        ("hc_child_AD", "10,10"), ("hc_child_AD", "30,30")):
+            rows.append(dict(review("FP"), **{key: ad}))
+        profiles, _ = learn_profiles(rows, {"east": base}, min_tp_retention=1, fp_targets=[0.1])
+        # Keeping the TP (depth 32, AB 0.5, parental AF 0) while rejecting all six
+        # FPs requires changing each of these independent bounds.
+        self.assertTrue(any(11 / 32 <= p["AB"] < 0.5 and 0 < p["max_err"] <= 1 / 32
+                            and all(20 < p[c]["min_dp"] <= 32 < p[c]["max_dp"] <= 60 for c in ("dv", "hc"))
+                            for p in profiles.values()))
+
     def test_data_driven_shared_cutoff_missing_and_excluded_observations(self):
         tp = review("TP")
         fp = review("FP", child_ad="22,10")

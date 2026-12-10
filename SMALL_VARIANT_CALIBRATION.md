@@ -57,9 +57,10 @@ lower_hc_depth:
 | `reviewed_evidence.tsv` | One row per reviewed allele. For each caller and each PED-assigned trio member, GT, GQ, PL, DP, AD, AD-derived depth and alternate fraction. Includes caller presence, HC site annotations, callable status, and archived/replayed decisions and reasons. A dot denotes missing data. |
 | `baseline_audit.tsv`, `baseline_disagreements.tsv` | Per-stage baseline parity and any mismatches. A mismatch stops comparison. Default scope is the exact reviewed alleles. `--full-pool` checks genome-wide allele multiplicities and measures workload. |
 | `profile_summary.tsv`, `decisions.tsv`, `workload.tsv` | TP/FP counts and retention by split and variant type, individual allele gains/losses and reasons, and candidates per family. Whole-pool workload columns are populated only with `--full-pool`. |
+| `fp_target_summary.tsv`, `target_profiles/*.yaml` | With FP targets, one row per requested cap with the selected profile, tuning and pooled held-out counts, fractions, baseline, status and cutoff file. Distinct nonbaseline choices have their own YAML. |
 | `run.json`, `selection.json`, conditional `recommended.yaml` | Inputs and resolved profiles, selection decision, and a `call_dnm` configuration overlay if the validation criteria pass. Apply the overlay explicitly to the dataset configuration for a subsequent workflow run. |
 
-Choose the TP retention floor and reserve whole families before comparing profiles. The default floor is 0.95. Selection minimizes retained reviewed FPs among profiles meeting that floor on tuning families. Manual profile comparisons prefer fewer changes to the baseline on ties. Only the chosen profile and baseline are reported for held-out families. A recommendation requires independent held-out families, adequate TPs and FPs in each split (default five per class, configurable with `--min-labels-per-class`), the held-out TP floor, and an improvement over baseline on the held-out reviews. A single-family run gives an exploratory comparison.
+Choose the TP retention floor and reserve whole families before comparing profiles. The default floor is 0.95. Selection minimizes retained reviewed FPs among profiles meeting that floor on tuning families. Manual profile comparisons prefer fewer changes to the baseline on ties. Held-out results cover the baseline, the tuning winner and any profiles selected for requested FP targets. A recommendation requires independent held-out families, adequate TPs and FPs in each split (default five per class, configurable with `--min-labels-per-class`), the held-out TP floor, and an improvement over baseline on the held-out reviews. A single-family run gives an exploratory comparison.
 
 Retention fractions describe the submitted lists. Handpicked TP/FP lists do not estimate cohort precision or genome-wide sensitivity. Use representative reviews or sampling weights for estimating cohort precision, and an independent truth set with defined callable regions for genome-wide sensitivity. [Small-variant benchmarking guidance](https://www.nature.com/articles/s41587-019-0054-x)
 
@@ -76,11 +77,27 @@ python "$repo/workflow/scripts/calibrate_small_variants.py" \
 
 You can also pass `--heldout-family FAM12 --heldout-family FAM13`. The held-out rows of `profile_summary.tsv` pool TP and FP counts across all reserved families. Use `family_id` in `decisions.tsv` to inspect individual families.
 
-The search uses reviewed TP and FP measurements from tuning families to propose up to 16 complete cutoff profiles. It considers the shared child allele balance (`AB`) and parental alternate fraction (`max_err`), plus each caller’s child and parent GQ, PL, and minimum and maximum AD-derived depths. It samples up to seven distinct metric ranks per class and considers combinations that change up to four fields from the most common tuning-run baseline. A TP missing from either caller still counts in TP retention.
+The default search uses reviewed TP and FP measurements from tuning families to propose up to 16 complete cutoff profiles. It considers the shared child allele balance (`AB`) and parental alternate fraction (`max_err`), plus each caller’s child and parent GQ, PL, and minimum and maximum AD-derived depths. It samples up to seven distinct metric ranks per class and considers combinations that change up to four fields from the most common tuning-run baseline. A TP missing from either caller still counts in TP retention.
 
-Each archive must reproduce its saved filter decisions. The script then replays the candidates at the reviewed tuning sites using the production filters. Among profiles meeting the requested TP floor, it selects the one retaining the fewest FPs, then the most TPs, then the fewest changes to the tuning baselines. On the held-out families it evaluates the baseline and this single choice. The default minimum for a recommendation is five distinct TPs and five distinct FPs **in each split**. The selected cutoffs must also meet the held-out TP floor and improve on the archived baseline by removing FPs or, at equal FP count, recovering more TPs.
+Each archive must reproduce its saved filter decisions. The script then replays the candidates at the reviewed tuning sites using the production filters. Among profiles meeting the requested TP floor, it selects the one retaining the fewest FPs, then the most TPs, then the fewest changes to the tuning baselines. It then evaluates the baseline and tuning winner on the held-out families. The default minimum for a recommendation is five distinct TPs and five distinct FPs **in each split**. The selected cutoffs must also meet the held-out TP floor and improve on the archived baseline by removing FPs or, at equal FP count, recovering more TPs.
 
-Inspect `search.json` for the tuning families, search settings and proposed cutoffs, `profile_summary.tsv` for TP/FP counts by split, and `selection.json` for the outcome. A successful validation writes an explicit `call_dnm` overlay in `recommended.yaml`. Review that file before applying it to your dataset. With `--full-pool`, calibration also audits genome-wide baseline decisions and measures whole-genome workload for the baseline and tuning winner. Other automatic candidates are evaluated at reviewed tuning sites.
+Inspect `search.json` for the tuning families, search settings and proposed cutoffs, `profile_summary.tsv` for TP/FP counts by split, and `selection.json` for the outcome. A successful validation writes an explicit `call_dnm` overlay in `recommended.yaml`. Review that file before applying it to your dataset. With `--full-pool`, calibration also audits genome-wide baseline decisions and reports workload in `workload.tsv`.
+
+### Select profiles for FP-retention targets
+
+To search for settings retaining strictly less than 40% and 30% of reviewed FPs, add the following arguments to the automatic calibration command. Keep the held-out family split and write the new run to a fresh output directory.
+
+```bash
+--min-tp-retention 0.95 --max-fp-retention 0.40 0.30
+```
+
+The denominator is all eligible reviewed FPs in the split. With 32 held-out FPs, the two targets allow at most 12 and 9 retained FPs respectively. A profile retaining 12/32 (37.5%) meets the 40% target. If a split has ten FPs, retaining three fails a strict 30% target.
+
+For each cap, the script chooses the production-replayed profile retaining the most tuning TPs subject to the TP floor and FP cap. Ties favor fewer retained FPs and then fewer cutoff changes. The same profile can satisfy multiple targets. The script fixes these choices before scoring the pooled held-out families. They may miss a target on held-out data, and some targets have no qualifying tuning profile.
+
+Requesting FP targets keeps the default search candidates and their profile names and explores additional cutoffs using the tuning families. It samples up to 31 ranks per class per metric and includes breakpoints around the numbers of TPs or FPs needed at the targets. It tests paired GQ and PL changes, since either can rescue a genotype. The search expands up to four leading cutoff combinations per FP budget at each depth, changing up to six settings. Production replay evaluates up to 16 default candidates, the leading candidate from the expanded search, and up to four additional candidates per distinct FP count limit. Identical cutoff sets are replayed once. The search is bounded, so an infeasible result means none of the evaluated profiles met the criteria. Review the numbers of proposed candidates and search settings in `search.json`.
+
+Read `fp_target_summary.tsv` for each cap's status, baseline and selected-profile counts and fractions on both splits. The CLI also prints held-out TP and FP retention. With `--full-pool`, every distinct selected profile receives a genome-wide replay on the tuning and held-out families. Each selected nonbaseline profile's `config_file` contains its cutoffs, including when it misses a held-out target. `recommended.yaml` follows the primary tuning winner's held-out improvement rule. Choose the caps in advance for a confirmatory validation. If you select a deployment profile after inspecting several held-out results, reserve fresh families to evaluate that choice independently.
 
 ## Use an original IGV review TSV per trio
 
@@ -222,6 +239,7 @@ calibration:
   auto_search: true             # alternatively, supply profiles: profiles.yaml
   heldout_families: [FAM12, FAM13]
   min_tp_retention: 0.95
+  # max_fp_retention: [0.40, 0.30]  # optional strict FP caps for automatic search
   full_pool: false
   # ref_dir: /shared/ref          # optional shared FASTA, index and BED directory
   # source_dir: /path/to/existing/output   # defaults to output_dir

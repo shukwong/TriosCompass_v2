@@ -156,6 +156,81 @@ class AutomaticSearchTests(unittest.TestCase):
             self.assertEqual({ped for run in metadata["runs"].values() for ped in run["ped_files"].values()},
                              {str(root / f"pedigree for {f}.ped") for f in family_cutoffs})
 
+    def test_fp_caps_select_distinct_profiles_then_evaluate_unseen_families(self):
+        import yaml
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ref.fa").write_text(">chr1\n" + "A" * 60 + "\n")
+            (root / "ref.fa.fai").write_text("chr1\t60\t6\t60\t61\n")
+            # Only child allele balance varies. Two FPs share the strongest eight TPs'
+            # exact metrics, so a strict 20% FP cap is infeasible at the 80% TP floor.
+            alt_depths = [16] * 8 + [12, 10] + [16] * 2 + [12] + [9] * 7
+            calls = [(pos, 32 - alt, alt) for pos, alt in enumerate(alt_depths, 1)]
+            families = ("tune", "held1", "held2")
+            manifest = root / "runs.tsv"
+            manifest.write_text("run_id\tconfig\n" + "".join(f"{fam}\t{fam}/config.yaml\n" for fam in families))
+            for family in families:
+                folder = root / family
+                cfg = make_run(folder, family, 0.25, calls, calls)
+                (folder / "config.yaml").write_text(json.dumps(cfg))
+                (folder / "callable.bed").write_text("chr1\t0\t60\n")
+
+            target_choices = []
+            for perturb_labels in (False, True):
+                reviews = ["run_id\tfamily_id\tchild_id\tchrom\tpos_1based\tref\talt\tlabel"]
+                for family in families:
+                    for pos, _, _ in calls:
+                        is_tp = pos <= 10
+                        if perturb_labels and family == "held2" and pos in (1, 20):
+                            is_tp = not is_tp
+                        label = "TP" if is_tp else "FP"
+                        reviews.append(f"{family}\t{family}\t{family}_child\tchr1\t{pos}\tA\tG\t{label}")
+                sheet = root / "reviews.tsv"
+                sheet.write_text("\n".join(reviews) + "\n")
+                out = root / ("perturbed" if perturb_labels else "original")
+                result = subprocess.run([
+                    sys.executable, str(CLI), "--run-manifest", str(manifest), "--reviews", str(sheet),
+                    "--auto-search", "--min-tp-retention", "0.80", "--heldout-family", "held1", "held2",
+                    "--max-fp-retention", "0.40", "0.30", "--max-fp-retention", "0.20",
+                    "--full-pool", "--outdir", str(out),
+                ], text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr[-6000:])
+                targets = {float(r["fp_target"]): r for r in read_tsv(out / "fp_target_summary.tsv")}
+                self.assertEqual(set(targets), {0.40, 0.30, 0.20})
+                self.assertNotEqual(targets[0.40]["profile"], targets[0.30]["profile"])
+                self.assertEqual(targets[0.20]["status"], "no_tuning_profile_meets_target")
+                self.assertEqual(targets[0.4]["status"], "heldout_targets_met")
+                self.assertEqual(targets[0.3]["status"], "heldout_tp_retention_below_floor" if perturb_labels
+                                 else "heldout_targets_met")
+                self.assertIn("baseline: kept 20/20 reviewed TPs (100.0%); kept 20/20 reviewed FPs (100.0%)",
+                              result.stdout)
+                selection = json.loads((out / "selection.json").read_text())
+                self.assertEqual(selection["tuning_choice"], targets[0.3]["profile"])
+                self.assertEqual((out / "recommended.yaml").exists(), not perturb_labels)
+                choices = {}
+                for cap, tuning_counts, heldout_counts in (
+                    (0.4, (10, 3), (19, 7) if perturb_labels else (20, 6)),
+                    (0.3, (8, 2), (15, 5) if perturb_labels else (16, 4)),
+                ):
+                    row = targets[cap]
+                    self.assertEqual((int(row["tuning_TP_retained"]), int(row["tuning_FP_retained"])), tuning_counts)
+                    self.assertEqual((int(row["heldout_TP"]), int(row["heldout_FP"])), (20, 20))
+                    self.assertEqual((int(row["baseline_heldout_TP_retained"]), int(row["baseline_heldout_FP_retained"])),
+                                     (20, 20))
+                    self.assertEqual((int(row["heldout_TP_retained"]), int(row["heldout_FP_retained"])),
+                                     heldout_counts)
+                    self.assertAlmostEqual(float(row["heldout_TP_fraction"]), heldout_counts[0] / 20)
+                    self.assertAlmostEqual(float(row["heldout_FP_fraction"]), heldout_counts[1] / 20)
+                    tp, fp = heldout_counts
+                    self.assertIn(f"FP < {cap:.0%}, {row['profile']}: kept {tp}/20 reviewed TPs ({tp / 20:.1%}); "
+                                  f"kept {fp}/20 reviewed FPs ({fp / 20:.1%})", result.stdout)
+                    config = yaml.safe_load((out / row["config_file"]).read_text())
+                    self.assertEqual(config["call_dnm"], selection["profiles"][row["profile"]])
+                    choices[cap] = (row["profile"], config)
+                target_choices.append(choices)
+            self.assertEqual(target_choices[0], target_choices[1])
+
     def test_requires_independent_families_and_one_search_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

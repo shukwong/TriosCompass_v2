@@ -9,6 +9,7 @@ import re
 import subprocess
 import tempfile
 from collections import Counter
+from fractions import Fraction
 from pathlib import Path
 
 from dnm_filter import dnm_expression, dnm_predicates
@@ -244,14 +245,75 @@ def validate_score_options(min_tp_retention, min_labels_per_class):
         raise ValueError("min_labels_per_class must be a positive integer")
 
 
+def normalize_fp_targets(targets):
+    if not isinstance(targets, (list, tuple)) or not all(type(t) in (int, float) and 0 < t <= 1 for t in targets):
+        raise ValueError("max_fp_retention must be a list of fractions greater than 0 and at most 1")
+    return list(dict.fromkeys(float(t) for t in targets))
+
+
+def meets_fp_target(retained, total, target):
+    """Compare a count ratio with a strict decimal target without rounding the boundary."""
+    limit = Fraction(str(target))
+    return total > 0 and retained * limit.denominator < total * limit.numerator
+
+
+def _target_report(out, choices, profiles, tuning, validation, enough_labels, min_tp):
+    """Report independently scored, tuning-selected profiles, including explicit infeasible targets."""
+    import yaml
+
+    rows = []
+    written = set()
+    for target, name in choices.items():
+        train = tuning.get(name, {})
+        check = validation.get(name, {})
+        meets_tp = check["TP_fraction"] >= min_tp if check.get("TP") else None
+        meets_fp = meets_fp_target(check["FP_retained"], check["FP"], target) if check.get("FP") else None
+        if name is None:
+            status = "no_tuning_profile_meets_target"
+        elif not validation:
+            status = "no_heldout_families"
+        elif not enough_labels:
+            status = "insufficient_labels_for_validation"
+        elif not meets_tp and not meets_fp:
+            status = "heldout_tp_and_fp_targets_missed"
+        elif not meets_tp:
+            status = "heldout_tp_retention_below_floor"
+        elif not meets_fp:
+            status = "heldout_fp_target_missed"
+        else:
+            status = "heldout_targets_met"
+
+        config_file = None
+        if name is not None and name != "baseline":
+            config_file = f"target_profiles/{name}.yaml"
+            if name not in written:
+                path = out / config_file
+                path.parent.mkdir(exist_ok=True)
+                with path.open("w") as stream:
+                    yaml.safe_dump({"call_dnm": profiles[name]}, stream, sort_keys=False)
+                written.add(name)
+        row = dict(fp_target=target, profile=name, status=status, config_file=config_file,
+                   heldout_meets_tp_floor=meets_tp, heldout_meets_fp_target=meets_fp)
+        for split, score, baseline in (("tuning", train, tuning["baseline"]),
+                                       ("heldout", check, validation.get("baseline", {}))):
+            for key in ("TP", "TP_retained", "TP_fraction", "FP", "FP_retained", "FP_fraction"):
+                # Denominators belong to the split, even when no profile was feasible.
+                row[f"{split}_{key}"] = baseline.get(key) if key in ("TP", "FP") else score.get(key)
+                row[f"baseline_{split}_{key}"] = baseline.get(key)
+        rows.append(row)
+    _write_tsv(out / "fp_target_summary.tsv", list(rows[0]), rows)
+    return rows
+
+
 def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_families=(),
-                     min_tp_retention=0.95, min_labels_per_class=5, full_pool=False, baselines=None, auto_search=False):
+                     min_tp_retention=0.95, min_labels_per_class=5, full_pool=False, baselines=None, auto_search=False,
+                     fp_targets=()):
     """Audit baseline parity before comparing profiles; never rank on held-out families.
 
     For a full-pool replay, also compare every archived allele's multiplicity.
     For a regional replay, verify membership on the reviewed allele keys only.
     Replays can be precomputed or supplied by a callback (unit, profile, full_pool).
-    Automatic search screens reviewed sites before replaying the winner genome-wide.
+    Automatic search screens reviewed sites before replaying selected profiles genome-wide.
     """
     families = {row["family_id"] for row in rows}
     # Legacy calls key by family string. A manifest can contain the same family
@@ -279,6 +341,7 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
     if not rows or not heldout <= families or heldout == families:
         raise ValueError("Review rows and at least one tuning family are required; held-out families must be reviewed")
     validate_score_options(min_tp_retention, min_labels_per_class)
+    fp_targets = normalize_fp_targets(fp_targets)
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     recommended = out / "recommended.yaml"
@@ -364,17 +427,31 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
         return (fp, tp, changes, name) if auto_search else (fp, changes, tp, name)
 
     chosen = min(eligible_profiles, key=rank, default=None)
-    if chosen and chosen != "baseline":
+    target_choices = {}
+    for target in fp_targets:
+        feasible = (name for name in eligible_profiles
+                    if meets_fp_target(scores[name]["FP_retained"], scores[name]["FP"], target))
+        target_choices[target] = min(feasible, key=lambda name: (
+            -scores[name]["TP_retained"], scores[name]["FP_retained"],
+            changes_from_baseline(name), name != "baseline", name), default=None)
+
+    # Freeze all choices before held-out replay, and replay a shared winner only once.
+    validation_names = list(dict.fromkeys(
+        name for name in ("baseline", chosen, *target_choices.values()) if name is not None))
+    validation_units = sorted({_family_run(row) for row in validation})
+    for name in validation_names[1:]:
         if auto_search and full_pool:
             for unit in tuning_units:
-                genome = read_calls(unit, chosen, True)
-                regional = calls[unit][chosen]
+                genome = read_calls(unit, name, True)
+                regional = calls[unit][name]
                 if any(genome[stage][key] != regional[stage][key] for stage in STAGES for key in reviewed_keys[unit]):
                     raise ValueError(f"Regional and full-pool replay disagree on reviewed alleles in {unit!r}")
-                calls[unit][chosen] = genome
-        for unit in sorted({_family_run(row) for row in validation}):
-            calls[unit][chosen] = read_calls(unit, chosen, full_pool)
-    validation_names = list(dict.fromkeys(name for name in ("baseline", chosen) if name is not None))
+                calls[unit][name] = genome
+        for unit in validation_units:
+            calls[unit][name] = read_calls(unit, name, full_pool)
+    validation_scores = {name: _score(validation, calls, name) for name in validation_names} if validation else {}
+    enough_labels = all(n >= min_labels_per_class for split in (tuning, validation)
+                        for n in _unique_label_counts(split).values())
     reason = "validated_improvement"
     if not chosen:
         reason = "no_evaluable_profile_meets_training_floor"
@@ -383,10 +460,9 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
     elif not validation:
         reason = "no_heldout_families"
     else:
-        check = _score(validation, calls, chosen)
-        base = _score(validation, calls, "baseline")
-        unique_counts = [n for group in (tuning, validation) for n in _unique_label_counts(group).values()]
-        if min(unique_counts) < min_labels_per_class:
+        check = validation_scores[chosen]
+        base = validation_scores["baseline"]
+        if not enough_labels:
             reason = "insufficient_labels_for_validation"
         elif check["TP_fraction"] < min_tp_retention:
             reason = "heldout_tp_retention_below_floor"
@@ -433,6 +509,9 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
         report["profiles"] = {name: profile for name, profile in profiles.items() if name != "baseline"}
         report["baselines_by_run"] = {run: baseline for (run, fam), baseline in sorted(baselines.items())}
         report["review_unit"] = "run, family, child, normalized allele"
+    if target_choices:
+        report["fp_targets"] = _target_report(out, target_choices, profiles, scores, validation_scores,
+                                              enough_labels, min_tp_retention)
     if reason == "validated_improvement":
         import yaml
         with open(recommended, "w") as stream:
