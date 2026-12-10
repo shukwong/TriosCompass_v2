@@ -142,7 +142,7 @@ Keep each original sheet in place with its tab-separated header.
 chr	pos	ref	alt	IGV_result	Remark	Source
 ```
 
-`TRUE` and `Estimated_TRUE` in `IGV_result` both count as TP and `IGV_result=FALSE` supplies an FP. A blank stays unreviewed and is excluded from scoring. Unexpected values stop import with the sheet's filename and line number. Use `Remark` for optional notes. The evidence table keeps `IGV_result`, `Remark` and `Source` in `review_provenance`. Use 1-based VCF positions and contig names on the original reference.
+Calibration matches whole verdicts in `IGV_result`, ignoring case. `TRUE` and `Estimated_TRUE` count as TP. `FALSE` counts as FP. Annotated fields with one verdict, such as `TRUE (confirmed in IGV)`, use that verdict. If a field contains both TRUE and FALSE, including `TRUE (false till 20261110)`, calibration stops with an error giving the sheet, line number and original text. Resolve the row to one current verdict before rerunning. Blank fields are unreviewed. Other nonempty values without a recognized verdict stop import. `Remark` is an optional note. The evidence table keeps the original `IGV_result`, `Remark` and `Source` in `review_provenance`. Use 1-based VCF positions and contig names on the original reference.
 
 ```bash
 python "$repo/workflow/scripts/calibrate_small_variants.py" \

@@ -2,6 +2,7 @@
 
 import csv
 from pathlib import Path
+import re
 
 import yaml
 
@@ -101,17 +102,30 @@ def read_manifest(path):
     return runs
 
 
+_IGV_VERDICT = re.compile(r"\b(?:estimated_true|true|false)\b")
+_IGV_LABELS = {"true": "TP", "estimated_true": "TP", "false": "FP"}
+
+
+def _igv_label(value, source_row):
+    if not value:
+        return "unreviewed"
+    text = value.lower()
+    labels = {_IGV_LABELS[token] for token in _IGV_VERDICT.findall(text)}
+    if not labels:
+        raise ValueError(f"{source_row}: expected TRUE, Estimated_TRUE, FALSE, or blank in IGV_result, got {value!r}")
+    if len(labels) > 1:
+        raise ValueError(f"{source_row}: IGV_result {value!r} contains both TRUE and FALSE. "
+                         "Resolve the verdict in this row before rerunning calibration.")
+    return labels.pop()
+
+
 def _sheet_reviews(sheet, run, family, child):
-    labels = {"true": "TP", "estimated_true": "TP", "false": "FP", "": "unreviewed"}
     for record, source_row in iter_review_tsv(sheet, ("chr", "pos", "ref", "alt", "IGV_result")):
-        result = record["IGV_result"].lower()
-        if result not in labels:
-            raise ValueError(f"{source_row}: expected TRUE, Estimated_TRUE, FALSE, or blank in IGV_result, "
-                             f"got {record['IGV_result']!r}")
         yield {
             "run_id": run, "family_id": family, "child_id": child,
             "chrom": record["chr"], "pos_1based": record["pos"], "ref": record["ref"], "alt": record["alt"],
-            "label": labels[result], "source_row": source_row, "IGV_result": record["IGV_result"],
+            "label": _igv_label(record["IGV_result"], source_row), "source_row": source_row,
+            "IGV_result": record["IGV_result"],
             "Remark": record.get("Remark", ""), "Source": record.get("Source", ""),
         }
 

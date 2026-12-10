@@ -56,6 +56,36 @@ class PedManifestTests(unittest.TestCase):
         self.assertEqual([(r["label"], r["IGV_result"]) for r in reviews],
                          [("TP", "TRUE"), ("TP", "Estimated_TRUE")])
 
+    def test_annotated_single_verdicts(self):
+        self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
+        cases = [("reviewed: tRuE", "TP"), ("reviewed: FALSE", "FP"), ("Estimated_TRUE (IGV review)", "TP")]
+        self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\n" +
+                              "".join(f"chr1\t{i}\tA\tC\t{verdict}\n" for i, (verdict, _) in enumerate(cases, 1)))
+        _, by_run = read_ped_manifest(self.manifest)
+        rows = by_run[str(self.root / "archive")]
+        self.assertEqual([(r["IGV_result"], r["label"]) for r in rows], cases)
+
+    def test_mixed_verdicts_fail_with_original_cell_and_location(self):
+        self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
+        for verdict in ("TRUE (false till 20261110)", "False (formerly TRUE)", "undecided: TRUE or FALSE",
+                        "Estimated_TRUE (previously FALSE)"):
+            with self.subTest(verdict=verdict):
+                self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\nchr1\t1\tA\tC\tTRUE\n"
+                                      f"chr1\t7\tA\tC\t{verdict}\n")
+                with self.assertRaises(ValueError) as raised:
+                    read_ped_manifest(self.manifest)
+                self.assertIn(f"{self.sheet}:3", str(raised.exception))
+                self.assertIn("IGV_result", str(raised.exception))
+                self.assertIn(verdict, str(raised.exception))
+
+    def test_igv_result_requires_a_verdict_token(self):
+        self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
+        for verdict in ("untrue", "falsehood"):
+            with self.subTest(verdict=verdict):
+                self.sheet.write_text(f"chr\tpos\tref\talt\tIGV_result\nchr1\t7\tA\tC\t{verdict}\n")
+                with self.assertRaisesRegex(ValueError, "IGV_result"):
+                    read_ped_manifest(self.manifest)
+
     def test_igv_result_is_required_and_remark_is_optional(self):
         self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
         self.sheet.write_text("chr\tpos\tref\talt\tRemark\nchr1\t7\tA\tC\tTRUE\n")
