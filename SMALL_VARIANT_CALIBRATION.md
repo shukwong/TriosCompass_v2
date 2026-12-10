@@ -65,14 +65,16 @@ Retention fractions describe the submitted lists. Handpicked TP/FP lists do not 
 
 ## Learn cutoffs from your pooled reviews
 
-Supply one PED-based trio manifest for per-trio IGV sheets, or a run manifest and canonical review TSVs as in the example below. Choose one or more PED family IDs for validation before inspecting the cutoff results. Use the remaining families for tuning. All runs of a family belong to the same split. This command learns cutoffs directly from the TSVs.
+Supply one PED-based trio manifest for per-trio IGV sheets, or a run manifest and canonical review TSVs as in the example below. Choose one or more PED family IDs for validation before inspecting the cutoff results. Leave at least one reviewed family for tuning. All runs of a family belong to the same split. This command learns cutoffs directly from the TSVs.
 
 ```bash
 python "$repo/workflow/scripts/calibrate_small_variants.py" \
   --run-manifest runs.tsv --tp TP.tsv --fp FP.tsv \
-  --auto-search --heldout-family FAM12 --heldout-family FAM13 \
+  --auto-search --heldout-family FAM12 FAM13 \
   --min-tp-retention 0.95 --outdir pooled-auto-calibration
 ```
+
+You can also pass `--heldout-family FAM12 --heldout-family FAM13`. The held-out rows of `profile_summary.tsv` pool TP and FP counts across all reserved families. Use `family_id` in `decisions.tsv` to inspect individual families.
 
 The search uses reviewed TP and FP measurements from tuning families to propose up to 16 complete cutoff profiles. It considers the shared child allele balance (`AB`) and parental alternate fraction (`max_err`), plus each caller’s child and parent GQ, PL, and minimum and maximum AD-derived depths. It samples up to seven distinct metric ranks per class and considers combinations that change up to four fields from the most common tuning-run baseline. A TP missing from either caller still counts in TP retention.
 

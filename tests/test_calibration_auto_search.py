@@ -109,7 +109,8 @@ class AutomaticSearchTests(unittest.TestCase):
             (shared / "ref.fa").write_text(">chr1\n" + "A" * 60 + "\n")
             (shared / "ref.fa.fai").write_text("chr1\t60\t6\t60\t61\n")
             matrix = ["ped\treview_tsv\tconfig\tworkdir\toutput_dir"]
-            for family, ab in (("A", 0.2), ("B", 0.25)):
+            family_cutoffs = {"A": 0.20, "B": 0.25, "C": 0.25, "D": 0.25}
+            for family, ab in family_cutoffs.items():
                 folder = root / family
                 calls = [(5, 16, 16), (12, 22, 10)]
                 cfg = make_run(folder, family, ab, calls, calls)
@@ -129,25 +130,31 @@ class AutomaticSearchTests(unittest.TestCase):
             manifest.write_text("\n".join(matrix) + "\n")
             out = root / "results"
             result = subprocess.run([sys.executable, str(CLI), "--trio-reviews", str(manifest),
-                                     "--auto-search", "--heldout-family", "B", "--min-labels-per-class", "1",
+                                     "--auto-search", "--heldout-family", "B", "C", "--heldout-family", "D",
+                                     "--min-labels-per-class", "1",
                                      "--ref-dir", shared.name, "--outdir", str(out)],
                                     cwd=submit, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr[-6000:])
             selection = json.loads((out / "selection.json").read_text())
             self.assertEqual(selection["status"], "validated_improvement")
             self.assertEqual(selection["tuning_families"], ["A"])
-            self.assertEqual(selection["heldout_families"], ["B"])
+            self.assertEqual(selection["heldout_families"], ["B", "C", "D"])
+            heldout_rows = [r for r in read_tsv(out / "profile_summary.tsv")
+                            if r["split"] == "heldout" and r["variant_type"] == "all"]
+            self.assertEqual({r["profile"]: (r["TP"], r["TP_retained"], r["FP"], r["FP_retained"])
+                              for r in heldout_rows},
+                             {"baseline": ("3", "3", "3", "3"), selection["tuning_choice"]: ("3", "3", "3", "0")})
             audit = read_tsv(out / "baseline_audit.tsv")
-            self.assertEqual(len(audit), 6)
+            self.assertEqual(len(audit), 3 * len(family_cutoffs))
             self.assertTrue(all(row["mismatched_keys"] == "0" for row in audit))
             evidence = read_tsv(out / "reviewed_evidence.tsv")
             self.assertEqual({(r["family_id"], r["child_id"], r["label"]) for r in evidence},
-                             {(f, f + "_child", label) for f in ("A", "B") for label in ("TP", "FP")})
+                             {(f, f + "_child", label) for f in family_cutoffs for label in ("TP", "FP")})
             metadata = json.loads((out / "run.json").read_text())
             self.assertEqual({run["reference"] for run in metadata["runs"].values()}, {str(shared / "ref.fa")})
             self.assertEqual({run["interval"] for run in metadata["runs"].values()}, {str(shared / "callable.bed")})
             self.assertEqual({ped for run in metadata["runs"].values() for ped in run["ped_files"].values()},
-                             {str(root / f"pedigree for {f}.ped") for f in ("A", "B")})
+                             {str(root / f"pedigree for {f}.ped") for f in family_cutoffs})
 
     def test_requires_independent_families_and_one_search_mode(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -224,7 +224,8 @@ def main():
     candidates.add_argument("--profiles", help="YAML mapping profile names to partial call_dnm settings")
     candidates.add_argument("--auto-search", action="store_true",
                             help="Learn candidate cutoffs from tuning TP/FP reviews and validate on --heldout-family")
-    parser.add_argument("--heldout-family", action="append", default=[], help="Repeat for each validation family")
+    parser.add_argument("--heldout-family", metavar="FAMILY_ID", nargs="+", action="extend", default=[],
+                        help="One or more PED family IDs to reserve for validation. May be repeated.")
     parser.add_argument("--min-tp-retention", type=float, default=0.95)
     parser.add_argument("--min-labels-per-class", type=int, default=5)
     parser.add_argument("--full-pool", action="store_true", help="Replay genome-wide and count all candidates per family")
