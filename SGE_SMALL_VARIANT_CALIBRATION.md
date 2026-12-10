@@ -30,7 +30,10 @@ Create `$work/trios.tsv` with one tab-separated row per trio. Give the analysis 
 analysis_dir	review_tsv
 /projects/A/trio01	/reviews/FAM01.tsv
 /archive/B/trio12	/reviews/FAM12.tsv
+#/archive/19403_analysis	/reviews/FAM_19403.tsv
 ```
+
+The leading `#` excludes the entire `FAM_19403` row, so calibration skips that trio’s review sheet and archive. Remove the `#` to include the trio again. In a per-trio IGV sheet, prefix an individual variant row with `#` to skip just that variant. Keep the column headers uncommented.
 
 For each row, calibration reads the single `.ped` file directly under `ped/` and locates the family VCFs under `output/`. Older analyses can use `peds/` when `ped/` is absent. The PED supplies the family and child IDs and must identify one child whose two parents are present in the family. If a directory contains multiple PEDs, add a `ped` column with the path to the correct one.
 

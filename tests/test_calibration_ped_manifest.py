@@ -55,6 +55,25 @@ class PedManifestTests(unittest.TestCase):
         self.assertEqual(config["output_dir"], archive)
         self.assertEqual(family_inputs(config, "A")["ped"], ped)
 
+    def test_comments_exclude_trios_and_review_rows(self):
+        ped_dir = self.root / "ped"
+        ped_dir.mkdir()
+        self.ped.rename(ped_dir / self.ped.name)
+        self.manifest.write_text("# reviewed trios\n"
+                                 "review_tsv\tanalysis_dir\n"
+                                 "#missing-review.tsv\tmissing-analysis\n"
+                                 f"{self.sheet.name}\t.\n")
+        self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\n"
+                              "#chr1\t7\tA\tC\tTRUE / FALSE\tdisputed\n"
+                              'chr1\t8\tG\tA\tTRUE\t"evidence #2\n'
+                              '# confirmed on review"\n')
+
+        configs, by_run = read_ped_manifest(self.manifest)
+        archive = str(self.root / "output")
+        self.assertEqual(set(configs), {archive})
+        self.assertEqual([(r["pos_1based"], r["label"], r["Remark"], r["source_row"])
+                          for r in by_run[archive]], [("8", "TP", "evidence #2\n# confirmed on review", f"{self.sheet}:4")])
+
     def test_estimated_true_and_true_share_tp_label_and_keep_review_values(self):
         self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
         self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\n"

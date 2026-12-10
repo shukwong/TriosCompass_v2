@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 from collections import defaultdict
+from itertools import chain
 from pathlib import Path
 
 
@@ -57,21 +58,35 @@ def _sites_vcf(path, records, contigs):
             out.write(f"{chrom}\t{pos}\t{ident}\t{ref}\t{alt}\t.\tPASS\t.\n")
 
 
+def _review_records(source):
+    line_num = 0
+    for first_line in source:
+        line_num += 1
+        if first_line.lstrip().startswith("#"):
+            continue
+        # Let csv consume the complete record, including any quoted continuation lines.
+        reader = csv.reader(chain((first_line,), source), delimiter="\t")
+        values = next(reader)
+        line_num += reader.line_num - 1
+        if values:
+            yield line_num, values
+
+
 def iter_review_tsv(path, required):
     """Read tab-separated review or mapping rows with file and line provenance."""
     with open(path, newline="", encoding="utf-8-sig") as source:
-        reader = csv.DictReader(source, delimiter="\t")
-        fields = reader.fieldnames or []
+        records = _review_records(source)
+        _, fields = next(records, (0, []))
         missing = set(required).difference(fields)
         if missing:
             raise ValueError(f"{path}: missing columns {', '.join(sorted(missing))}")
         if len(set(fields)) != len(fields):
             raise ValueError(f"{path}: duplicate column names")
-        for fields in reader:
-            where = f"{path}:{reader.line_num}"
-            if None in fields or None in fields.values():
+        for line_num, values in records:
+            where = f"{path}:{line_num}"
+            if len(values) != len(fields):
                 raise ValueError(f"{where}: row length differs from header")
-            yield {key: value.strip() for key, value in fields.items()}, where
+            yield {key: value.strip() for key, value in zip(fields, values)}, where
 
 
 def read_review_rows(sources):
