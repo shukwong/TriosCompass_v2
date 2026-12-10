@@ -101,6 +101,16 @@ Requesting FP targets keeps the default search candidates and their profile name
 
 Read `fp_target_summary.tsv` for each cap's status, baseline and selected-profile counts and fractions on both splits. The CLI also prints held-out TP and FP retention. With `--full-pool`, every distinct selected profile receives a genome-wide replay on the tuning and held-out families. Each selected nonbaseline profile's `config_file` contains its cutoffs, including when it misses a held-out target. `recommended.yaml` follows the primary tuning winner's held-out improvement rule. Choose the caps in advance for a confirmatory validation. If you select a deployment profile after inspecting several held-out results, reserve fresh families to evaluate that choice independently.
 
+### Inspect retained held-out FPs
+
+From the results directory, use the selected profile name to regenerate the origins table with the original IGV `Remark`, `Source`, and review sheet line.
+
+```bash
+python "$repo/workflow/scripts/inspect_heldout_fps.py" --profile auto_17 --gvcf dv hc
+```
+
+`heldout_fp_origins_auto_17.tsv` includes the kept and filtered reviewed FPs. The source and remark columns follow the same review order if several rows describe one allele. The optional `--gvcf` argument extracts records at kept FP positions from the original single-sample DeepVariant (`dv`) or GATK HaplotypeCaller (`hc`) gVCFs under each archive's `deepvariant_pb/` and `gatkhc_pb/` directories. The indexed slices are under `heldout_fp_gvcfs_auto_17/run_*/<family>/{child,mother,father}/`. A reference block can start before the requested 1-based position and cover it through `INFO/END`. The table can be generated on its own when the original single-sample gVCFs are unavailable.
+
 ## Use an original IGV review TSV per trio
 
 Create `trios.tsv` with one tab-separated row per trio. Give the analysis directory that contains `ped/` and `output/`, and the path to the original IGV sheet. Paths in the table, including `review_tsv`, may be absolute or relative to the directory containing `trios.tsv`.
