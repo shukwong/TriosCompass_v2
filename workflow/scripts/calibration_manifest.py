@@ -102,11 +102,12 @@ def read_manifest(path):
 
 
 def _sheet_reviews(sheet, run, family, child):
-    labels = {"true": "TP", "false": "FP", "": "unreviewed"}
+    labels = {"true": "TP", "estimated_true": "TP", "false": "FP", "": "unreviewed"}
     for record, source_row in iter_review_tsv(sheet, ("chr", "pos", "ref", "alt", "IGV_result")):
         result = record["IGV_result"].lower()
         if result not in labels:
-            raise ValueError(f"{source_row}: expected TRUE, FALSE, or blank in IGV_result, got {record['IGV_result']!r}")
+            raise ValueError(f"{source_row}: expected TRUE, Estimated_TRUE, FALSE, or blank in IGV_result, "
+                             f"got {record['IGV_result']!r}")
         yield {
             "run_id": run, "family_id": family, "child_id": child,
             "chrom": record["chr"], "pos_1based": record["pos"], "ref": record["ref"], "alt": record["alt"],

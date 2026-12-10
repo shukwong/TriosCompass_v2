@@ -46,6 +46,16 @@ class PedManifestTests(unittest.TestCase):
         self.assertEqual(set(tracked), {str(defaults), str(ped), str(self.sheet)})
         self.assertEqual(by_run[archive][0]["child_id"], "childA")
 
+    def test_estimated_true_and_true_share_tp_label_and_keep_review_values(self):
+        self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
+        self.sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\n"
+                              "chr1\t7\tA\tC\tTRUE\tconfirmed\n"
+                              "chr1\t8\tG\tA\tEstimated_TRUE\testimated\n")
+        _, by_run = read_ped_manifest(self.manifest)
+        reviews = by_run[str(self.root / "archive")]
+        self.assertEqual([(r["label"], r["IGV_result"]) for r in reviews],
+                         [("TP", "TRUE"), ("TP", "Estimated_TRUE")])
+
     def test_igv_result_is_required_and_remark_is_optional(self):
         self.write_manifest([(self.ped.name, self.sheet.name, self.config.name, "", "archive")])
         self.sheet.write_text("chr\tpos\tref\talt\tRemark\nchr1\t7\tA\tC\tTRUE\n")
