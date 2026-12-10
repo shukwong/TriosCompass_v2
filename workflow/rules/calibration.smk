@@ -68,6 +68,13 @@ if _cal_fp_targets:
     if not _cal_auto_search:
         raise ValueError("calibration.max_fp_retention requires calibration.auto_search")
     _cal_args.extend(["--max-fp-retention", *map(str, _cal_fp_targets)])
+_cal_fp_ceiling_only = _cal.get("fp_ceiling_only", False)
+if not isinstance(_cal_fp_ceiling_only, bool):
+    raise ValueError("calibration.fp_ceiling_only must be true or false")
+if _cal_fp_ceiling_only:
+    if not _cal_fp_targets:
+        raise ValueError("calibration.fp_ceiling_only requires calibration.max_fp_retention")
+    _cal_args.append("--fp-ceiling-only")
 if not isinstance(_cal.get("full_pool", False), bool):
     raise ValueError("calibration.full_pool must be true or false")
 for _family in _cal_heldout:

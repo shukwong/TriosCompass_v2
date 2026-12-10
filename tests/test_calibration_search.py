@@ -60,6 +60,22 @@ class SearchTests(unittest.TestCase):
                             and all(20 < p[c]["min_dp"] <= 32 < p[c]["max_dp"] <= 60 for c in ("dv", "hc"))
                             for p in profiles.values()))
 
+    def test_fp_ceiling_only_reserves_best_strict_cap_tradeoff_below_tp_floor(self):
+        base = copy.deepcopy(BASE)
+        base["AB"] = 0
+        for caller in ("dv", "hc"):
+            base[caller]["max_dp"] = 120
+        # Identical TP and FP observations imply 1 TP lost for every FP removed.
+        # Strictly <30% of 50 FPs permits at most 14 TPs, well below the 95% floor.
+        rows = [review(label, child_ad=f"{100 - alt},{alt}") for alt in range(1, 51) for label in ("TP", "FP")]
+        joint, _ = learn_profiles(rows, {"east": base}, fp_targets=[0.3])
+        profiles, meta = learn_profiles(rows, {"east": base}, fp_targets=[0.3], fp_ceiling_only=True)
+        self.assertTrue(meta["fp_ceiling_only"])
+        self.assertEqual(list(profiles.items())[:len(joint)], list(joint.items()))
+        self.assertLessEqual(len(profiles), meta["max_profiles"])
+        self.assertTrue(any(0.36 <= p["AB"] < 0.37 and all(p[k] == base[k] for k in ("dv", "hc", "max_err"))
+                            for p in profiles.values()))
+
     def test_data_driven_shared_cutoff_missing_and_excluded_observations(self):
         tp = review("TP")
         fp = review("FP", child_ad="22,10")

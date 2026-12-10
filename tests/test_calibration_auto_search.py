@@ -176,6 +176,9 @@ class AutomaticSearchTests(unittest.TestCase):
                 (folder / "config.yaml").write_text(json.dumps(cfg))
                 (folder / "callable.bed").write_text("chr1\t0\t60\n")
 
+            sheet = root / "reviews.tsv"
+            command = [sys.executable, str(CLI), "--run-manifest", str(manifest), "--reviews", str(sheet),
+                       "--auto-search", "--heldout-family", "held1", "held2"]
             target_choices = []
             for perturb_labels in (False, True):
                 reviews = ["run_id\tfamily_id\tchild_id\tchrom\tpos_1based\tref\talt\tlabel"]
@@ -186,12 +189,10 @@ class AutomaticSearchTests(unittest.TestCase):
                             is_tp = not is_tp
                         label = "TP" if is_tp else "FP"
                         reviews.append(f"{family}\t{family}\t{family}_child\tchr1\t{pos}\tA\tG\t{label}")
-                sheet = root / "reviews.tsv"
                 sheet.write_text("\n".join(reviews) + "\n")
                 out = root / ("perturbed" if perturb_labels else "original")
                 result = subprocess.run([
-                    sys.executable, str(CLI), "--run-manifest", str(manifest), "--reviews", str(sheet),
-                    "--auto-search", "--min-tp-retention", "0.80", "--heldout-family", "held1", "held2",
+                    *command, "--min-tp-retention", "0.80",
                     "--max-fp-retention", "0.40", "0.30", "--max-fp-retention", "0.20",
                     "--full-pool", "--outdir", str(out),
                 ], text=True, capture_output=True)
@@ -230,6 +231,25 @@ class AutomaticSearchTests(unittest.TestCase):
                     choices[cap] = (row["profile"], config)
                 target_choices.append(choices)
             self.assertEqual(target_choices[0], target_choices[1])
+
+            # No profile can keep 95% of tuning TPs under a strict 30% FP ceiling in this fixture.
+            # Use the last review sheet so the held-out result differs from the tuning result.
+            out = root / "ceiling-only"
+            result = subprocess.run([*command, "--fp-ceiling-only", "--max-fp-retention", "0.30",
+                                     "--min-tp-retention", "0.95", "--outdir", str(out)],
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-6000:])
+            target, = read_tsv(out / "fp_target_summary.tsv")
+            self.assertEqual((target["tuning_TP_retained"], target["tuning_FP_retained"]), ("8", "2"))
+            self.assertEqual((target["heldout_TP_retained"], target["heldout_FP_retained"]), ("15", "5"))
+            self.assertEqual(target["status"], "heldout_fp_target_met_below_tp_floor")
+            target_config = yaml.safe_load((out / target["config_file"]).read_text())
+            selection = json.loads((out / "selection.json").read_text())
+            self.assertEqual(target_config["call_dnm"], selection["profiles"][target["profile"]])
+            self.assertEqual(selection["status"], "validated_improvement")
+            self.assertNotEqual(selection["recommended_profile"], target["profile"])
+            self.assertEqual(yaml.safe_load((out / "recommended.yaml").read_text())["call_dnm"],
+                             selection["profiles"][selection["recommended_profile"]])
 
     def test_requires_independent_families_and_one_search_mode(self):
         with tempfile.TemporaryDirectory() as tmp:

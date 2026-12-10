@@ -150,12 +150,13 @@ class WorkflowConfigurationTests(unittest.TestCase):
         manifest.write_text("run_id\tconfig\nfirst\tfirst/dataset.yaml\nsecond\tsecond/dataset.yaml\n")
         self.config["calibration"] = {"enable": True, "run_manifest": str(manifest), "reviews": reviews,
                                       "auto_search": True, "heldout_families": ["FAM2"],
-                                      "max_fp_retention": [0.40, 0.30]}
+                                      "max_fp_retention": [0.40, 0.30], "fp_ceiling_only": True}
         _, output = self.dryrun(targets=("calibrate_small_variants",))
         self.assertIn("--run-manifest", output)
         self.assertIn("--auto-search", output)
         self.assertIn("--heldout-family FAM2", output)
         self.assertIn("--max-fp-retention 0.4 0.3", output)
+        self.assertIn("--fp-ceiling-only", output)
         self.assertNotIn("--profiles", output)
         self.assertIn(str(runs / "second" / "out" / "glnexus" / "FAM2.dv_combined.vcf.gz"), output)
         self.assertIn(str(runs / "first" / "dataset.yaml"), output)
@@ -283,6 +284,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
              "Set only one of calibration.auto_search and calibration.profiles"),
             ({"auto_search": True}, "calibration.auto_search requires calibration.heldout_families"),
             ({"max_fp_retention": [0.3]}, "calibration.max_fp_retention requires calibration.auto_search"),
+            ({"fp_ceiling_only": True}, "calibration.fp_ceiling_only requires calibration.max_fp_retention"),
         ):
             with self.subTest(options=options):
                 self.config["calibration"] = {"enable": True, "reviews": "reviews.tsv", **options}

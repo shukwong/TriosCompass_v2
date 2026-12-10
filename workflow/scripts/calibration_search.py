@@ -147,14 +147,15 @@ def _consensus(masks, values):
     return hits
 
 
-def _target_rank(entry, fp_limit):
+def _target_rank(entry, fp_limit, fp_ceiling_only):
     rank, _ = entry
     tp_shortfall, fp, negative_tp, changes, distance, values = rank
-    # Once both constraints are satisfied, preserve as many TPs as possible.
-    return tp_shortfall, max(0, fp - fp_limit), negative_tp, fp, changes, distance, values
+    # FP-only search can keep exploring feasible profiles below the primary TP floor.
+    return (0 if fp_ceiling_only else tp_shortfall, max(0, fp - fp_limit),
+            negative_tp, fp, changes, distance, values)
 
 
-def learn_profiles(tuning_rows, tuning_baselines, *, min_tp_retention=0.95, fp_targets=()):
+def learn_profiles(tuning_rows, tuning_baselines, *, min_tp_retention=0.95, fp_targets=(), fp_ceiling_only=False):
     """Propose common profiles. The caller provides only tuning rows and their runs' baselines.
 
     A compact gate model proposes profiles; production slivar replay decides which one wins.
@@ -163,6 +164,8 @@ def learn_profiles(tuning_rows, tuning_baselines, *, min_tp_retention=0.95, fp_t
     if not 0 <= min_tp_retention <= 1 or not math.isfinite(min_tp_retention):
         raise ValueError("min_tp_retention must be between 0 and 1")
     targets = sorted(normalize_fp_targets(fp_targets))
+    if fp_ceiling_only and not targets:
+        raise ValueError("--fp-ceiling-only requires --max-fp-retention")
     reviewed = [r for r in tuning_rows if _eligible(r)]
     samples = []
     for row in reviewed:
@@ -172,10 +175,10 @@ def learn_profiles(tuning_rows, tuning_baselines, *, min_tp_retention=0.95, fp_t
     profiles, details = _propose(reviewed, samples, tuning_baselines, min_tp_retention, (), {})
     if not targets:
         return profiles, details
-    return _propose(reviewed, samples, tuning_baselines, min_tp_retention, targets, profiles)
+    return _propose(reviewed, samples, tuning_baselines, min_tp_retention, targets, profiles, fp_ceiling_only)
 
 
-def _propose(reviewed, samples, tuning_baselines, min_tp_retention, targets, standard_profiles):
+def _propose(reviewed, samples, tuning_baselines, min_tp_retention, targets, standard_profiles, fp_ceiling_only=False):
     counts = Counter(r["label"] for r in reviewed)
     grid_ranks = TARGET_GRID_QUANTILES if targets else GRID_QUANTILES
     meta = dict(method="bounded empirical midpoint search", max_profiles=MAX_PROFILES,
@@ -185,10 +188,14 @@ def _propose(reviewed, samples, tuning_baselines, min_tp_retention, targets, sta
                 anchor_rule="most frequent tuning-run baseline, ties by cutoff vector in fields order")
     if targets:
         meta.update(method="bounded target-aware empirical midpoint search",
-                    fp_retention_targets=targets, max_changed_cutoffs=TARGET_MAX_CHANGES,
+                    fp_retention_targets=targets, fp_ceiling_only=fp_ceiling_only,
+                    max_changed_cutoffs=TARGET_MAX_CHANGES,
                     target_beam_width=TARGET_BEAM_WIDTH, extra_finalists_per_target=TARGET_FINALISTS,
                     preserved_standard_profiles=len(standard_profiles),
                     max_profiles=MAX_PROFILES + 1 + len(targets) * TARGET_FINALISTS)
+        if fp_ceiling_only:
+            meta["additional_ceiling_only_finalists_per_target"] = TARGET_FINALISTS
+            meta["max_profiles"] += len(targets) * TARGET_FINALISTS
     if not (counts["TP"] and counts["FP"] and samples):
         return {}, dict(meta, status="insufficient_tuning_evidence", candidates=0)
     # One vote per contributing tuning run. Ties use the lexicographic cutoff vector.
@@ -275,32 +282,31 @@ def _propose(reviewed, samples, tuning_baselines, min_tp_retention, targets, sta
                 gq = FIELDS.index(f"{caller}.{quality}")
                 for a, b in product(distinct[gq], distinct[pl]):
                     consider([(gq, a), (pl, b)])
-        # Expand leaders *at each depth* for each distinct FP budget. Global
-        # leaders alone can eliminate higher-TP tradeoffs or stall at depth one.
-        for depth in range(1, TARGET_MAX_CHANGES):
-            layer = [entry for entry in ranked.values() if entry[0][3] == depth]
-            leaders = set()
-            for limit in fp_limits:
-                best = sorted(layer, key=lambda entry: _target_rank(entry, limit))[:TARGET_BEAM_WIDTH]
-                leaders.update(values for _, values in best)
-            for values in sorted(leaders):
-                changed = [(i, v) for i, v in enumerate(values) if v != anchor[i]]
-                for i, cuts in enumerate(distinct):
-                    if values[i] == anchor[i]:
-                        for v in cuts:
-                            consider([*changed, (i, v)])
-
-    if targets:
-        # Preserve the cutoffs and names from a run without targets; the wider
-        # rank grid can pick different numerical boundaries for the same metric.
+        # Preserve both ordinary and joint-target shortlist names when adding
+        # ceiling-only candidates. Each beam extends the same mask catalogue.
         finalists = [_flatten(profile) for profile in standard_profiles.values()]
-        if ranked:
-            best_global = min(ranked.values())[1]
-            if best_global not in finalists:
-                finalists.append(best_global)
-        for limit in fp_limits:
-            best = sorted(ranked.values(), key=lambda entry: _target_rank(entry, limit))[:TARGET_FINALISTS]
-            finalists.extend(values for _, values in best if values not in finalists)
+        for ceiling_only in ((False, True) if fp_ceiling_only else (False,)):
+            # Expand leaders at each depth for each distinct FP budget; a
+            # globally ranked beam alone can drop useful intermediate moves.
+            for depth in range(1, TARGET_MAX_CHANGES):
+                layer = [entry for entry in ranked.values() if entry[0][3] == depth]
+                leaders = set()
+                for limit in fp_limits:
+                    best = sorted(layer, key=lambda entry: _target_rank(entry, limit, ceiling_only))[:TARGET_BEAM_WIDTH]
+                    leaders.update(values for _, values in best)
+                for values in sorted(leaders):
+                    changed = [(i, v) for i, v in enumerate(values) if v != anchor[i]]
+                    for i, cuts in enumerate(distinct):
+                        if values[i] == anchor[i]:
+                            for v in cuts:
+                                consider([*changed, (i, v)])
+            if not ceiling_only and ranked:
+                best_global = min(ranked.values())[1]
+                if best_global not in finalists:
+                    finalists.append(best_global)
+            for limit in fp_limits:
+                best = sorted(ranked.values(), key=lambda entry: _target_rank(entry, limit, ceiling_only))[:TARGET_FINALISTS]
+                finalists.extend(values for _, values in best if values not in finalists)
     else:
         finalists = [v for _, v in sorted(ranked.values())[:MAX_PROFILES]]
         # Pooled archives can have different baselines. A complete common anchor

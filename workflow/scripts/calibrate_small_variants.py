@@ -97,6 +97,8 @@ def print_fp_target_results(report):
 
     rows = report["fp_targets"]
     print("Held-out families:", ", ".join(report["heldout_families"]))
+    if rows[0]["fp_ceiling_only"]:
+        print(f"FP targets maximize tuning TPs under each ceiling. TP retention benchmark: {report['min_tp_retention']:.1%}")
     baseline = [retained(rows[0], "baseline_heldout", label) for label in ("TP", "FP")]
     print("baseline:", "; ".join(baseline))
     for row in rows:
@@ -111,6 +113,8 @@ def print_fp_target_results(report):
 def calibrate(args):
     validate_score_options(args.min_tp_retention, args.min_labels_per_class)
     fp_targets = normalize_fp_targets(args.max_fp_retention)
+    if args.fp_ceiling_only and not fp_targets:
+        raise ValueError("--fp-ceiling-only requires --max-fp-retention")
     if fp_targets and not args.auto_search:
         raise ValueError("--max-fp-retention requires --auto-search")
     heldout = set(args.heldout_family)
@@ -180,6 +184,7 @@ def calibrate(args):
         metadata["search_file"] = "search.json"
     if fp_targets:
         metadata["max_fp_retention"] = fp_targets
+        metadata["fp_ceiling_only"] = args.fp_ceiling_only
     (args.outdir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
     rows, replay_inputs, archives, baselines = [], {}, {}, {}
     with tempfile.TemporaryDirectory(dir=args.outdir, prefix=".replay-") as temporary:
@@ -210,7 +215,7 @@ def calibrate(args):
             tuning_runs = {row.get("run_id") for row in tuning}
             candidates, details = learn_profiles(
                 tuning, {run: profiles_by_run[run]["baseline"] for run in tuning_runs},
-                min_tp_retention=args.min_tp_retention, fp_targets=fp_targets,
+                min_tp_retention=args.min_tp_retention, fp_targets=fp_targets, fp_ceiling_only=args.fp_ceiling_only,
             )
             profiles.update(candidates)
             search = dict(details, tuning_families=sorted(all_families - heldout), candidate_profiles=candidates)
@@ -231,7 +236,7 @@ def calibrate(args):
             baselines=baselines if pooled else None,
             heldout_families=heldout, min_tp_retention=args.min_tp_retention,
             min_labels_per_class=args.min_labels_per_class, full_pool=args.full_pool, auto_search=args.auto_search,
-            fp_targets=fp_targets,
+            fp_targets=fp_targets, fp_ceiling_only=args.fp_ceiling_only,
         )
     lock.unlink()
     if fp_targets:
@@ -259,6 +264,9 @@ def main():
     parser.add_argument("--max-fp-retention", metavar="FRACTION", type=float, nargs="+", action="extend", default=[],
                         help="With --auto-search, select a profile per strict FP retention limit on tuning families "
                              "(e.g. 0.40 0.30), then report each on held-out families.")
+    parser.add_argument("--fp-ceiling-only", action="store_true",
+                        help="For each --max-fp-retention target, keep the most tuning TPs under the FP ceiling "
+                             "even below --min-tp-retention. The primary recommendation still requires the TP floor.")
     parser.add_argument("--min-labels-per-class", type=int, default=5)
     parser.add_argument("--full-pool", action="store_true", help="Replay genome-wide and count all candidates per family")
     args = parser.parse_args()

@@ -257,7 +257,7 @@ def meets_fp_target(retained, total, target):
     return total > 0 and retained * limit.denominator < total * limit.numerator
 
 
-def _target_report(out, choices, profiles, tuning, validation, enough_labels, min_tp):
+def _target_report(out, choices, profiles, tuning, validation, enough_labels, min_tp, fp_ceiling_only):
     """Report independently scored, tuning-selected profiles, including explicit infeasible targets."""
     import yaml
 
@@ -266,6 +266,7 @@ def _target_report(out, choices, profiles, tuning, validation, enough_labels, mi
     for target, name in choices.items():
         train = tuning.get(name, {})
         check = validation.get(name, {})
+        train_meets_tp = train["TP_fraction"] >= min_tp if train.get("TP") else None
         meets_tp = check["TP_fraction"] >= min_tp if check.get("TP") else None
         meets_fp = meets_fp_target(check["FP_retained"], check["FP"], target) if check.get("FP") else None
         if name is None:
@@ -274,12 +275,12 @@ def _target_report(out, choices, profiles, tuning, validation, enough_labels, mi
             status = "no_heldout_families"
         elif not enough_labels:
             status = "insufficient_labels_for_validation"
-        elif not meets_tp and not meets_fp:
+        elif not fp_ceiling_only and not meets_tp and not meets_fp:
             status = "heldout_tp_and_fp_targets_missed"
-        elif not meets_tp:
-            status = "heldout_tp_retention_below_floor"
         elif not meets_fp:
             status = "heldout_fp_target_missed"
+        elif not meets_tp:
+            status = "heldout_fp_target_met_below_tp_floor" if fp_ceiling_only else "heldout_tp_retention_below_floor"
         else:
             status = "heldout_targets_met"
 
@@ -293,6 +294,7 @@ def _target_report(out, choices, profiles, tuning, validation, enough_labels, mi
                     yaml.safe_dump({"call_dnm": profiles[name]}, stream, sort_keys=False)
                 written.add(name)
         row = dict(fp_target=target, profile=name, status=status, config_file=config_file,
+                   fp_ceiling_only=fp_ceiling_only, tuning_meets_tp_floor=train_meets_tp,
                    heldout_meets_tp_floor=meets_tp, heldout_meets_fp_target=meets_fp)
         for split, score, baseline in (("tuning", train, tuning["baseline"]),
                                        ("heldout", check, validation.get("baseline", {}))):
@@ -307,7 +309,7 @@ def _target_report(out, choices, profiles, tuning, validation, enough_labels, mi
 
 def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_families=(),
                      min_tp_retention=0.95, min_labels_per_class=5, full_pool=False, baselines=None, auto_search=False,
-                     fp_targets=()):
+                     fp_targets=(), fp_ceiling_only=False):
     """Audit baseline parity before comparing profiles; never rank on held-out families.
 
     For a full-pool replay, also compare every archived allele's multiplicity.
@@ -342,6 +344,8 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
         raise ValueError("Review rows and at least one tuning family are required; held-out families must be reviewed")
     validate_score_options(min_tp_retention, min_labels_per_class)
     fp_targets = normalize_fp_targets(fp_targets)
+    if fp_ceiling_only and not fp_targets:
+        raise ValueError("--fp-ceiling-only requires --max-fp-retention")
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     recommended = out / "recommended.yaml"
@@ -406,8 +410,8 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
             if name != "baseline":
                 calls[unit][name] = read_calls(unit, name, full_pool and not auto_search)
     scores = {name: _score(tuning, calls, name) for name in profiles}
-    eligible_profiles = [name for name, score in scores.items()
-                         if score["TP_fraction"] is not None and score["FP"] and score["TP_fraction"] >= min_tp_retention]
+    evaluable = [name for name, score in scores.items() if score["TP"] and score["FP"]]
+    eligible_profiles = [name for name in evaluable if scores[name]["TP_fraction"] >= min_tp_retention]
     tuning_baselines = {"baseline": profiles["baseline"]}
     if manifest:
         tuning_baselines = {row["run_id"]: baselines[_family_run(row)] for row in tuning
@@ -428,8 +432,9 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
 
     chosen = min(eligible_profiles, key=rank, default=None)
     target_choices = {}
+    target_candidates = evaluable if fp_ceiling_only else eligible_profiles
     for target in fp_targets:
-        feasible = (name for name in eligible_profiles
+        feasible = (name for name in target_candidates
                     if meets_fp_target(scores[name]["FP_retained"], scores[name]["FP"], target))
         target_choices[target] = min(feasible, key=lambda name: (
             -scores[name]["TP_retained"], scores[name]["FP_retained"],
@@ -511,7 +516,7 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
         report["review_unit"] = "run, family, child, normalized allele"
     if target_choices:
         report["fp_targets"] = _target_report(out, target_choices, profiles, scores, validation_scores,
-                                              enough_labels, min_tp_retention)
+                                              enough_labels, min_tp_retention, fp_ceiling_only)
     if reason == "validated_improvement":
         import yaml
         with open(recommended, "w") as stream:
