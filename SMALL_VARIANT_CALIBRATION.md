@@ -111,6 +111,16 @@ python "$repo/workflow/scripts/inspect_heldout_fps.py" --profile auto_17 --gvcf 
 
 `heldout_fp_origins_auto_17.tsv` includes the kept and filtered reviewed FPs. The source and remark columns follow the same review order if several rows describe one allele. The optional `--gvcf` argument extracts records at kept FP positions from the original single-sample DeepVariant (`dv`) or GATK HaplotypeCaller (`hc`) gVCFs under each archive's `deepvariant_pb/` and `gatkhc_pb/` directories. The indexed slices are under `heldout_fp_gvcfs_auto_17/run_*/<family>/{child,mother,father}/`. A reference block can start before the requested 1-based position and cover it through `INFO/END`. The table can be generated on its own when the original single-sample gVCFs are unavailable.
 
+To see whether each caller originally listed the reviewed ALT and what genotype it assigned to each family member, run the following from the same results directory.
+
+```bash
+python "$repo/workflow/scripts/classify_heldout_gvcfs.py" --profile auto_17
+```
+
+`heldout_fp_gvcf_classification_auto_17.tsv` compares the original single-sample gVCF to the joint genotype and allele depths for the child, father, and mother in each caller. Read the record classification and the original genotype together. For example, a caller can list the child's specific ALT in a father's gVCF record and still assign the father `0/0`. A reference block with only `<NON_REF>` or `<*>` gives no count of reads supporting that specific ALT.
+
+The terminal table places HC and DV side by side and lists any sample whose original genotype called the reviewed ALT and whose joint genotype called reference. For an `other_alt` result, inspect the original REF and ALT in the TSV. For example, one multi-base substitution can cover two adjacent reviewed SNVs.
+
 ## Use an original IGV review TSV per trio
 
 Create `trios.tsv` with one tab-separated row per trio. Give the analysis directory that contains `ped/` and `output/`, and the path to the original IGV sheet. Paths in the table, including `review_tsv`, may be absolute or relative to the directory containing `trios.tsv`.
