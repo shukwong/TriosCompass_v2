@@ -33,6 +33,12 @@ include: "rules/gatk_hc.smk"
 include: "rules/deepvariant.smk"
 include: "rules/call_dnm.smk"
 
+_calibration_config = config.get("calibration", {})
+if not isinstance(_calibration_config, dict) or not isinstance(_calibration_config.get("enable", False), bool):
+    raise ValueError("calibration must be a mapping with a boolean enable flag")
+if _calibration_config.get("enable", False):
+    include: "rules/calibration.smk"
+
 if config["JIGV"]["enable"]:
     include: "rules/jigv.smk"
 

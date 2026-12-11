@@ -87,8 +87,227 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.assertIn("rule deepvariant_pb:", output)
         self.assertIn("rule dnm_vcf_summary:", output)
         self.assertIn("bcftools filter -i 'QD", output)
-        for name in ("run_rufus", "telomerecat", "bam2bam", "igv_reports_dnsv"):
+        for name in ("run_rufus", "telomerecat", "bam2bam", "igv_reports_dnsv", "calibrate_small_variants"):
             self.assertNotIn("rule " + name + ":", output)
+
+    def test_child_strand_rule_uses_ped_child_and_optional_cutoffs(self):
+        self.config["call_dnm"]["hc"] = {"child_strand_bias": {"max_sor": 2.5, "min_alt_per_strand": 1}}
+        _, output = self.dryrun(targets=("output/dnm_vcf/FAM1.dnm.vcf.gz",))
+        self.assertIn("rule gatk_dnm_strand_candidates:", output)
+        self.assertIn("--gvcf output/gatkhc_pb/kid.gatk.g.vcf.gz --child kid", output)
+        self.assertIn("INFO/CHILD_SOR", output)
+        self.assertIn("INFO/CHILD_ALT_STRAND_MIN", output)
+        self.assertIn("FORMAT/SB --pair-logic exact -a output/slivar/GATK_FAM1.dnm.vcf.gz", output)
+
+    def test_calibrate_an_archived_run_without_scheduling_callers(self):
+        archived = self.work / "archived"
+        for name in ("glnexus/FAM1.dv_combined.vcf.gz", "gatk_cgp/FAM1.cgp_norm.vcf.gz",
+                     "gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf.gz", "slivar/DV_FAM1.dnm.vcf.gz",
+                     "slivar/GATK_FAM1.dnm.vcf.gz", "GATK_DV/D_and_G.FAM1.dnm.vcf.gz"):
+            path = archived / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.touch()
+            if name.startswith(("glnexus/", "gatk_cgp/")):
+                Path(str(path) + ".tbi").touch()
+        review = self.work / "reviewed sites.tsv"
+        review.write_text("family_id\tchild_id\tchrom\tpos_1based\tref\talt\tlabel\n"
+                          "FAM1\tkid\tchr1\t105\tA\tC\tuncertain\n")
+        self.config["calibration"] = {"enable": True, "reviews": str(review), "tp": None, "fp": "",
+                                      "source_dir": str(archived), "reference_build": "toy"}
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        self.assertIn("rule calibrate_small_variants:", output)
+        self.assertIn("--reviews", output)
+        self.assertNotIn("--auto-search", output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+        self.assertNotIn("rule gatkhc_pb:", output)
+        # Even if a producer has new parameters, a co-located complete archive
+        # must not be re-created as part of the calibration audit.
+        self.config["output_dir"] = str(archived)
+        del self.config["calibration"]["source_dir"]
+        _, output = self.dryrun(targets=("calibrate_small_variants",), extra_args=("--forcerun", "call_dnm_dv", "--"))
+        self.assertIn("rule calibrate_small_variants:", output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+
+    def test_manifest_uses_each_archive_and_pedigree(self):
+        # FAM2 exists only in the second archived run, outside the controller PED directory.
+        runs = self.work / "run manifests"
+        runs.mkdir()
+        reviews = []
+        cutoffs = self.yaml.safe_load((REPO / "config/config.yaml").read_text())["call_dnm"]
+        for run_id, family in (("first", "FAM1"), ("second", "FAM2")):
+            workdir = runs / run_id
+            workdir.mkdir()
+            (workdir / "peds").mkdir()
+            (workdir / "peds" / (family + ".ped")).write_text(
+                (self.ped / "FAM1.ped").read_text().replace("FAM1", family))
+            for name in (f"glnexus/{family}.dv_combined.vcf.gz", f"gatk_cgp/{family}.cgp_norm.vcf.gz",
+                         f"gatk_genotype_gvcf_pb/{family}.genotype_gvcf.g.vcf.gz", f"slivar/DV_{family}.dnm.vcf.gz",
+                         f"slivar/GATK_{family}.dnm.vcf.gz", f"GATK_DV/D_and_G.{family}.dnm.vcf.gz"):
+                path = workdir / "out" / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.touch()
+                if name.startswith(("glnexus/", "gatk_cgp/")):
+                    Path(str(path) + ".tbi").touch()
+            (workdir / "dataset.yaml").write_text(self.yaml.safe_dump({
+                "output_dir": "out", "ped_dir": "peds", "ref": {"build": "toy", "sequence": str(self.ref)},
+                "call_dnm": dict(cutoffs, interval=str(self.interval)),
+            }))
+            review = workdir / "sites.tsv"
+            review.write_text("family_id\tchild_id\tchrom\tpos_1based\tref\talt\tlabel\n"
+                              f"{family}\tkid\tchr1\t105\tA\tC\tTP\n")
+            reviews.append(str(review))
+        manifest = runs / "runs.tsv"
+        manifest.write_text("run_id\tconfig\nfirst\tfirst/dataset.yaml\nsecond\tsecond/dataset.yaml\n")
+        self.config["calibration"] = {"enable": True, "run_manifest": str(manifest), "reviews": reviews,
+                                      "auto_search": True, "heldout_families": ["FAM2"],
+                                      "max_fp_retention": [0.40, 0.30], "fp_ceiling_only": True}
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        self.assertIn("--run-manifest", output)
+        self.assertIn("--auto-search", output)
+        self.assertIn("--heldout-family FAM2", output)
+        self.assertIn("--max-fp-retention 0.4 0.3", output)
+        self.assertIn("--fp-ceiling-only", output)
+        self.assertNotIn("--profiles", output)
+        self.assertIn(str(runs / "second" / "out" / "glnexus" / "FAM2.dv_combined.vcf.gz"), output)
+        self.assertIn(str(runs / "first" / "dataset.yaml"), output)
+        self.assertNotIn("--settings-json", output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+        # A rerun must not let Snakemake replace a directory containing the reviews.
+        nested = self.work / "output/calibration/sites.tsv"
+        nested.parent.mkdir(parents=True)
+        nested.write_text(Path(reviews[0]).read_text())
+        self.config["calibration"]["reviews"] = [str(nested), reviews[1]]
+        result, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("inside the calibration output directory", output)
+
+        # Each trio sheet and the mapping file are tracked inputs. Referenced sheets
+        # inside the replaceable calibration results directory must also be rejected.
+        mapping = runs / "trios.tsv"
+        sheet_header = "chr\tpos\tref\talt\tIGV_result\tRemark\tSource\n"
+        rows = ["run_id\tfamily_id\tchild_id\treview_tsv\n"]
+        for run_id, family in (("first", "FAM1"), ("second", "FAM2")):
+            sheet = runs / run_id / "IGV review.tsv"
+            sheet.write_text(sheet_header + "chr1\t105\tA\tC\tTRUE\tReviewed\t.\n")
+            rows.append(f"{run_id}\t{family}\tkid\t{sheet.relative_to(runs)}\n")
+        mapping.write_text("".join(rows))
+        del self.config["calibration"]["reviews"]
+        self.config["calibration"]["trio_reviews"] = str(mapping)
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        self.assertIn("--trio-reviews", output)
+        self.assertIn(str(mapping), output)
+        self.assertIn(str(sheet), output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+
+        nested.write_text(sheet.read_text())
+        rows[-1] = f"second\tFAM2\tkid\t{nested}\n"
+        mapping.write_text("".join(rows))
+        _, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
+        self.assertIn("inside the calibration output directory", output)
+
+        # A single manifest can take the family and child from explicitly named
+        # PEDs. The run configs need no ped_dir, and the PED names need no pattern.
+        del self.config["calibration"]["run_manifest"]
+        rows = ["ped\treview_tsv\tconfig\n"]
+        for run_id, family in (("first", "FAM1"), ("second", "FAM2")):
+            workdir = runs / run_id
+            ped = workdir / "reviewed trio.ped"
+            (workdir / "peds" / f"{family}.ped").rename(ped)
+            dataset = workdir / "dataset.yaml"
+            cfg = self.yaml.safe_load(dataset.read_text())
+            del cfg["ped_dir"]
+            dataset.write_text(self.yaml.safe_dump(cfg))
+            rows.append(f"{run_id}/reviewed trio.ped\t{run_id}/IGV review.tsv\t{run_id}/dataset.yaml\n")
+        mapping.write_text("".join(rows))
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        self.assertIn("--trio-reviews", output)
+        self.assertNotIn("--run-manifest", output)
+        self.assertNotIn("--settings-json", output)
+        for run_id, family in (("first", "FAM1"), ("second", "FAM2")):
+            for relative in ("reviewed trio.ped", "IGV review.tsv", "dataset.yaml",
+                             f"out/glnexus/{family}.dv_combined.vcf.gz"):
+                self.assertIn(str(runs / run_id / relative), output)
+
+        nested_ped = nested.parent / "family.ped"
+        ped.rename(nested_ped)
+        rows[-1] = rows[-1].replace("second/reviewed trio.ped", str(nested_ped))
+        mapping.write_text("".join(rows))
+        _, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
+        self.assertIn("inside the calibration output directory", output)
+
+    def test_analysis_directory_uses_shipped_baseline_and_archived_inputs(self):
+        analysis = self.work / "analysis one"
+        ped = analysis / "peds" / "original.ped"
+        ped.parent.mkdir(parents=True)
+        ped.write_text((self.ped / "FAM1.ped").read_text())
+        baseline = (REPO / "config/config.yaml").resolve()
+        defaults = self.yaml.safe_load(baseline.read_text())
+        ref = analysis / defaults["ref"]["sequence"]
+        interval = analysis / defaults["call_dnm"]["interval"]
+        for path in (ref, Path(str(ref) + ".fai"), interval):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        archive = analysis / "output"
+        for name in ("glnexus/FAM1.dv_combined.vcf.gz", "gatk_cgp/FAM1.cgp_norm.vcf.gz",
+                     "gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf.gz", "slivar/DV_FAM1.dnm.vcf.gz",
+                     "slivar/GATK_FAM1.dnm.vcf.gz", "GATK_DV/D_and_G.FAM1.dnm.vcf.gz"):
+            path = archive / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.touch()
+            if name.startswith(("glnexus/", "gatk_cgp/")):
+                Path(str(path) + ".tbi").touch()
+        sheet = self.work / "IGV review.tsv"
+        sheet.write_text("chr\tpos\tref\talt\tIGV_result\tRemark\tSource\nchr1\t10\tA\tC\tTRUE\tReviewed\tDV\n")
+        manifest = self.work / "trios.tsv"
+        manifest.write_text(f"analysis_dir\treview_tsv\n{analysis.name}\t{sheet.name}\n")
+        self.config["calibration"] = {"enable": True, "trio_reviews": str(manifest)}
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        inputs = next(line for line in output.splitlines() if line.lstrip().startswith("input:"))
+        for path in (baseline, ped, sheet, manifest, ref, interval, archive / "glnexus/FAM1.dv_combined.vcf.gz"):
+            self.assertIn(str(path), inputs)
+        self.assertIn(f"--default-config {baseline}", output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+        self.assertNotIn("rule call_dnm_gatk:", output)
+
+        # Only the external reference directory contains these files for the second dry run.
+        shared = self.work / "central-ref"
+        shared.mkdir()
+        original_inputs = (ref, Path(str(ref) + ".fai"), interval)
+        for path in original_inputs:
+            path.rename(shared / path.name)
+        self.config["calibration"]["ref_dir"] = shared.name
+        _, output = self.dryrun(targets=("calibrate_small_variants",))
+        inputs = next(line for line in output.splitlines() if line.lstrip().startswith("input:"))
+        for path in original_inputs:
+            self.assertIn(str(shared / path.name), inputs)
+            self.assertNotIn(str(path), inputs)
+        self.assertIn(f"--ref-dir {shared}", output)
+        self.assertNotIn("rule call_dnm_dv:", output)
+        self.assertNotIn("rule call_dnm_gatk:", output)
+
+    def test_calibration_rejects_invalid_search_settings(self):
+        for options, message in (
+            ({"auto_search": "true"}, "calibration.auto_search must be true or false"),
+            ({"auto_search": True, "profiles": "profiles.yaml", "heldout_families": ["FAM2"]},
+             "Set only one of calibration.auto_search and calibration.profiles"),
+            ({"auto_search": True}, "calibration.auto_search requires calibration.heldout_families"),
+            ({"max_fp_retention": [0.3]}, "calibration.max_fp_retention requires calibration.auto_search"),
+            ({"fp_ceiling_only": True}, "calibration.fp_ceiling_only requires calibration.max_fp_retention"),
+        ):
+            with self.subTest(options=options):
+                self.config["calibration"] = {"enable": True, "reviews": "reviews.tsv", **options}
+                result, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, output)
+
+    def test_calibration_sites_get_their_own_jigv_report(self):
+        review = self.work / "FAM1.review.vcf"
+        review.touch()
+        self.config["JIGV"] = {"enable": True, "review_sites_template": str(self.work / "{fam}.review.vcf")}
+        _, output = self.dryrun(targets=("output/calibration_JIGV/FAM1.html",))
+        self.assertIn("rule call_calibration_JIGV:", output)
+        self.assertIn(str(review), output)
+        self.assertNotIn("rule merge_DV_GATK:", output)
 
     def test_default_target_remains_all_without_multiqc(self):
         _, output = self.dryrun()

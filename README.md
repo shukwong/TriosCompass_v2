@@ -50,6 +50,7 @@ Zhu W, Yeager M, Dawson ET, Jain K, Hicks B, Dean M, Chanock SJ, Wong WSW (2026)
       - [MultiQC report](#multiqc-report)
       - [DNM predictions, parental origins and visualizations](#dnm-predictions-parental-origins-and-visualizations)
         - [DNM predictions](#dnm-predictions)
+        - [Calibrating small-variant cutoffs](#calibrating-small-variant-cutoffs)
         - [Parental origins of DNMs](#parental-origins-of-dnms)
         - [JIGV visulization](#jigv-visulization)
       - [dnSTR predictions and visulizations](#dnstr-predictions-and-visulizations)
@@ -75,6 +76,8 @@ Zhu W, Yeager M, Dawson ET, Jain K, Hicks B, Dean M, Chanock SJ, Wong WSW (2026)
 + Phase DNMs using *whatshap*
 + Call dnSTR (de novo simple tandem repeats) using HipSTR and MonSTR
 + Call dnSV (de novo structural variants) using *Manta*, *GraphType2* and *smoove*
+
+For small de novo variants, you can learn filter cutoffs from reviewed trios and evaluate them on held-out families. Production calling also supports optional child-specific GATK strand annotations and filters. [Automatic calibration](SMALL_VARIANT_CALIBRATION.md#quick-start-for-reviewed-trios) · [Child strand configuration](SMALL_VARIANT_CALIBRATION.md#child-specific-gatk-strand-bias)
 
 The overall workflow diagram of *TriosCompass* is as below: 
 ![](img/TrioCompass_full_DAG.png)
@@ -839,6 +842,12 @@ Besides, the counts of DNMs for all trios are summarised in the file {output}/dn
 The output of parental origins of DNMs is a tab-delimited test file, availalbe at *{output}/phase_DNMs/{fam}.parental_origin.tab* .  
 
 The format of this output is [as described](#b-phase-dnms), and most of users may just focus on first two columns of the file.
+
+##### Calibrating small-variant cutoffs
+
+Supply a TSV manifest of completed trio runs and their IGV reviews. `--auto-search` selects cutoffs on tuning families, then replays the chosen profile on reserved families. You can set a minimum TP retention, request profiles for several FP ceilings, and add `--child-strand-bias` to test child FS, SOR and ALT reads per strand. The report lists which alleles passed and why others failed. A validated improvement produces a YAML profile you can apply to a future run. [Quick start and worked commands](SMALL_VARIANT_CALIBRATION.md#quick-start-for-reviewed-trios)
+
+To annotate or filter the child during regular calling, configure `call_dnm.hc.child_strand_bias` in your dataset YAML. These settings work independently of the calibration command. [Production settings and VCF fields](SMALL_VARIANT_CALIBRATION.md#child-specific-gatk-strand-bias)
 
 ##### JIGV visulization
 [JIGV](https://github.com/brentp/jigv) snapshots have generated for each DNM, available as *{output}/call_JIGV/{fam}.JIGV.html* .

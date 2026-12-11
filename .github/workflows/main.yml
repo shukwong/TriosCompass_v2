@@ -21,6 +21,8 @@ jobs:
             python=3.11
             pip
             samtools=1.19
+            bcftools=1.19
+            slivar=0.2.8
             -c conda-forge -c bioconda
           cache-environment: true
       - name: Install workflow and report test dependencies
