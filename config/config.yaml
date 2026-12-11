@@ -61,10 +61,22 @@ call_dnm:
     min_dp: 30
     max_dp: 250
     min_PL: 20
-# Optional calibration using IGV reviews and archived family callsets.
-# See SMALL_VARIANT_CALIBRATION.md for review files, automatic cutoff search and held-out families.
+    # Optional child strand annotation/filtering during production calling.
+    # Omit this mapping for the default workflow. Use {} to annotate only.
+    # child_strand_bias:
+    #   min_alt_per_strand: 1   # inclusive minimum for BOTH ALT orientations
+    #   max_fs: 10             # inclusive maximum child FS (illustrative)
+    #   max_sor: 1.9           # inclusive maximum child SOR (illustrative)
+# See SMALL_VARIANT_CALIBRATION.md for inputs, tuning objectives and outputs.
 calibration:
   enable: false
+  # trio_reviews: trios.tsv          # TSV columns: review_tsv and analysis_dir
+  # auto_search: true
+  # heldout_families: [FAM03]        # PED family IDs reserved for evaluation
+  # min_tp_retention: 0.95
+  # max_fp_retention: [0.40, 0.30, 0.20, 0.10]
+  # fp_ceiling_only: true            # maximize tuning TPs under each FP cap alone
+  # child_strand_bias: true          # collect child SB and test cutoffs during search
 phasing:
   enable: false
   window_size: 10000

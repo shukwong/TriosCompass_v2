@@ -4,6 +4,36 @@ Use IGV reviews of de novo SNVs and indels to compare dataset-specific `call_dnm
 
 For SGE installation and job submission, follow the [SGE calibration guide](SGE_SMALL_VARIANT_CALIBRATION.md).
 
+## Quick start for reviewed trios
+
+**1. Prepare the calling results and reviews.** Use completed trio runs with the original PED, caller VCFs, matching FASTA/index and callable BED. Create `trios.tsv` with one tab-separated row per trio. Each `review_tsv` is an IGV sheet with `chr`, `pos`, `ref`, `alt` and `IGV_result`. Label de novo positives `TRUE` and reviewed false positives `FALSE`. Reserve entire families for evaluation before choosing cutoffs.
+
+```text
+review_tsv	analysis_dir
+reviews/FAM01.tsv	runs/FAM01
+reviews/FAM02.tsv	runs/FAM02
+reviews/FAM03.tsv	runs/FAM03
+```
+
+The manifest resolves paths relative to its own directory and reads sample IDs from the PED. The two-column manifest uses the shipped `config/config.yaml` (`max_err: 0.02`). If an original run used different cutoffs, add a `config` column pointing to its effective YAML. For older runs that used `max_err: 1`, the [original-run configuration](config/archive-baseline.yaml) is an option if its other settings also match. Calibration verifies that the supplied settings reproduce the original decisions before reporting a winner. [Original run layout and IGV formats](#use-an-original-igv-review-tsv-per-trio)
+
+**2. Run the automatic search.** From the repository root, using the example manifest above, this command tunes on FAM01 and FAM02 and holds out FAM03. Replace those paths and the held-out PED family ID with your own. The command needs at least five distinct reviewed TPs and five FPs in each split for a recommendation by default.
+
+```bash
+conda env create -n trios-calibration -f workflow/envs/calibration.yaml
+conda activate trios-calibration
+
+python workflow/scripts/calibrate_small_variants.py \
+  --trio-reviews trios.tsv --auto-search --heldout-family FAM03 \
+  --min-tp-retention 0.95 --outdir calibration-run
+```
+
+The search chooses the profile with the fewest tuning FPs among profiles retaining at least 95% of tuning TPs, then tests that choice on FAM03. To compare strict FP-retention ceilings, add `--max-fp-retention 0.40 0.30 0.20 0.10`. Add `--fp-ceiling-only` if each target should maximize TP retention with that ceiling as its only retention requirement. A 10% ceiling refers to the fraction of **reviewed FPs retained**. To compare the value of strand evidence, repeat the command with the same families and targets, add `--child-strand-bias`, and choose a fresh `--outdir`. This requires the indexed original HC gVCF for each PED child. [Target selection details](#select-profiles-for-fp-retention-targets)
+
+**3. Inspect the result and apply the chosen settings.** Read the `heldout` rows in `profile_summary.tsv` and the status in `selection.json`. With FP targets, `fp_target_summary.tsv` gives a row per ceiling with held-out TP/FP counts and the chosen profile file. `decisions.tsv` identifies individual calls gained or lost. A target can miss its ceiling on held-out families.
+
+When `selection.json` reports `validated_improvement`, `recommended.yaml` contains the primary profile. Copy the dataset YAML for your next run and set its `call_dnm.AB`, `call_dnm.max_err`, `call_dnm.dv` and `call_dnm.hc` from that profile. Replace the two caller cutoff mappings so any child strand settings match the selected profile. Keep `call_dnm.interval` and the rest of your dataset settings. Run TriosCompass with the updated config and a fresh output directory. Target-specific YAMLs are available for inspection even when a target misses held-out validation. [Snakemake entry point](#snakemake-entry-point)
+
 ## Supply de novo reviews
 
 Give each alternate allele one row per family and child. A combined tab-separated file has this header.
@@ -50,7 +80,20 @@ Add `--child-strand-bias` to the calibration command to collect the child's stra
 
 In production, add `child_strand_bias: {}` under the existing `call_dnm.hc` mapping to annotate candidates. This step uses the calibration Conda environment or the configured `containers.calibration` image in container-only mode. The HC de novo and merged VCFs carry the child's four `FORMAT/SB` counts (REF forward, REF reverse, ALT forward, ALT reverse) on the HC sample column. The INFO fields `CHILD_FS`, `CHILD_SOR` and `CHILD_ALT_STRAND_MIN` summarize those counts for the PED child. Trio-wide `INFO/FS` and `INFO/SOR` retain their original meanings. DV-only records have no HC strand annotation. [GATK strand count definition](https://gatk.broadinstitute.org/hc/en-us/articles/35967558527131-StrandBiasBySample)
 
-To test a cutoff independently, use a named calibration profile. The example requires at least one child ALT read in each orientation. It illustrates the syntax only.
+For **regular production calling**, edit the existing `call_dnm.hc` block in the dataset YAML and keep its genotype and depth settings. The following example shows all three optional cutoffs. Choose thresholds supported by your own held-out families, and include only the ones you intend to enforce.
+
+```yaml
+call_dnm:
+  hc:
+    child_strand_bias:
+      min_alt_per_strand: 1  # at least one forward AND one reverse ALT read
+      max_fs: 10             # child FS ≤ 10
+      max_sor: 1.9           # child SOR ≤ 1.9
+```
+
+The caller applies all listed cutoffs together. For annotation alone use `child_strand_bias: {}`. Omit the key to run without this step. The final proband VCF is `{output_dir}/dnm_vcf/{family}.dnm.vcf.gz`. Inspect the child’s `FORMAT/SB` and `INFO/CHILD_FS`, `INFO/CHILD_SOR` and `INFO/CHILD_ALT_STRAND_MIN` there.
+
+To compare a **named calibration profile** using `--profiles`, put the overrides under the profile name. This example tests a per-strand read minimum.
 
 ```yaml
 both_child_strands:
@@ -278,6 +321,7 @@ calibration:
   auto_search: true             # alternatively, supply profiles: profiles.yaml
   heldout_families: [FAM12, FAM13]
   min_tp_retention: 0.95
+  # child_strand_bias: true       # test child strand cutoffs during automatic search
   # max_fp_retention: [0.40, 0.30]  # optional strict FP caps for automatic search
   # fp_ceiling_only: true           # maximize TPs subject to each FP cap alone
   full_pool: false
