@@ -111,6 +111,17 @@ class TestPrepareCalibrationReview(unittest.TestCase):
             self.assertIsNone(r.qual)
             self.assertEqual(r.id, f"{r.chrom}:{r.pos}:{r.ref}:{r.alts[0]}")
 
+        # The discovery pass must not reintroduce masked alleles as near misses.
+        repeat_bed = self.d / "repeats.bed"
+        repeat_bed.write_text("chr1\t4\t5\n")
+        self.config["call_dnm"]["exclude_regions_bed"] = str(repeat_bed)
+        args.settings_json = json.dumps(self.config)
+        args.outdir = self.d / "masked-review"
+        prepare(args)
+        with (args.outdir / "sampling.tsv").open() as stream:
+            masked_positions = {int(r["pos_1based"]) for r in csv.DictReader(stream, delimiter="\t")}
+        self.assertEqual(set(strata) - {5}, masked_positions)
+
     def test_duplicate_supporting_record_is_reported(self):
         from prepare_calibration_review import write_review
 

@@ -32,7 +32,25 @@ The search chooses the profile with the fewest tuning FPs among profiles retaini
 
 **3. Inspect the result and apply the chosen settings.** Read the `heldout` rows in `profile_summary.tsv` and the status in `selection.json`. With FP targets, `fp_target_summary.tsv` gives a row per ceiling with held-out TP/FP counts and the chosen profile file. `decisions.tsv` identifies individual calls gained or lost. A target can miss its ceiling on held-out families.
 
-When `selection.json` reports `validated_improvement`, `recommended.yaml` contains the primary profile. Copy the dataset YAML for your next run and set its `call_dnm.AB`, `call_dnm.max_err`, `call_dnm.dv` and `call_dnm.hc` from that profile. Replace the two caller cutoff mappings so any child strand settings match the selected profile. Keep `call_dnm.interval` and the rest of your dataset settings. Run TriosCompass with the updated config and a fresh output directory. Target-specific YAMLs are available for inspection even when a target misses held-out validation. [Snakemake entry point](#snakemake-entry-point)
+When `selection.json` reports `validated_improvement`, `recommended.yaml` contains the primary profile. Copy the dataset YAML for your next run and apply the fields present in that profile. A fitted numerical profile supplies `call_dnm.AB`, `call_dnm.max_err`, `call_dnm.dv` and `call_dnm.hc`. A BED-only profile supplies just the `call_dnm.exclude_regions_bed` setting and uses each dataset’s original numerical cutoffs. If the original runs used different BEDs and you fitted cutoffs without supplying a new BED, the numerical profile omits this field. Keep the appropriate BED in each dataset’s config when applying that profile. When the profile includes caller cutoffs, replace the two caller mappings so any child strand settings match the selected profile. Keep `call_dnm.interval` and the rest of your dataset settings. Run TriosCompass with the updated config and a fresh output directory. Target-specific YAMLs are available for inspection even when a target misses held-out validation. [Snakemake entry point](#snakemake-entry-point)
+
+## Evaluate a repeat BED
+
+Use a BED you trust for your reference assembly. Both production and calibration exclude a normalized allele when `start ≤ POS − 1 < end` on the same contig. A deletion with its anchor outside the interval still passes this step even if its REF sequence spans the interval. Additional BED columns are ignored. Plain and gzip-compressed files are supported, with no index required. An empty BED excludes no positions. The callable BED remains a separate input.
+
+To test the BED on completed runs, supply it explicitly and choose a fresh output directory. The example compares the BED alone and fits numerical cutoffs while the BED is in place. Use the same reviewed alleles, held-out families and tuning objectives as your run without the BED.
+
+```bash
+python workflow/scripts/calibrate_small_variants.py \
+  --trio-reviews trios.tsv --heldout-family FAM03 \
+  --exclude-regions-bed ref/repeats.bed.gz --auto-search \
+  --min-tp-retention 0.95 --max-fp-retention 0.40 0.20 \
+  --outdir calibration-repeat-bed
+```
+
+For the Snakemake calibration target, set `calibration.exclude_regions_bed` in the dataset YAML. To measure just the BED with the original numerical cutoffs, use the CLI example with `--auto-search` and `--max-fp-retention` omitted. The `baseline` rows in `profile_summary.tsv` describe the original run. The `bed_only` rows show the effect of applying the supplied BED with the same numerical cutoffs. All eligible reviewed alleles remain in the TP and FP denominators, including excluded alleles. Use `decisions.tsv` to inspect individual calls.
+
+If an original run already used a repeat BED, record it in that run’s effective configuration under `call_dnm.exclude_regions_bed`. The audit must reproduce the original run with its original BED. Supplying `--exclude-regions-bed` tests the new BED for candidate profiles in place of the original exclusion. Without the option, calibration uses each run’s recorded exclusion. Use `call_dnm.exclude_regions_bed` when deploying a BED in production, and keep the BED accessible to all compute nodes. [Production YAML example](README.md#optional-repeat-bed-for-small-variants)
 
 ## Supply de novo reviews
 
@@ -292,7 +310,7 @@ batch_B	FAM12	child12	chr1	105	A	C	TP
 
 Supply the externally reviewed allele even when neither DV nor HC emitted it. The evidence table keeps the TP in its original run, records missing caller fields as `.`, and counts it as missed in the reviewed TP denominator. The same allele observed in another trio cannot supply its evidence.
 
-The baseline is replayed and audited separately for each run and family. Named candidate profiles must resolve to one set of absolute cutoffs across the pooled runs. If their baseline values differ, specify the fields that differ in the candidate YAML. Omitting both `--profiles` and `--auto-search` runs the per-run baseline audits alone. Output tables identify the run on individual decisions, evidence, archive audits and workload. The profile summary pools run-level observations. Repeated measurements of the same family/child/allele count once toward the minimum distinct labels needed for a recommendation. Keep family, child and contig naming consistent for repeated trios. Holding out a family holds out all its runs. Opposing TP and FP labels for the same biological allele across runs require adjudication before selection.
+The baseline is replayed and audited separately for each run and family. Named candidate profiles must resolve to one set of absolute cutoffs across the pooled runs. If their baseline values differ, specify the fields that differ in the candidate YAML. For the per-run original audit alone, omit `--profiles`, `--auto-search` and `--exclude-regions-bed`. Output tables identify the run on individual decisions, evidence, archive audits and workload. The profile summary pools run-level observations. Repeated measurements of the same family/child/allele count once toward the minimum distinct labels needed for a recommendation. Keep family, child and contig naming consistent for repeated trios. Holding out a family holds out all its runs. Opposing TP and FP labels for the same biological allele across runs require adjudication before selection.
 
 ## Prepare additional IGV reviews
 
@@ -322,6 +340,7 @@ calibration:
   heldout_families: [FAM12, FAM13]
   min_tp_retention: 0.95
   # child_strand_bias: true       # test child strand cutoffs during automatic search
+  # exclude_regions_bed: ref/repeats.bed.gz  # evaluate cutoffs after excluding these regions
   # max_fp_retention: [0.40, 0.30]  # optional strict FP caps for automatic search
   # fp_ceiling_only: true           # maximize TPs subject to each FP cap alone
   full_pool: false

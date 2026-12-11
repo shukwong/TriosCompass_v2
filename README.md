@@ -33,6 +33,7 @@ Zhu W, Yeager M, Dawson ET, Jain K, Hicks B, Dean M, Chanock SJ, Wong WSW (2026)
     - [II. Inputs](#ii-inputs)
       - [Reference genome](#reference-genome)
       - [Preparation of the callable regions of DNMs](#preparation-of-the-callable-regions-of-dnms)
+      - [Optional repeat BED for small variants](#optional-repeat-bed-for-small-variants)
       - [The STR reference panel to call dnSTRs](#the-str-reference-panel-to-call-dnstrs)
       - [Regions excluded in dnSTR calling](#regions-excluded-in-dnstr-calling)
       - [Regions excluded in dnSV calling](#regions-excluded-in-dnsv-calling)
@@ -405,6 +406,19 @@ call_dnm:
   interval: "ref/hg38.wgs_interval.bed"
 ```
 ---
+
+#### Optional repeat BED for small variants
+
+To exclude repeat regions from small de novo SNV and indel calls, add `exclude_regions_bed` to the existing `call_dnm` block in your dataset YAML. Use a BED for the same reference assembly and contig names as the caller VCFs.
+
+```yaml
+call_dnm:
+  exclude_regions_bed: ref/repeats.bed.gz
+```
+
+DeepVariant and GATK drop a candidate from their filtered `.dnm.vcf.gz` files if its normalized VCF position falls inside an interval. The consensus and final child VCF inherit this exclusion. Supply plain or gzip-compressed BED with tab-separated chromosome, start and end columns. BED uses zero-based, half-open coordinates. For example, `chr1  100  110` covers VCF positions 101 through 110. The position used for an indel is its anchor. Omit the setting to disable repeat filtering. In container-only mode, set `containers.calibration` to an image with Python for BED preparation.
+
+To measure how many reviewed TPs and FPs a BED would remove before using it in production, pass `--exclude-regions-bed` to calibration. [Calibration example and output interpretation](SMALL_VARIANT_CALIBRATION.md#evaluate-a-repeat-bed)
 
 #### The STR reference panel to call dnSTRs
 

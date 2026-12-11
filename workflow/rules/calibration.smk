@@ -4,12 +4,13 @@ import sys
 from pathlib import Path
 
 _cal_helpers = [workflow.source_path("../scripts/" + name) for name in (
-    "calibration_evidence.py", "calibration_manifest.py", "calibration_profiles.py", "calibration_search.py", "dnm_filter.py", "child_strand_bias.py")]
+    "calibration_evidence.py", "calibration_manifest.py", "calibration_profiles.py", "calibration_search.py", "dnm_filter.py", "child_strand_bias.py", "repeat_bed.py")]
 sys.path.insert(0, os.path.dirname(_cal_helpers[0]))
 from calibration_evidence import read_review_rows
 from calibration_manifest import (apply_ref_dir, archive_files, family_inputs, read_manifest, read_ped_manifest,
                                   read_trio_reviews, read_yaml, route_reviews)
 from calibration_profiles import normalize_fp_targets, resolve_profiles
+from repeat_bed import optional_repeat_bed
 
 _cal = config["calibration"]
 _cal_dir = output_dir + "/calibration"
@@ -46,6 +47,10 @@ for _key, _label in (("reviews", None), ("tp", "TP"), ("fp", "FP")):
         _cal_labels.append((_path, _label))
         _cal_args.extend(["--" + _key, _path])
 _cal_files = [p for p, _ in _cal_labels]
+_cal_exclude_bed = optional_repeat_bed(_cal.get("exclude_regions_bed"))
+if _cal_exclude_bed is not None:
+    _cal_files.append(str(_cal_exclude_bed))
+    _cal_args.extend(["--exclude-regions-bed", str(_cal_exclude_bed)])
 if _cal.get("profiles"):
     if not isinstance(_cal["profiles"], str) or not _cal["profiles"].strip():
         raise ValueError("calibration.profiles must be a YAML path")
@@ -127,11 +132,16 @@ _cal_use_strand = _cal_child_strand or any(
     for profile in resolve_profiles(_cal_runs[run_id]["call_dnm"], _cal_overrides).values()
 )
 
+_cal_original_beds = {run_id: optional_repeat_bed(run["call_dnm"].get("exclude_regions_bed"))
+                      for run_id, run in _cal_runs.items()}
 _cal_source_stats = []
 for _run_id, _rows in _cal_grouped.items():
     _run = _cal_runs[_run_id]
     _ref = _run["ref"]["sequence"]
     _cal_files.extend([_ref, _ref + ".fai", _run["call_dnm"]["interval"]])
+    _cal_original_bed = _cal_original_beds[_run_id]
+    if _cal_original_bed is not None:
+        _cal_files.append(str(_cal_original_bed))
     for _fam in sorted({row["family_id"] for row in _rows}):
         _child = next(row["child_id"] for row in _rows if row["family_id"] == _fam) if _cal_use_strand else None
         _inputs = family_inputs(_run, _fam, child=_child)
@@ -154,6 +164,7 @@ for _run_id, _rows in _cal_grouped.items():
 # manifest, reference, or contributing archive inside that output directory.
 _cal_destination = Path(_cal_dir).resolve()
 _cal_protected = _cal_files + [p for p, _, _ in _cal_source_stats]
+_cal_protected.extend(bed for bed in _cal_original_beds.values() if bed is not None)
 for _run in _cal_runs.values():
     _cal_protected.extend([_run["output_dir"], _run["ref"]["sequence"], _run["call_dnm"]["interval"]])
     if not _cal_ped_manifest:

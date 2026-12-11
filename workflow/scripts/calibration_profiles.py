@@ -13,6 +13,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from dnm_filter import child_strand_expression, dnm_expression, dnm_predicates
+from repeat_bed import repeat_target_args
 
 
 CALLERS = ("dv", "hc")
@@ -32,7 +33,7 @@ def resolve_profiles(baseline, overrides):
     missing = sorted(allowed - baseline.keys())
     if missing:
         raise ValueError("Provide the original run's complete call_dnm settings. Missing: " + ", ".join(missing))
-    if set(baseline) - allowed - {"interval"}:
+    if set(baseline) - allowed - {"interval", "exclude_regions_bed"}:
         raise ValueError("Unsupported baseline call_dnm keys")
     profiles = {}
     for name, change in [("baseline", {})] + list(overrides.items()):
@@ -103,11 +104,12 @@ def _diagnostics(slivar, source, ped, predicates, path):
 
 def replay_family(profile, *, dv_vcf, hc_vcf, ped, interval, workdir, regions=None,
                   review_regions=None, slivar=("slivar",), bcftools=("bcftools",),
-                  child_gvcf=None, child=None, reference=None):
+                  child_gvcf=None, child=None, reference=None, exclude_regions_bed=None):
     """Return indexed per-stage callsets plus diagnostic gates for the reviewed sites.
 
     regions restricts the actual replay to normalized allele positions. Omitting
     it evaluates the full candidate pool. review_regions limits diagnostic output.
+    exclude_regions_bed is an optional prepared BED of normalized POS anchors.
     """
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -137,7 +139,8 @@ def replay_family(profile, *, dv_vcf, hc_vcf, ped, interval, workdir, regions=No
             _run(bcftools, "view", *(["-i", strand_filter] if strand_filter else []), "-Oz", "-o", compressed, raw)
             _run(bcftools, "index", "-t", compressed)
             result = tmp / f"{caller}.vcf.gz"
-            _run(bcftools, "view", "-R", interval, "-Oz", "-o", result, compressed)
+            _run(bcftools, "view", "-R", interval, *repeat_target_args(exclude_regions_bed),
+                 "-Oz", "-o", result, compressed)
             _run(bcftools, "index", "-t", result)
             reasons = {}
             if reviewed is not None:
@@ -196,7 +199,7 @@ def _decisions(result, row):
     return {stage: int(key in result[stage]) for stage in STAGES}
 
 
-def _reasons(row, caller, result, passes):
+def _reasons(row, caller, result, passes, excluded):
     if passes:
         return "pass"
     if str(row.get(caller + "_present")) == "0":
@@ -206,6 +209,8 @@ def _reasons(row, caller, result, passes):
     failures = list(result.get(caller + "_reasons", {}).get(_allele(row), ()))
     if str(row.get("callable")) == "0":
         failures.append("outside_callable_interval")
+    if excluded:
+        failures.append("excluded_region")
     return ",".join(failures) or "no_passing_trio_record"
 
 
@@ -214,8 +219,10 @@ def _decision_row(row, name, result, split):
     fields = ("run_id", "family_id", "child_id", "chrom", "pos_1based", "ref", "alt", "label")
     output = {field: row[field] for field in fields if field in row}
     output.update(profile=name, split=split, **decision)
+    mask_column = "original_excluded_region" if name == "baseline" else "excluded_region"
+    excluded = str(row.get(mask_column)) == "1"
     for caller in CALLERS:
-        output[caller + "_reason"] = _reasons(row, caller, result, decision[caller])
+        output[caller + "_reason"] = _reasons(row, caller, result, decision[caller], excluded)
     if decision["consensus"]:
         output["consensus_reason"] = "pass"
     elif all(decision[caller] for caller in CALLERS):
@@ -339,7 +346,7 @@ def _target_report(out, choices, profiles, tuning, validation, enough_labels, mi
 
 def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_families=(),
                      min_tp_retention=0.95, min_labels_per_class=5, full_pool=False, baselines=None, auto_search=False,
-                     fp_targets=(), fp_ceiling_only=False):
+                     fp_targets=(), fp_ceiling_only=False, comparison_baseline="baseline"):
     """Audit baseline parity before comparing profiles; never rank on held-out families.
 
     For a full-pool replay, also compare every archived allele's multiplicity.
@@ -440,7 +447,10 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
             if name != "baseline":
                 calls[unit][name] = read_calls(unit, name, full_pool and not auto_search)
     scores = {name: _score(tuning, calls, name) for name in profiles}
-    evaluable = [name for name, score in scores.items() if score["TP"] and score["FP"]]
+    # When comparing a new BED, the original run is an audit/reference, while
+    # every deployable candidate (including the unchanged numeric cutoffs) uses the BED.
+    evaluable = [name for name, score in scores.items() if score["TP"] and score["FP"]
+                 and (name != "baseline" or name == comparison_baseline)]
     eligible_profiles = [name for name in evaluable if scores[name]["TP_fraction"] >= min_tp_retention]
     tuning_baselines = {"baseline": profiles["baseline"]}
     if manifest:
@@ -448,7 +458,7 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
                             if not auto_search or _eligible(row)}
 
     def changes_from_baseline(name):
-        if name == "baseline":
+        if name == comparison_baseline:
             return 0
         return sum(_cutoff_changes(profiles[name], baseline) for baseline in tuning_baselines.values())
 
@@ -458,7 +468,8 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
         changes = changes_from_baseline(name)
         tp = -scores[name]["TP_retained"]
         fp = scores[name]["FP_retained"]
-        return (fp, tp, changes, name) if auto_search else (fp, changes, tp, name)
+        tie = (comparison_baseline != "baseline" and name != comparison_baseline, name)
+        return (fp, tp, changes, *tie) if auto_search else (fp, changes, tp, *tie)
 
     chosen = min(eligible_profiles, key=rank, default=None)
     target_choices = {}
@@ -468,11 +479,11 @@ def compare_profiles(rows, profiles, replays, archives, *, output_dir, heldout_f
                     if meets_fp_target(scores[name]["FP_retained"], scores[name]["FP"], target))
         target_choices[target] = min(feasible, key=lambda name: (
             -scores[name]["TP_retained"], scores[name]["FP_retained"],
-            changes_from_baseline(name), name != "baseline", name), default=None)
+            changes_from_baseline(name), name != comparison_baseline, name), default=None)
 
     # Freeze all choices before held-out replay, and replay a shared winner only once.
     validation_names = list(dict.fromkeys(
-        name for name in ("baseline", chosen, *target_choices.values()) if name is not None))
+        name for name in ("baseline", comparison_baseline, chosen, *target_choices.values()) if name is not None))
     validation_units = sorted({_family_run(row) for row in validation})
     for name in validation_names[1:]:
         if auto_search and full_pool:
