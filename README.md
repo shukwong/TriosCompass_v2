@@ -6,9 +6,16 @@
 
 A Snakemake workflow for DNM (de novo mutation) calling.
 
+## How to cite
+
+If you use TriosCompass in your research, please cite the following paper in any resulting publications.
+
+Zhu W, Yeager M, Dawson ET, Jain K, Hicks B, Dean M, Chanock SJ, Wong WSW (2026). TriosCompass: a snakemake workflow for integrated detection of SNVs, indels, STRs, and structural de novo variants in parent–child trios. *Bioinformatics*, 42(6), btag319. [doi:10.1093/bioinformatics/btag319](https://doi.org/10.1093/bioinformatics/btag319)
+
 ---
 
 - [Snakemake workflow: TriosCompass](#snakemake-workflow-trioscompass)
+  - [How to cite](#how-to-cite)
   - [Overview](#overview)
     - [I. Introduction](#i-introduction)
     - [II. Dependencies](#ii-dependencies)
