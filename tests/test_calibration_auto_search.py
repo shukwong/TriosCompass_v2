@@ -11,6 +11,56 @@ from test_calibration_manifest import CLI, TOOLS, call_external_tp, make_run, re
 
 @unittest.skipUnless(TOOLS, "requires bcftools, slivar, pysam, and PyYAML")
 class AutomaticSearchTests(unittest.TestCase):
+    def test_child_strand_search_replays_heldout_decisions(self):
+        import pysam
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ref.fa").write_text(">chr1\n" + "A" * 60 + "\n")
+            pysam.faidx(str(root / "ref.fa"))
+            manifest = ["run_id\tconfig"]
+            reviews = ["run_id\tfamily_id\tchild_id\tchrom\tpos_1based\tref\talt\tlabel"]
+            for family in ("training", "validation"):
+                folder = root / family
+                calls = [(5, 16, 16), (12, 16, 16), (17, 16, 16)]
+                cfg = make_run(folder, family, 0.25, calls, calls)
+                (folder / "config.yaml").write_text(json.dumps(cfg))
+                (folder / "callable.bed").write_text("chr1\t0\t60\n")
+                manifest.append(f"{family}\t{family}/config.yaml")
+                child = family + "_child"
+                for pos, label in ((5, "TP"), (12, "FP"), (17, "FP")):
+                    reviews.append(f"{family}\t{family}\t{child}\tchr1\t{pos}\tA\tG\t{label}")
+                gvcf = folder / "calls" / "gatkhc_pb" / f"{child}.gatk.g.vcf.gz"
+                gvcf.parent.mkdir()
+                header = pysam.VariantHeader()
+                header.contigs.add("chr1", length=60)
+                header.formats.add("SB", 4, "Integer", "Strand counts")
+                header.add_sample(child)
+                with pysam.VariantFile(str(gvcf), "wz", header=header) as out:
+                    for pos, counts in ((5, (8, 8, 8, 8)), (12, (8, 8, 0, 16))):
+                        rec = out.new_record(contig="chr1", start=pos - 1, stop=pos, alleles=("A", "G", "<NON_REF>"))
+                        rec.samples[child]["SB"] = counts
+                        out.write(rec)
+                pysam.tabix_index(str(gvcf), preset="vcf")
+            (root / "runs.tsv").write_text("\n".join(manifest) + "\n")
+            (root / "reviews.tsv").write_text("\n".join(reviews) + "\n")
+            outdir = root / "output"
+            result = subprocess.run([sys.executable, str(CLI), "--run-manifest", str(root / "runs.tsv"),
+                                     "--reviews", str(root / "reviews.tsv"), "--auto-search", "--child-strand-bias",
+                                     "--heldout-family", "validation", "--min-labels-per-class", "1",
+                                     "--outdir", str(outdir)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-4000:])
+            evidence = {r["pos_1based"]: r for r in read_tsv(outdir / "reviewed_evidence.tsv")}
+            self.assertEqual(evidence["12"]["hc_child_SB"], "8,8,0,16")
+            self.assertEqual(evidence["17"]["hc_child_SB"], ".")
+            selection = json.loads((outdir / "selection.json").read_text())
+            self.assertEqual(selection["status"], "validated_improvement")
+            heldout = {r["profile"]: r for r in read_tsv(outdir / "profile_summary.tsv")
+                       if r["split"] == "heldout" and r["variant_type"] == "all"}
+            self.assertEqual(heldout["baseline"]["FP_retained"], "2")
+            best = heldout[selection["recommended_profile"]]
+            self.assertEqual((best["TP_retained"], best["FP_retained"]), ("1", "0"))
+
     def test_only_tuning_trios_determine_candidates_and_winner(self):
         import yaml
 

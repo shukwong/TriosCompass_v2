@@ -7,7 +7,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workflow/scripts"))
-from calibration_profiles import compare_profiles, replay_family, resolve_profiles, _records
+from calibration_evidence import extract_family
+from calibration_profiles import compare_profiles, replay_family, resolve_profiles, _cutoff_changes, _records
 
 
 CALLER = dict(min_00_gq=20, min_01_gq=20, min_PL=20, min_dp=20, max_dp=100)
@@ -29,6 +30,16 @@ class ProfileTests(unittest.TestCase):
                 resolve_profiles(BASE, {"new": invalid})
         with self.assertRaises(ValueError):
             resolve_profiles(BASE, {"baseline": {}})
+
+    def test_child_strand_profile_overrides(self):
+        hc = {"child_strand_bias": {"min_alt_per_strand": 2, "max_sor": 6}}
+        profiles = resolve_profiles(BASE, {"gated": {"hc": hc}, "annotate": {"hc": {"child_strand_bias": {}}}})
+        self.assertEqual(_cutoff_changes(profiles["gated"], profiles["baseline"]), 2)
+        self.assertEqual(_cutoff_changes(profiles["annotate"], profiles["baseline"]), 0)
+        for change in ({"dv": hc}, {"hc": {"child_strand_bias": None}},
+                       {"hc": {"child_strand_bias": {"min_alt_per_strand": 0.5}}}):
+            with self.assertRaises(ValueError):
+                resolve_profiles(BASE, {"invalid": change})
 
     def compare(self, holdout=True, mismatch=False, min_class=1):
         profiles = resolve_profiles(BASE, {"more": {"AB": 0.30}, "other": {"AB": 0.32}})
@@ -147,6 +158,34 @@ class ProfileTests(unittest.TestCase):
         for pos, reason in ((2, "child_allele_balance"), (3, "father_alternate_fraction"),
                             (4, "child_depth"), (5, "child_genotype_quality")):
             self.assertIn(reason, result["dv_reasons"][("chr1", pos, "A", "G")])
+
+        # Only the child has strand counts and only chr1:1 has recoverable evidence.
+        # Its matching SOR equals the configured limit (VCF Float round trip).
+        ref = p / "ref.fa"
+        ref.write_text(">chr1\n" + "A" * 100 + "\n>chrX\n" + "A" * 100 + "\n")
+        Path(str(ref) + ".fai").write_text("chr1\t100\t6\t100\t101\nchrX\t100\t113\t100\t101\n")
+        gvcf = p / "C.g.vcf.gz"
+        child_header = header[:-1] + ['##FORMAT=<ID=SB,Number=4,Type=Integer,Description="Strand counts">',
+                                     header[-1].replace("D\tM\tC", "C")]
+        (p / "C.g.vcf").write_text("\n".join(child_header) +
+                                   "\nchr1\t1\t.\tA\tG,<NON_REF>\t50\tPASS\t.\tGT:SB\t0/1:5,5,5,5\n")
+        subprocess.run(["bcftools", "view", "-Oz", "-o", gvcf, p / "C.g.vcf"], check=True)
+        subprocess.run(["bcftools", "index", "-t", gvcf], check=True)
+        reviews = [dict(family_id="F", child_id="C", chrom=chrom, pos_1based=1, ref="A", alt="G", label="TP")
+                   for chrom in ("chr1", "chrX")]
+        evidence = extract_family(reviews, p / "family.ped", ref, source, source, source, p / "evidence",
+                                  child_gvcf=gvcf)
+        self.assertEqual(evidence[0]["hc_child_SB"], "5,5,5,5")
+        self.assertEqual(evidence[0]["hc_child_FS"], 0)
+        self.assertEqual(evidence[0]["hc_child_ALT_STRAND_MIN"], 5)
+        self.assertEqual(evidence[1]["hc_child_SOR"], ".")
+        profile = resolve_profiles(BASE, {"strand": {"hc": {"child_strand_bias": {
+            "max_sor": evidence[0]["hc_child_SOR"], "min_alt_per_strand": 5}}}})["strand"]
+        gated = replay_family(profile, dv_vcf=source, hc_vcf=source, ped=p/"family.ped", interval=p/"callable.bed",
+                              workdir=p/"gated", regions=p/"review.bed", child_gvcf=gvcf, child="C", reference=ref)
+        self.assertEqual([(k[0], k[1]) for k, _ in _records(gated["consensus"])], [("chr1", 1)])
+        self.assertIn("child_strand_bias", gated["hc_reasons"][("chrX", 1, "A", "G")])
+        self.assertEqual(len(list(_records(gated["dv"]))), 2)
 
         # A review list supplied by another caller can have no sites in either
         # pre-slivar input. The empty consensus still carries the merged samples.

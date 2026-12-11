@@ -4,12 +4,12 @@ import sys
 from pathlib import Path
 
 _cal_helpers = [workflow.source_path("../scripts/" + name) for name in (
-    "calibration_evidence.py", "calibration_manifest.py", "calibration_profiles.py", "calibration_search.py", "dnm_filter.py")]
+    "calibration_evidence.py", "calibration_manifest.py", "calibration_profiles.py", "calibration_search.py", "dnm_filter.py", "child_strand_bias.py")]
 sys.path.insert(0, os.path.dirname(_cal_helpers[0]))
 from calibration_evidence import read_review_rows
 from calibration_manifest import (apply_ref_dir, archive_files, family_inputs, read_manifest, read_ped_manifest,
-                                  read_trio_reviews, route_reviews)
-from calibration_profiles import normalize_fp_targets
+                                  read_trio_reviews, read_yaml, route_reviews)
+from calibration_profiles import normalize_fp_targets, resolve_profiles
 
 _cal = config["calibration"]
 _cal_dir = output_dir + "/calibration"
@@ -116,13 +116,25 @@ else:
     _cal_grouped = {None: _cal_rows}
     _cal_source_args = ["--settings-json", json.dumps(_cal_settings, allow_nan=False)]
 
+_cal_child_strand = _cal.get("child_strand_bias", False)
+if not isinstance(_cal_child_strand, bool):
+    raise ValueError("calibration.child_strand_bias must be true or false")
+if _cal_child_strand:
+    _cal_args.append("--child-strand-bias")
+_cal_overrides = read_yaml(_cal["profiles"]) if _cal.get("profiles") else {}
+_cal_use_strand = _cal_child_strand or any(
+    "child_strand_bias" in profile["hc"] for run_id in _cal_grouped
+    for profile in resolve_profiles(_cal_runs[run_id]["call_dnm"], _cal_overrides).values()
+)
+
 _cal_source_stats = []
 for _run_id, _rows in _cal_grouped.items():
     _run = _cal_runs[_run_id]
     _ref = _run["ref"]["sequence"]
     _cal_files.extend([_ref, _ref + ".fai", _run["call_dnm"]["interval"]])
     for _fam in sorted({row["family_id"] for row in _rows}):
-        _inputs = family_inputs(_run, _fam)
+        _child = next(row["child_id"] for row in _rows if row["family_id"] == _fam) if _cal_use_strand else None
+        _inputs = family_inputs(_run, _fam, child=_child)
         _cal_files.append(str(_inputs["ped"]))
         _vcfs = [p for p in archive_files(_inputs) if p != _inputs["ped"]]
         _missing = [p for p in _vcfs if not p.is_file()]

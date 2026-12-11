@@ -17,12 +17,12 @@ def read_yaml(path):
     return document
 
 
-def family_inputs(config, family):
+def family_inputs(config, family, child=None):
     if not family or family in (".", "..") or Path(family).name != family:
         raise ValueError(f"Invalid family identifier {family!r}")
     source = Path(config["output_dir"])
     ped = Path(config["ped_files"][family]) if "ped_files" in config else Path(config["ped_dir"]) / f"{family}.ped"
-    return {
+    files = {
         "ped": ped,
         "dv_vcf": source / "glnexus" / f"{family}.dv_combined.vcf.gz",
         "hc_vcf": source / "gatk_cgp" / f"{family}.cgp_norm.vcf.gz",
@@ -33,13 +33,22 @@ def family_inputs(config, family):
             "consensus": source / "GATK_DV" / f"D_and_G.{family}.dnm.vcf.gz",
         },
     }
+    if child is not None:
+        if not child or child in (".", "..") or Path(child).name != child:
+            raise ValueError(f"Invalid child identifier {child!r}")
+        files["child_gvcf"] = source / "gatkhc_pb" / f"{child}.gatk.g.vcf.gz"
+    return files
 
 
 def archive_files(files):
     """List all required sources, accepting TBI or CSI for normalized caller VCFs."""
     required = [files[key] for key in ("ped", "dv_vcf", "hc_vcf", "raw_hc_vcf")]
     required.extend(files["archive"].values())
-    for path in (files["dv_vcf"], files["hc_vcf"]):
+    indexed = [files["dv_vcf"], files["hc_vcf"]]
+    if "child_gvcf" in files:
+        required.append(files["child_gvcf"])
+        indexed.append(files["child_gvcf"])
+    for path in indexed:
         tbi, csi = (Path(str(path) + ext) for ext in (".tbi", ".csi"))
         required.append(csi if not tbi.is_file() and csi.is_file() else tbi)
     return required

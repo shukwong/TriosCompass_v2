@@ -104,6 +104,8 @@ qsub -terse -cwd -N tc_cal -j y -o "$work/logs" \
     --outdir "$out"
 ```
 
+To evaluate the child's strand counts, FS and SOR alongside the existing cutoffs, add `--child-strand-bias` to the calibration command. Each trio then also needs its indexed `output/gatkhc_pb/{child}.gatk.g.vcf.gz`. Compare held-out TP/FP retention with the original search on the same families. [Child-specific GATK strand settings](SMALL_VARIANT_CALIBRATION.md#child-specific-gatk-strand-bias)
+
 SGE prints a job ID. Use `qstat -u "$USER"` while it runs and `qacct -j JOB_ID` afterward if site accounting is available. The combined job log is in `$work/logs`. Retry in a new or empty output directory. To also audit genome-wide baseline decisions and measure candidate workload, add `--full-pool` and allow more time and temporary space under the output directory. [SGE job submission](https://gridengine.sourceforge.io/SGE/howto/basic_usage.html)
 
 ## 5. Read the result and apply validated cutoffs

@@ -311,7 +311,23 @@ def _add_metrics(row, caller, records, roles):
         row[prefix + "AF"] = int(second) / depth if depth else "."
 
 
-def extract_family(reviews, ped, reference, dv_vcf, hc_vcf, raw_hc_vcf, workdir, interval=None):
+def _child_strand_evidence(child_gvcf, child, reference, keys):
+    from child_strand_bias import ChildStrandSource, child_strand_metrics
+
+    results = {}
+    with ChildStrandSource(child_gvcf, child, reference=reference) as source:
+        for key in sorted(keys):
+            counts = source.lookup(*key)
+            metrics = child_strand_metrics(counts)
+            fs, sor, minimum = metrics if metrics is not None else (".", ".", ".")
+            results[key] = {
+                "hc_child_SB": ",".join(map(str, counts)) if counts is not None else ".",
+                "hc_child_FS": fs, "hc_child_SOR": sor, "hc_child_ALT_STRAND_MIN": minimum,
+            }
+    return results
+
+
+def extract_family(reviews, ped, reference, dv_vcf, hc_vcf, raw_hc_vcf, workdir, interval=None, child_gvcf=None):
     """Return one flat evidence dictionary for each review of a single family.
 
     *_present refers to the normalized pre-slivar inputs. For HC alleles missing
@@ -333,6 +349,7 @@ def extract_family(reviews, ped, reference, dv_vcf, hc_vcf, raw_hc_vcf, workdir,
               for path in (dv_vcf, hc_vcf))
     raw = _raw_hc_records(raw_hc_vcf, reference, keys.difference(hc), sample_ids, work)
     callable_keys = _callability(reference, keys, interval, work)
+    strand = _child_strand_evidence(child_gvcf, next(iter(trios)), reference, keys) if child_gvcf else {}
     output = []
     for review in reviews:
         key = allele_key(review)
@@ -351,5 +368,7 @@ def extract_family(reviews, ped, reference, dv_vcf, hc_vcf, raw_hc_vcf, workdir,
                    evidence_status="ambiguous" if "ambiguous" in status.values() else "resolved")
         _add_metrics(row, "dv", dv_records, roles)
         _add_metrics(row, "hc", hc_records or before, roles)
+        if strand:
+            row.update(strand[key])
         output.append(row)
     return output

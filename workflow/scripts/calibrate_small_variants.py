@@ -37,7 +37,7 @@ def configure_run(parser, *, allow_manifest=False):
 
 def run_config(args):
     config = read_yaml(args.config) if args.config else json.loads(args.settings_json)
-    apply_ref_dir(config, args.ref_dir)
+    apply_ref_dir(config, getattr(args, "ref_dir", None))
     return config, reference_build(config, args.reference_build)
 
 
@@ -126,6 +126,9 @@ def calibrate(args):
     if len({assembly_id(build) for build in builds.values()}) > 1:
         raise ValueError(f"Cannot pool different reference builds: {builds}")
     profiles_by_run = {run: resolve_profiles(configs[run]["call_dnm"], overrides) for run in by_run}
+    use_child_strand = args.child_strand_bias or any(
+        "child_strand_bias" in profile["hc"] for profiles in profiles_by_run.values() for profile in profiles.values()
+    )
     first_profiles = next(iter(profiles_by_run.values()))
     for name in overrides:
         for run, profiles in profiles_by_run.items():
@@ -145,7 +148,7 @@ def calibrate(args):
             families[row["family_id"]].append(row)
         ped_files = {}
         for family, reviews in families.items():
-            files = family_inputs(cfg, family)
+            files = family_inputs(cfg, family, child=reviews[0]["child_id"] if use_child_strand else None)
             ped_files[family] = str(files["ped"])
             missing = [str(path) for path in archive_files(files) if not path.is_file()]
             if missing:
@@ -180,6 +183,11 @@ def calibrate(args):
         metadata["runs"] = provenance
     else:
         metadata.update(provenance[None])
+    if use_child_strand:
+        metadata["child_strand_sources"] = [
+            {"run_id": run, "family_id": family, "child_gvcf": str(files["child_gvcf"])}
+            for run, family, _, files in units
+        ]
     if args.auto_search:
         metadata["search_file"] = "search.json"
     if fp_targets:
@@ -198,7 +206,7 @@ def calibrate(args):
             work.mkdir()
             evidence = extract_family(
                 reviews, files["ped"], reference, files["dv_vcf"], files["hc_vcf"],
-                files["raw_hc_vcf"], work, interval=interval,
+                files["raw_hc_vcf"], work, interval=interval, child_gvcf=files.get("child_gvcf"),
             )
             rows.extend(evidence)
             positions = sorted({(r["chrom"], int(r["pos_1based"])) for r in evidence})
@@ -207,7 +215,8 @@ def calibrate(args):
                 for chrom, pos in positions:
                     stream.write(f"{chrom}\t{pos - 1}\t{pos}\n")
             replay_inputs[unit] = dict(dv_vcf=files["dv_vcf"], hc_vcf=files["hc_vcf"], ped=files["ped"],
-                                       interval=interval, review_regions=regions)
+                                       interval=interval, review_regions=regions, child_gvcf=files.get("child_gvcf"),
+                                       child=reviews[0]["child_id"], reference=reference)
 
         profiles = dict(first_profiles)
         if args.auto_search:
@@ -216,6 +225,7 @@ def calibrate(args):
             candidates, details = learn_profiles(
                 tuning, {run: profiles_by_run[run]["baseline"] for run in tuning_runs},
                 min_tp_retention=args.min_tp_retention, fp_targets=fp_targets, fp_ceiling_only=args.fp_ceiling_only,
+                child_strand_bias=args.child_strand_bias,
             )
             profiles.update(candidates)
             search = dict(details, tuning_families=sorted(all_families - heldout), candidate_profiles=candidates)
@@ -260,6 +270,9 @@ def main():
                             help="Learn candidate cutoffs from tuning TP/FP reviews and validate on --heldout-family")
     parser.add_argument("--heldout-family", metavar="FAMILY_ID", nargs="+", action="extend", default=[],
                         help="One or more PED family IDs to reserve for validation. May be repeated.")
+    parser.add_argument("--child-strand-bias", action="store_true",
+                        help="Read strand counts from each child's indexed HC gVCF into reviewed evidence. "
+                             "With --auto-search, also evaluate child FS, SOR and ALT reads on each strand.")
     parser.add_argument("--min-tp-retention", type=float, default=0.95)
     parser.add_argument("--max-fp-retention", metavar="FRACTION", type=float, nargs="+", action="extend", default=[],
                         help="With --auto-search, select a profile per strict FP retention limit on tuning families "

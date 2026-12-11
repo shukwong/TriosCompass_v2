@@ -90,6 +90,15 @@ class WorkflowConfigurationTests(unittest.TestCase):
         for name in ("run_rufus", "telomerecat", "bam2bam", "igv_reports_dnsv", "calibrate_small_variants"):
             self.assertNotIn("rule " + name + ":", output)
 
+    def test_child_strand_rule_uses_ped_child_and_optional_cutoffs(self):
+        self.config["call_dnm"]["hc"] = {"child_strand_bias": {"max_sor": 2.5, "min_alt_per_strand": 1}}
+        _, output = self.dryrun(targets=("output/dnm_vcf/FAM1.dnm.vcf.gz",))
+        self.assertIn("rule gatk_dnm_strand_candidates:", output)
+        self.assertIn("--gvcf output/gatkhc_pb/kid.gatk.g.vcf.gz --child kid", output)
+        self.assertIn("INFO/CHILD_SOR", output)
+        self.assertIn("INFO/CHILD_ALT_STRAND_MIN", output)
+        self.assertIn("FORMAT/SB --pair-logic exact -a output/slivar/GATK_FAM1.dnm.vcf.gz", output)
+
     def test_calibrate_an_archived_run_without_scheduling_callers(self):
         archived = self.work / "archived"
         for name in ("glnexus/FAM1.dv_combined.vcf.gz", "gatk_cgp/FAM1.cgp_norm.vcf.gz",

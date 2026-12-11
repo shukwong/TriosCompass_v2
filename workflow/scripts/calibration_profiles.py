@@ -12,7 +12,7 @@ from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 
-from dnm_filter import dnm_expression, dnm_predicates
+from dnm_filter import child_strand_expression, dnm_expression, dnm_predicates
 
 
 CALLERS = ("dv", "hc")
@@ -46,10 +46,14 @@ def resolve_profiles(baseline, overrides):
             if not isinstance(partial, dict):
                 raise ValueError(f"{name}.{caller} must be a mapping")
             fields = dict(baseline[caller], **partial)
-            if set(fields) != set(CALLER_CUTOFFS):
+            numeric_keys = set(fields)
+            if caller == "hc" and "child_strand_bias" in fields:
+                child_strand_expression(fields)
+                numeric_keys.remove("child_strand_bias")
+            if numeric_keys != set(CALLER_CUTOFFS):
                 raise ValueError(f"Invalid cutoff keys for {name}.{caller}")
-            for field, value in fields.items():
-                if not _number(value) or value < 0:
+            for field in CALLER_CUTOFFS:
+                if not _number(fields[field]) or fields[field] < 0:
                     raise ValueError(f"Invalid numeric cutoff {name}.{caller}.{field}")
             if fields["min_dp"] >= fields["max_dp"]:
                 raise ValueError(f"{name}.{caller}.min_dp must be less than max_dp")
@@ -93,7 +97,8 @@ def _diagnostics(slivar, source, ped, predicates, path):
 
 
 def replay_family(profile, *, dv_vcf, hc_vcf, ped, interval, workdir, regions=None,
-                  review_regions=None, slivar=("slivar",), bcftools=("bcftools",)):
+                  review_regions=None, slivar=("slivar",), bcftools=("bcftools",),
+                  child_gvcf=None, child=None, reference=None):
     """Return indexed per-stage callsets plus diagnostic gates for the reviewed sites.
 
     regions restricts the actual replay to normalized allele positions. Omitting
@@ -104,6 +109,7 @@ def replay_family(profile, *, dv_vcf, hc_vcf, ped, interval, workdir, regions=No
     outputs = {}
     with tempfile.TemporaryDirectory(prefix="replay-", dir=workdir) as tmp:
         tmp = Path(tmp)
+        reviewed = review_regions if review_regions is not None else regions
         for caller, original in zip(CALLERS, (dv_vcf, hc_vcf)):
             source = original
             if regions is not None:
@@ -112,13 +118,22 @@ def replay_family(profile, *, dv_vcf, hc_vcf, ped, interval, workdir, regions=No
             raw = tmp / f"{caller}.slivar.vcf"
             _run(slivar, "expr", "--vcf", source, "--ped", ped, "--pass-only", "--out-vcf", raw,
                  "--trio", dnm_expression(profile, caller))
+            strand_filter = None
+            if caller == "hc" and "child_strand_bias" in profile["hc"]:
+                from child_strand_bias import annotate_vcf
+
+                if not child_gvcf or not child:
+                    raise ValueError("Child strand-bias replay requires the PED child and indexed child gVCF")
+                annotated = tmp / "hc.child_strand.vcf"
+                annotate_vcf(raw, annotated, child_gvcf, child, reference=reference)
+                raw = annotated
+                strand_filter = child_strand_expression(profile["hc"])
             compressed = tmp / f"{caller}.all_intervals.vcf.gz"
-            _run(bcftools, "view", "-Oz", "-o", compressed, raw)
+            _run(bcftools, "view", *(["-i", strand_filter] if strand_filter else []), "-Oz", "-o", compressed, raw)
             _run(bcftools, "index", "-t", compressed)
             result = tmp / f"{caller}.vcf.gz"
             _run(bcftools, "view", "-R", interval, "-Oz", "-o", result, compressed)
             _run(bcftools, "index", "-t", result)
-            reviewed = review_regions if review_regions is not None else regions
             reasons = {}
             if reviewed is not None:
                 diagnostic_input = source
@@ -127,6 +142,14 @@ def replay_family(profile, *, dv_vcf, hc_vcf, ped, interval, workdir, regions=No
                     _review_input(bcftools, original, reviewed, diagnostic_input)
                 reasons = _diagnostics(slivar, diagnostic_input, ped, dnm_predicates(profile, caller),
                                        tmp / f"{caller}.diagnostics.vcf")
+                if strand_filter:
+                    strand_failures = tmp / "hc.strand_failures.vcf"
+                    _run(bcftools, "view", "-T", reviewed, "--targets-overlap", "0", "-e", strand_filter,
+                         "-Ov", "-o", strand_failures, raw)
+                    for key, _ in _records(strand_failures):
+                        failures = reasons.setdefault(key, [])
+                        if "child_strand_bias" not in failures:
+                            failures.append("child_strand_bias")
             outputs[f"{caller}_reasons"] = reasons
         merged = tmp / "merged.bcf"
         inputs = [tmp / f"{caller}.vcf.gz" for caller in CALLERS]
@@ -235,7 +258,9 @@ def _cutoff_changes(profile, baseline):
     shared = sum(profile[key] != baseline[key] for key in ("AB", "max_err"))
     per_caller = sum(profile[caller][key] != baseline[caller][key]
                      for caller in CALLERS for key in CALLER_CUTOFFS)
-    return shared + per_caller
+    strand = profile["hc"].get("child_strand_bias", {})
+    original = baseline["hc"].get("child_strand_bias", {})
+    return shared + per_caller + sum(strand.get(key) != original.get(key) for key in strand.keys() | original.keys())
 
 
 def validate_score_options(min_tp_retention, min_labels_per_class):

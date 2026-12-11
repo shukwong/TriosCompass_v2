@@ -44,6 +44,23 @@ lower_hc_depth:
 
 `AB` is the shared minimum child heterozygote allele balance. `max_err` is the upper parental alternate fraction. Each caller also has `min_00_gq`, `min_01_gq`, `min_dp`, `max_dp`, and `min_PL`. Profile replay uses the production GQ-or-PL rule, strict allele-fraction bounds, sex-specific chrX handling, callable intervals and merge. Thresholds use AD-derived depth. For example, `max_err: 0.02` rejects one alternate read among 40 parental reads and accepts one among 80. The upstream HC site hard filter stays fixed during comparison. [Production logic](workflow/rules/call_dnm.smk)
 
+### Child-specific GATK strand bias
+
+Add `--child-strand-bias` to the calibration command to collect the child's strand evidence for reviewed alleles. With `--auto-search`, this also tests the three child cutoffs alongside the existing parental ALT fraction and genotype filters. The Snakemake equivalent is `calibration.child_strand_bias: true`. Each participating archive needs the PED child's indexed `gatkhc_pb/{child}.gatk.g.vcf.gz` and the matching reference. The reviewed evidence table adds `hc_child_SB`, `hc_child_FS`, `hc_child_SOR` and `hc_child_ALT_STRAND_MIN`. Compare TP and FP retention on the same held-out families with and without the new search axes.
+
+In production, add `child_strand_bias: {}` under the existing `call_dnm.hc` mapping to annotate candidates. This step uses the calibration Conda environment or the configured `containers.calibration` image in container-only mode. The HC de novo and merged VCFs carry the child's four `FORMAT/SB` counts (REF forward, REF reverse, ALT forward, ALT reverse) on the HC sample column. The INFO fields `CHILD_FS`, `CHILD_SOR` and `CHILD_ALT_STRAND_MIN` summarize those counts for the PED child. Trio-wide `INFO/FS` and `INFO/SOR` retain their original meanings. DV-only records have no HC strand annotation. [GATK strand count definition](https://gatk.broadinstitute.org/hc/en-us/articles/35967558527131-StrandBiasBySample)
+
+To test a cutoff independently, use a named calibration profile. The example requires at least one child ALT read in each orientation. It illustrates the syntax only.
+
+```yaml
+both_child_strands:
+  hc:
+    child_strand_bias:
+      min_alt_per_strand: 1
+```
+
+The same mapping under `call_dnm.hc` applies it in production. Use any combination of `min_alt_per_strand` (inclusive minimum), `max_fs` and `max_sor` (inclusive maxima). An enabled cutoff requires a measured value. With annotation alone, missing counts leave the candidate eligible. At an ambiguous multiallelic source, a four-count SB table can pool multiple ALTs, so allele-specific evidence is unavailable. A genuine inherited allele can have balanced strand support in the child. For suspected inheritance, inspect the mother's and father's ALT depths and fractions alongside these metrics.
+
 ### Sources and outputs
 
 | Archived family files under `output_dir` | Use |
@@ -252,7 +269,7 @@ For JIGV set `JIGV.enable: true` and `JIGV.review_sites_template: "review/{fam}/
 
 To include calibration in the main workflow, add the settings below to the dataset YAML, then request `calibrate_small_variants` or run `all`. The workflow reads the families named in the review files and writes `{output_dir}/calibration/`. For an existing run, request the named calibration target. It checks for completed archived inputs and keeps the original decisions out of the build graph. Set `source_dir` explicitly to require a complete archive. For a new workflow run, omitting `source_dir` allows Snakemake to build the prerequisite callsets. For pooled PED-based reviews, set `calibration.trio_reviews: trios.tsv` in the controlling workflow config. For canonical reviews grouped by run, use `calibration.run_manifest: runs.tsv`. Omit `source_dir` when using either pooled input. The named target reads the contributing families and pedigrees from the archived runs. `reviews`, `tp`, and `fp` each accept a path or a list of paths. The standalone CLI also works when only archived VCFs and PEDs are available.
 
-In container-only mode, set `containers.calibration` to an image containing Python, PyYAML, bcftools and slivar. For the GIAB 80× deployment, the archived slivar image passed a one-site Snakemake container-only check. The whole-genome audit used the original slivar 0.2.8 and merge tool bcftools 1.17.
+In container-only mode, set `containers.calibration` to an image containing Python, PyYAML, bcftools and slivar. Include pysam when using child strand annotations. For the GIAB 80× deployment, the archived slivar image passed a one-site Snakemake container-only check. The whole-genome audit used the original slivar 0.2.8 and merge tool bcftools 1.17.
 
 ```yaml
 calibration:

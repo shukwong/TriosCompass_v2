@@ -1,4 +1,35 @@
-"""Production slivar predicates for small de novo variants."""
+"""Production filter expressions for small de novo variants."""
+
+import math
+from decimal import Decimal, ROUND_FLOOR
+
+
+def child_strand_expression(hc_cutoffs):
+    """Build the optional bcftools gate evaluated after child-specific annotation."""
+    if "child_strand_bias" not in hc_cutoffs:
+        return None
+    settings = hc_cutoffs["child_strand_bias"]
+    fields = {"max_fs": ("CHILD_FS", "<="), "max_sor": ("CHILD_SOR", "<="),
+              "min_alt_per_strand": ("CHILD_ALT_STRAND_MIN", ">=")}
+    if not isinstance(settings, dict) or set(settings) - set(fields):
+        raise ValueError("hc.child_strand_bias must be a mapping with keys max_fs, max_sor, or min_alt_per_strand")
+    gates = []
+    for key, (tag, comparison) in fields.items():
+        if key not in settings:
+            continue
+        cutoff = settings[key]
+        if type(cutoff) not in (int, float) or cutoff < 0 or (isinstance(cutoff, float) and not math.isfinite(cutoff)):
+            raise ValueError(f"hc.child_strand_bias.{key} must be a finite nonnegative number")
+        if key == "min_alt_per_strand" and type(cutoff) is not int:
+            raise ValueError("hc.child_strand_bias.min_alt_per_strand must be a nonnegative integer")
+        if isinstance(cutoff, float):
+            # The saved GATK-style scores have three decimal places. Compare in
+            # that domain so VCF Float conversion preserves the cutoff boundary.
+            score_limit = Decimal(str(cutoff))
+            if score_limit.as_tuple().exponent < -3:
+                cutoff = score_limit.quantize(Decimal("0.001"), rounding=ROUND_FLOOR)
+        gates.append(f'(INFO/{tag}!="." && INFO/{tag}{comparison}{cutoff})')
+    return " && ".join(gates) or None
 
 
 def dnm_predicates(profile, caller):

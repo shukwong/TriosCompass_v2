@@ -123,10 +123,16 @@ def prepare(args):
     if len(children) != 1:
         raise ValueError(f"Expected one trio child for {args.family} in {files['ped']}")
     profile = resolve_profiles(config["call_dnm"], {"discovery": read_yaml(args.discovery_profile)})["discovery"]
+    strand_inputs = {}
+    if "child_strand_bias" in profile["hc"]:
+        child = children[0]
+        strand_inputs = dict(child=child, reference=config["ref"]["sequence"],
+                             child_gvcf=family_inputs(config, args.family, child=child)["child_gvcf"])
     lock = open_output(args.outdir)
     with tempfile.TemporaryDirectory(dir=args.outdir) as scratch:
         replay = replay_family(profile, dv_vcf=files["dv_vcf"], hc_vcf=files["hc_vcf"],
-                               ped=files["ped"], interval=config["call_dnm"]["interval"], workdir=Path(scratch))
+                               ped=files["ped"], interval=config["call_dnm"]["interval"], workdir=Path(scratch),
+                               **strand_inputs)
         current = {name: allele_keys(path) for name, path in files["archive"].items()}
         relaxed = {name: allele_keys(replay[name]) for name in ("dv", "hc")}
         chosen = sample_sites(current, relaxed, args.family, args.per_group, args.seed)

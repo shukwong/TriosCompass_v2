@@ -25,6 +25,19 @@ def review(label, run="east", child_ad="16,16", chrom="chr1"):
 
 
 class SearchTests(unittest.TestCase):
+    def test_strand_axes_are_optional_and_use_inclusive_boundaries(self):
+        for cutoff, column, tp_value, fp_value in (
+            ("max_fs", "hc_child_FS", 0.5, 2.5), ("max_sor", "hc_child_SOR", 0.68, 2.6),
+            ("min_alt_per_strand", "hc_child_ALT_STRAND_MIN", 1, 0),
+        ):
+            with self.subTest(cutoff=cutoff):
+                rows = [dict(review("TP"), **{column: tp_value}), dict(review("FP"), **{column: fp_value}),
+                        dict(review("FP"), **{column: "."})]
+                default, _ = learn_profiles(rows, {"east": BASE})
+                self.assertTrue(all("child_strand_bias" not in p["hc"] for p in default.values()))
+                profiles, _ = learn_profiles(rows, {"east": BASE}, child_strand_bias=True)
+                self.assertEqual(profiles["auto_01"]["hc"]["child_strand_bias"], {cutoff: tp_value})
+
     def test_target_sweep_preserves_standard_names_and_reserves_strict_tradeoffs(self):
         base = copy.deepcopy(BASE)
         base["AB"] = 0

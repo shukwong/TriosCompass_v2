@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 import pysam
 
+from child_strand_bias import equivalent, search_end
 from calibration_evidence import _bcftools, allele_key
 from calibration_gvcf_summary import print_summary
 from inspect_heldout_fps import GVCFS, KEY, filename, review_key, rows
@@ -50,28 +51,6 @@ def kept_reviews(results, profile):
     return groups
 
 
-def search_end(fasta, allele):
-    """Rightmost span to inspect for an equivalent representation of a left-normalized allele."""
-    chrom, pos, ref, alt = allele
-    end = pos + len(ref) - 1
-    if fasta.fetch(chrom, pos - 1, end).upper() != ref:
-        raise ValueError(f"Reference mismatch for {chrom}:{pos} {ref}>{alt} in {fasta.filename!r}")
-    if len(ref) == len(alt):
-        return end
-    # Shifting one base preserves the edited sequence iff REF and ALT have the same first base.
-    # Their new last base is the next reference base. There is no fixed repeat-length cutoff.
-    while ref[0] == alt[0]:
-        following = fasta.fetch(chrom, end, end + 4096).upper()
-        if not following:
-            break
-        for base in following:
-            if ref[0] != alt[0]:
-                break
-            ref, alt = ref[1:] + base, alt[1:] + base
-            end += 1
-    return end
-
-
 def write_regions(path, alleles, fasta):
     intervals = defaultdict(list)
     limits = {a: search_end(fasta, a) for a in alleles}
@@ -109,20 +88,6 @@ def original_records(archive, caller, sample, bed):
         chrom, pos, end, *values = line.split("\t")
         records.append(Record(chrom, int(pos), int(end), *values))
     return source, records
-
-
-def equivalent(fasta, allele, rec, source_alt):
-    """Compare the two edited sequences across the union of their reference spans."""
-    chrom, pos, ref, alt = allele
-    if not re.fullmatch("[ACGTN]+", source_alt) or len(alt) - len(ref) != len(source_alt) - len(rec.ref):
-        return False
-    lo, hi = min(pos, rec.pos), max(pos + len(ref), rec.pos + len(rec.ref))
-    sequence = fasta.fetch(chrom, lo - 1, hi - 1).upper()
-    if sequence[rec.pos - lo:rec.pos - lo + len(rec.ref)] != rec.ref.upper():
-        raise ValueError(f"Source REF disagrees with FASTA at {chrom}:{rec.pos} ({rec.ref})")
-    reviewed = sequence[:pos - lo] + alt + sequence[pos - lo + len(ref):]
-    original = sequence[:rec.pos - lo] + source_alt + sequence[rec.pos - lo + len(rec.ref):]
-    return original == reviewed
 
 
 def genotype_class(gt, alts, matching):
