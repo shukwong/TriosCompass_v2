@@ -3,6 +3,25 @@ import sys
 sys.path.insert(0, os.path.dirname(workflow.source_path("../scripts/dnm_filter.py")))
 from dnm_filter import child_strand_expression, dnm_expression
 
+_repeat_helper = workflow.source_path("../scripts/repeat_bed.py")
+sys.path.insert(0, os.path.dirname(_repeat_helper))
+from repeat_bed import optional_repeat_bed
+
+_repeat_source = optional_repeat_bed(config["call_dnm"].get("exclude_regions_bed"))
+_repeat_bed = []
+if _repeat_source is not None:
+    rule prepare_dnm_repeat_bed:
+        input:
+            source=str(_repeat_source),
+            helper=_repeat_helper
+        output:
+            bed=output_dir + "/slivar/intervals/exclude_regions.bed"
+        conda: "../envs/calibration.yaml"
+        container: tc_container("calibration")
+        shell: "python {input.helper:q} {input.source:q} {output.bed:q}"
+
+    _repeat_bed = [rules.prepare_dnm_repeat_bed.output.bed]
+
 _slivar_dnm = """
     slivar expr --vcf {input.vcf:q} --ped {input.ped:q} --pass-only \\
         --out-vcf {output.vcf:q} --trio {params.expression:q}
@@ -10,7 +29,12 @@ _slivar_dnm = """
 _compress_dnm = """
     bgzip -c {output.vcf:q} > {output.tmp:q}
     tabix -f {output.tmp:q}
-    bcftools view -R {input.interval:q} {output.tmp:q} -Oz -o {output.gz:q}
+    repeat_bed=({input.repeat_bed:q})
+    repeat_targets=()
+    if [[ -s "${{repeat_bed[0]:-}}" ]]; then
+        repeat_targets=(--targets-overlap 0 -T "^${{repeat_bed[0]}}")
+    fi
+    bcftools view -R {input.interval:q} "${{repeat_targets[@]}}" {output.tmp:q} -Oz -o {output.gz:q}
     tabix -f {output.gz:q}
 """
 _strand_enabled = "child_strand_bias" in config["call_dnm"]["hc"]
@@ -21,7 +45,8 @@ rule call_dnm_dv:
     input: 
         vcf = output_dir +"/glnexus/{fam}.dv_combined.vcf.gz",
         ped = config["ped_dir"]+"/{fam}.ped",
-        interval= config["call_dnm"]["interval"]
+        interval= config["call_dnm"]["interval"],
+        repeat_bed=_repeat_bed
     output:
         vcf= output_dir +"/slivar/DV_{fam}.dnm.vcf",
         tmp = temp(output_dir +"/slivar/DV_{fam}.tmp.vcf.gz"),
@@ -56,6 +81,7 @@ if _strand_enabled:
             ref=genome,
             fai=genome_fai,
             interval=config["call_dnm"]["interval"],
+            repeat_bed=_repeat_bed,
             helper=workflow.source_path("../scripts/child_strand_bias.py")
         output:
             vcf=output_dir + "/slivar/GATK_{fam}.dnm.vcf",
@@ -80,7 +106,8 @@ else:
         input:
             vcf=output_dir+"/gatk_cgp/{fam}.cgp_norm.vcf.gz",
             ped = config["ped_dir"]+"/{fam}.ped",
-            interval= config["call_dnm"]["interval"]
+            interval= config["call_dnm"]["interval"],
+            repeat_bed=_repeat_bed
         output:
            vcf= output_dir +"/slivar/GATK_{fam}.dnm.vcf",
            tmp = temp(output_dir +"/slivar/GATK_{fam}.tmp.vcf.gz"),

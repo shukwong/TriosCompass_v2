@@ -8,6 +8,9 @@ import tempfile
 from collections import defaultdict
 from itertools import chain
 from pathlib import Path
+from typing import NamedTuple, Optional
+
+from repeat_bed import prepare_repeat_bed, repeat_target_args
 
 
 ALLELE_COLUMNS = ("chrom", "pos_1based", "ref", "alt")
@@ -56,6 +59,45 @@ def _sites_vcf(path, records, contigs):
         out.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
         for (chrom, pos, ref, alt), ident in records:
             out.write(f"{chrom}\t{pos}\t{ident}\t{ref}\t{alt}\t.\tPASS\t.\n")
+
+
+def write_positions_bed(path, positions):
+    with path.open("w") as stream:
+        for chrom, pos in sorted(positions):
+            stream.write(f"{chrom}\t{pos - 1}\t{pos}\n")
+
+
+class CalibrationMask(NamedTuple):
+    full_bed: Optional[Path]
+    review_bed: Optional[Path]
+    reviewed_positions: set
+
+
+def prepare_calibration_masks(sources, positions, directory):
+    """Intersect each distinct full BED with the pooled review anchors once."""
+    sources = sorted(set(sources) - {None})
+    masks = {None: CalibrationMask(None, None, set())}
+    if not sources:
+        return masks
+
+    sites = directory / "review-anchors.vcf"
+    positions = sorted(set(positions))
+    contigs = {chrom: pos for chrom, pos in positions}  # maximum reviewed position per contig
+    _sites_vcf(sites, (((chrom, pos, "N", "A"), ".") for chrom, pos in positions), contigs)
+    for i, source in enumerate(sources):
+        full = directory / f"mask-{i}.bed"
+        prepare_repeat_bed(source, full)
+        target = repeat_target_args(full, exclude=False)
+        hits = set()
+        if target:
+            output = _bcftools("query", *target, "-f", "%CHROM\t%POS\n", sites)
+            for line in output.splitlines():
+                chrom, pos = line.split("\t")
+                hits.add((chrom, int(pos)))
+        regional = directory / f"mask-{i}-reviewed.bed"
+        write_positions_bed(regional, hits)
+        masks[source] = CalibrationMask(full, regional, hits)
+    return masks
 
 
 def _review_records(source):

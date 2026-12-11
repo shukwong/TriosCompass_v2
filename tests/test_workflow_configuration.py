@@ -124,9 +124,19 @@ class WorkflowConfigurationTests(unittest.TestCase):
         # must not be re-created as part of the calibration audit.
         self.config["output_dir"] = str(archived)
         del self.config["calibration"]["source_dir"]
+        original_bed = self.work / "original repeats.bed"
+        proposed_bed = self.work / "new repeats.bed"
+        for bed in (original_bed, proposed_bed):
+            bed.write_text("chr1\t0\t20\n")
+        self.config["call_dnm"]["exclude_regions_bed"] = original_bed.name
+        self.config["calibration"]["exclude_regions_bed"] = proposed_bed.name
         _, output = self.dryrun(targets=("calibrate_small_variants",), extra_args=("--forcerun", "call_dnm_dv", "--"))
         self.assertIn("rule calibrate_small_variants:", output)
         self.assertNotIn("rule call_dnm_dv:", output)
+        inputs = next(line for line in output.splitlines() if line.lstrip().startswith("input:"))
+        for bed in (original_bed, proposed_bed):
+            self.assertIn(bed.name, inputs)
+        self.assertIn("--exclude-regions-bed 'new repeats.bed'", output)
 
     def test_manifest_uses_each_archive_and_pedigree(self):
         # FAM2 exists only in the second archived run, outside the controller PED directory.
@@ -148,9 +158,11 @@ class WorkflowConfigurationTests(unittest.TestCase):
                 path.touch()
                 if name.startswith(("glnexus/", "gatk_cgp/")):
                     Path(str(path) + ".tbi").touch()
+            repeats = workdir / "original.bed"
+            repeats.write_text("chr1\t50\t60\n")
             (workdir / "dataset.yaml").write_text(self.yaml.safe_dump({
                 "output_dir": "out", "ped_dir": "peds", "ref": {"build": "toy", "sequence": str(self.ref)},
-                "call_dnm": dict(cutoffs, interval=str(self.interval)),
+                "call_dnm": dict(cutoffs, interval=str(self.interval), exclude_regions_bed=repeats.name),
             }))
             review = workdir / "sites.tsv"
             review.write_text("family_id\tchild_id\tchrom\tpos_1based\tref\talt\tlabel\n"
@@ -167,6 +179,9 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.assertIn("--heldout-family FAM2", output)
         self.assertIn("--max-fp-retention 0.4 0.3", output)
         self.assertIn("--fp-ceiling-only", output)
+        inputs = next(line for line in output.splitlines() if line.lstrip().startswith("input:"))
+        for run_id in ("first", "second"):
+            self.assertIn(str(runs / run_id / "original.bed"), inputs)
         self.assertNotIn("--profiles", output)
         self.assertIn(str(runs / "second" / "out" / "glnexus" / "FAM2.dv_combined.vcf.gz"), output)
         self.assertIn(str(runs / "first" / "dataset.yaml"), output)
@@ -175,6 +190,17 @@ class WorkflowConfigurationTests(unittest.TestCase):
         # A rerun must not let Snakemake replace a directory containing the reviews.
         nested = self.work / "output/calibration/sites.tsv"
         nested.parent.mkdir(parents=True)
+        # A run without reviews may still own a BED inside the output directory.
+        dataset = runs / "second" / "dataset.yaml"
+        original = dataset.read_text()
+        cfg = self.yaml.safe_load(original)
+        cfg["call_dnm"]["exclude_regions_bed"] = str(nested.parent / "archive.bed")
+        dataset.write_text(self.yaml.safe_dump(cfg))
+        self.config["calibration"]["reviews"] = [reviews[0]]
+        _, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)
+        self.assertIn("archive.bed is inside the calibration output directory", output)
+        dataset.write_text(original)
+
         nested.write_text(Path(reviews[0]).read_text())
         self.config["calibration"]["reviews"] = [str(nested), reviews[1]]
         result, output = self.dryrun(targets=("calibrate_small_variants",), expect_success=False)

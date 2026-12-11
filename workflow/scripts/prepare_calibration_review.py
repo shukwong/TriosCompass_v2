@@ -12,6 +12,7 @@ import pysam
 
 from calibrate_small_variants import configure_run, family_inputs, open_output, read_yaml, run_config
 from calibration_profiles import replay_family, resolve_profiles
+from repeat_bed import optional_repeat_bed, prepare_repeat_bed
 
 
 def allele_keys(path):
@@ -130,9 +131,14 @@ def prepare(args):
                              child_gvcf=family_inputs(config, args.family, child=child)["child_gvcf"])
     lock = open_output(args.outdir)
     with tempfile.TemporaryDirectory(dir=args.outdir) as scratch:
+        source_bed = optional_repeat_bed(config["call_dnm"].get("exclude_regions_bed"))
+        prepared_bed = None
+        if source_bed is not None:
+            prepared_bed = Path(scratch) / "excluded.bed"
+            prepare_repeat_bed(source_bed, prepared_bed)
         replay = replay_family(profile, dv_vcf=files["dv_vcf"], hc_vcf=files["hc_vcf"],
                                ped=files["ped"], interval=config["call_dnm"]["interval"], workdir=Path(scratch),
-                               **strand_inputs)
+                               exclude_regions_bed=prepared_bed, **strand_inputs)
         current = {name: allele_keys(path) for name, path in files["archive"].items()}
         relaxed = {name: allele_keys(replay[name]) for name in ("dv", "hc")}
         chosen = sample_sites(current, relaxed, args.family, args.per_group, args.seed)

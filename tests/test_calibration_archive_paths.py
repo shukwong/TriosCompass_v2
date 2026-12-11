@@ -53,6 +53,15 @@ class ArchivePathTests(unittest.TestCase):
         self.assertEqual(read_manifest(self.manifest)["A"]["output_dir"],
                          str(self.root / "analysis/original"))
 
+    def test_original_repeat_bed_uses_each_workdir_with_shared_reference(self):
+        config = json.loads(self.cfg.read_text())
+        config["call_dnm"]["exclude_regions_bed"] = "tracks/repeats.bed"
+        self.cfg.write_text(json.dumps(config))
+        self.write_manifest([["A", self.cfg.name, "analysis", ""]])
+        run = read_manifest(self.manifest, ref_dir=self.root / "shared-ref")["A"]
+        self.assertEqual(run["call_dnm"]["exclude_regions_bed"], str(self.root / "analysis/tracks/repeats.bed"))
+        self.assertEqual(run["call_dnm"]["interval"], str(self.root / "shared-ref/regions.bed"))
+
     def test_duplicate_effective_archive_is_rejected(self):
         self.write_manifest([
             ["A", self.cfg.name, "analysisA", ""],
