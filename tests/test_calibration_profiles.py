@@ -31,6 +31,10 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve_profiles(BASE, {"baseline": {}})
 
+    def test_incomplete_original_run_settings_name_missing_cutoffs(self):
+        with self.assertRaisesRegex(ValueError, "complete call_dnm settings.*AB, dv, hc, max_err"):
+            resolve_profiles({"interval": "callable.bed"}, {})
+
     def test_child_strand_profile_overrides(self):
         hc = {"child_strand_bias": {"min_alt_per_strand": 2, "max_sor": 6}}
         profiles = resolve_profiles(BASE, {"gated": {"hc": hc}, "annotate": {"hc": {"child_strand_bias": {}}}})

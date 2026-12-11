@@ -133,6 +133,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
         runs = self.work / "run manifests"
         runs.mkdir()
         reviews = []
+        cutoffs = self.yaml.safe_load((REPO / "config/config.yaml").read_text())["call_dnm"]
         for run_id, family in (("first", "FAM1"), ("second", "FAM2")):
             workdir = runs / run_id
             workdir.mkdir()
@@ -149,7 +150,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
                     Path(str(path) + ".tbi").touch()
             (workdir / "dataset.yaml").write_text(self.yaml.safe_dump({
                 "output_dir": "out", "ped_dir": "peds", "ref": {"build": "toy", "sequence": str(self.ref)},
-                "call_dnm": {"interval": str(self.interval)},
+                "call_dnm": dict(cutoffs, interval=str(self.interval)),
             }))
             review = workdir / "sites.tsv"
             review.write_text("family_id\tchild_id\tchrom\tpos_1based\tref\talt\tlabel\n"
@@ -208,7 +209,6 @@ class WorkflowConfigurationTests(unittest.TestCase):
         # PEDs. The run configs need no ped_dir, and the PED names need no pattern.
         del self.config["calibration"]["run_manifest"]
         rows = ["ped\treview_tsv\tconfig\n"]
-        baseline = self.yaml.safe_load((REPO / "config/config.yaml").read_text())["call_dnm"]
         for run_id, family in (("first", "FAM1"), ("second", "FAM2")):
             workdir = runs / run_id
             ped = workdir / "reviewed trio.ped"
@@ -216,7 +216,6 @@ class WorkflowConfigurationTests(unittest.TestCase):
             dataset = workdir / "dataset.yaml"
             cfg = self.yaml.safe_load(dataset.read_text())
             del cfg["ped_dir"]
-            cfg["call_dnm"] = dict(baseline, interval=str(self.interval))
             dataset.write_text(self.yaml.safe_dump(cfg))
             rows.append(f"{run_id}/reviewed trio.ped\t{run_id}/IGV review.tsv\t{run_id}/dataset.yaml\n")
         mapping.write_text("".join(rows))

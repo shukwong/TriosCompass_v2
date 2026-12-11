@@ -27,6 +27,11 @@ def _number(value):
 def resolve_profiles(baseline, overrides):
     """Validate partial overrides and produce complete, executable cutoff dictionaries."""
     allowed = {"AB", "max_err", *CALLERS}
+    if not isinstance(baseline, dict):
+        raise ValueError("The original run's call_dnm settings must be a mapping")
+    missing = sorted(allowed - baseline.keys())
+    if missing:
+        raise ValueError("Provide the original run's complete call_dnm settings. Missing: " + ", ".join(missing))
     if set(baseline) - allowed - {"interval"}:
         raise ValueError("Unsupported baseline call_dnm keys")
     profiles = {}
