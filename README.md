@@ -790,7 +790,7 @@ By default, after alignment the workflow samples 32 evenly spaced 1 kb windows p
 
 Run the Snakemake target `parental_sex_gate` to generate QC and enforce the checks without running variant callers. [Configuration, outputs and QC targets](config/README.md#chromosome-coverage-and-parental-sex-checks)
 
-The GIAB 80× example uses the original full-trio alignments. Its coverage table contains pooled median and mode for chromosomes 1–22, X, Y and MT in HG002, HG003 and HG004. Open the HTML in a browser to switch statistics or set a minimum depth. The TSV includes both values side by side. [Interactive coverage table](data/giab80x_chromosome_qc/coverage.html) · [Chromosome depths (TSV)](data/giab80x_chromosome_qc/chromosomes.tsv) · [Median table (SVG)](data/giab80x_chromosome_qc/coverage_heatmap.svg) · [Sex check summary](data/giab80x_chromosome_qc/trio_qc.tsv)
+The GIAB 80× example uses every A/C/G/T reference position on chromosomes 1–22, X, Y and MT in the original HG002, HG003 and HG004 alignments. The median and mode include eligible bases at 0×. Each cell shows the percentage of eligible bases that are uncovered. Open the HTML to switch between median and mode or set a minimum depth. The TSV lists median, mode and percent uncovered together. [Interactive coverage table](data/giab80x_chromosome_qc/coverage.html) · [Chromosome depths (TSV)](data/giab80x_chromosome_qc/chromosomes.tsv) · [Median table (SVG)](data/giab80x_chromosome_qc/coverage_heatmap.svg) · [Sex check summary](data/giab80x_chromosome_qc/trio_qc.tsv)
 
 #### MultiQC report
 The MultiQC report is a colletion of QC metrics of NGS data.

@@ -1,110 +1,111 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="766" height="798" viewBox="0 0 766 798" role="img" aria-label="Chromosome coverage table">
+<svg xmlns="http://www.w3.org/2000/svg" width="766" height="1129" viewBox="0 0 766 1129" role="img" aria-label="Chromosome coverage table">
 <title>Median chromosome depth (×)</title>
 <rect width="100%" height="100%" fill="white"/>
 <g font-family="sans-serif" font-size="13" fill="#142536">
 <text x="12" y="29" font-size="21" font-weight="bold">Median chromosome depth (×)</text>
-<text x="12" y="72" font-weight="bold">Chromosome</text>
-<text x="209.0" y="72" text-anchor="middle" font-weight="bold">HG002_NA24385_son</text>
-<text x="418.0" y="72" text-anchor="middle" font-weight="bold">HG003_NA24149_father</text>
-<text x="642.0" y="72" text-anchor="middle" font-weight="bold">HG004_NA24143_mother</text>
-<text x="12" y="103" font-weight="bold">1</text>
-<g><title>32,000 measured bases · 92.6% covered</title><rect x="112" y="84" width="193" height="27" fill="#83bec5"/><text x="209.0" y="103" text-anchor="middle">82</text></g>
-<g><title>32,000 measured bases · 92.5% covered</title><rect x="306" y="84" width="223" height="27" fill="#84bfc5"/><text x="418.0" y="103" text-anchor="middle">81</text></g>
-<g><title>32,000 measured bases · 92.5% covered</title><rect x="530" y="84" width="223" height="27" fill="#83bec5"/><text x="642.0" y="103" text-anchor="middle">82</text></g>
-<text x="12" y="131" font-weight="bold">2</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="112" width="193" height="27" fill="#7fbcc3"/><text x="209.0" y="131" text-anchor="middle">85</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="112" width="223" height="27" fill="#7fbcc3"/><text x="418.0" y="131" text-anchor="middle">85</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="530" y="112" width="223" height="27" fill="#7dbbc2"/><text x="642.0" y="131" text-anchor="middle">86</text></g>
-<text x="12" y="159" font-weight="bold">3</text>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="112" y="140" width="193" height="27" fill="#79b9c0"/><text x="209.0" y="159" text-anchor="middle">89</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="306" y="140" width="223" height="27" fill="#79b9c0"/><text x="418.0" y="159" text-anchor="middle">89</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="530" y="140" width="223" height="27" fill="#76b8bf"/><text x="642.0" y="159" text-anchor="middle">91</text></g>
-<text x="12" y="187" font-weight="bold">4</text>
-<g><title>32,000 measured bases · 99.3% covered</title><rect x="112" y="168" width="193" height="27" fill="#78b8c0"/><text x="209.0" y="187" text-anchor="middle">90</text></g>
-<g><title>32,000 measured bases · 97.9% covered</title><rect x="306" y="168" width="223" height="27" fill="#76b8bf"/><text x="418.0" y="187" text-anchor="middle">91</text></g>
-<g><title>32,000 measured bases · 99.4% covered</title><rect x="530" y="168" width="223" height="27" fill="#7abac1"/><text x="642.0" y="187" text-anchor="middle">88</text></g>
-<text x="12" y="215" font-weight="bold">5</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="196" width="193" height="27" fill="#80bcc3"/><text x="209.0" y="215" text-anchor="middle">84</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="196" width="223" height="27" fill="#7fbcc3"/><text x="418.0" y="215" text-anchor="middle">85</text></g>
-<g><title>32,000 measured bases · 96.8% covered</title><rect x="530" y="196" width="223" height="27" fill="#80bcc3"/><text x="642.0" y="215" text-anchor="middle">84</text></g>
-<text x="12" y="243" font-weight="bold">6</text>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="112" y="224" width="193" height="27" fill="#76b8bf"/><text x="209.0" y="243" text-anchor="middle">91</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="306" y="224" width="223" height="27" fill="#78b8c0"/><text x="418.0" y="243" text-anchor="middle">90</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="530" y="224" width="223" height="27" fill="#79b9c0"/><text x="642.0" y="243" text-anchor="middle">89</text></g>
-<text x="12" y="271" font-weight="bold">7</text>
-<g><title>32,000 measured bases · 99.9% covered</title><rect x="112" y="252" width="193" height="27" fill="#7abac1"/><text x="209.0" y="271" text-anchor="middle">88</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="306" y="252" width="223" height="27" fill="#79b9c0"/><text x="418.0" y="271" text-anchor="middle">89</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="530" y="252" width="223" height="27" fill="#7cbac1"/><text x="642.0" y="271" text-anchor="middle">87</text></g>
-<text x="12" y="299" font-weight="bold">8</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="280" width="193" height="27" fill="#81bdc4"/><text x="209.0" y="299" text-anchor="middle">83</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="280" width="223" height="27" fill="#81bdc4"/><text x="418.0" y="299" text-anchor="middle">83</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="530" y="280" width="223" height="27" fill="#81bdc4"/><text x="642.0" y="299" text-anchor="middle">83</text></g>
-<text x="12" y="327" font-weight="bold">9</text>
-<g><title>32,000 measured bases · 86.8% covered</title><rect x="112" y="308" width="193" height="27" fill="#8bc2c9"/><text x="209.0" y="327" text-anchor="middle">76</text></g>
-<g><title>32,000 measured bases · 86.6% covered</title><rect x="306" y="308" width="223" height="27" fill="#8bc2c9"/><text x="418.0" y="327" text-anchor="middle">76</text></g>
-<g><title>32,000 measured bases · 86.7% covered</title><rect x="530" y="308" width="223" height="27" fill="#8cc3c9"/><text x="642.0" y="327" text-anchor="middle">75</text></g>
-<text x="12" y="355" font-weight="bold">10</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="336" width="193" height="27" fill="#7dbbc2"/><text x="209.0" y="355" text-anchor="middle">86</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="336" width="223" height="27" fill="#7dbbc2"/><text x="418.0" y="355" text-anchor="middle">86</text></g>
-<g><title>32,000 measured bases · 96.7% covered</title><rect x="530" y="336" width="223" height="27" fill="#80bcc3"/><text x="642.0" y="355" text-anchor="middle">84</text></g>
-<text x="12" y="383" font-weight="bold">11</text>
-<g><title>32,000 measured bases · 96.7% covered</title><rect x="112" y="364" width="193" height="27" fill="#7dbbc2"/><text x="209.0" y="383" text-anchor="middle">86</text></g>
-<g><title>32,000 measured bases · 97.3% covered</title><rect x="306" y="364" width="223" height="27" fill="#7dbbc2"/><text x="418.0" y="383" text-anchor="middle">86</text></g>
-<g><title>32,000 measured bases · 97.6% covered</title><rect x="530" y="364" width="223" height="27" fill="#7fbcc3"/><text x="642.0" y="383" text-anchor="middle">85</text></g>
-<text x="12" y="411" font-weight="bold">12</text>
-<g><title>32,000 measured bases · 98.5% covered</title><rect x="112" y="392" width="193" height="27" fill="#81bdc4"/><text x="209.0" y="411" text-anchor="middle">83</text></g>
-<g><title>32,000 measured bases · 99.2% covered</title><rect x="306" y="392" width="223" height="27" fill="#83bec5"/><text x="418.0" y="411" text-anchor="middle">82</text></g>
-<g><title>32,000 measured bases · 99.6% covered</title><rect x="530" y="392" width="223" height="27" fill="#88c1c7"/><text x="642.0" y="411" text-anchor="middle">78</text></g>
-<text x="12" y="439" font-weight="bold">13</text>
-<g><title>32,000 measured bases · 87.3% covered</title><rect x="112" y="420" width="193" height="27" fill="#80bcc3"/><text x="209.0" y="439" text-anchor="middle">84</text></g>
-<g><title>32,000 measured bases · 87.5% covered</title><rect x="306" y="420" width="223" height="27" fill="#80bcc3"/><text x="418.0" y="439" text-anchor="middle">84</text></g>
-<g><title>32,000 measured bases · 87.4% covered</title><rect x="530" y="420" width="223" height="27" fill="#81bdc4"/><text x="642.0" y="439" text-anchor="middle">83</text></g>
-<text x="12" y="467" font-weight="bold">14</text>
-<g><title>32,000 measured bases · 84.4% covered</title><rect x="112" y="448" width="193" height="27" fill="#83bec5"/><text x="209.0" y="467" text-anchor="middle">82</text></g>
-<g><title>32,000 measured bases · 84.4% covered</title><rect x="306" y="448" width="223" height="27" fill="#80bcc3"/><text x="418.0" y="467" text-anchor="middle">84</text></g>
-<g><title>32,000 measured bases · 84.4% covered</title><rect x="530" y="448" width="223" height="27" fill="#83bec5"/><text x="642.0" y="467" text-anchor="middle">82</text></g>
-<text x="12" y="495" font-weight="bold">15</text>
-<g><title>32,000 measured bases · 75.0% covered</title><rect x="112" y="476" width="193" height="27" fill="#85bfc6"/><text x="209.0" y="495" text-anchor="middle">80</text></g>
-<g><title>32,000 measured bases · 75.0% covered</title><rect x="306" y="476" width="223" height="27" fill="#87c0c7"/><text x="418.0" y="495" text-anchor="middle">79</text></g>
-<g><title>32,000 measured bases · 74.9% covered</title><rect x="530" y="476" width="223" height="27" fill="#88c1c7"/><text x="642.0" y="495" text-anchor="middle">78</text></g>
-<text x="12" y="523" font-weight="bold">16</text>
-<g><title>32,000 measured bases · 93.8% covered</title><rect x="112" y="504" width="193" height="27" fill="#8bc2c9"/><text x="209.0" y="523" text-anchor="middle">76</text></g>
-<g><title>32,000 measured bases · 93.6% covered</title><rect x="306" y="504" width="223" height="27" fill="#88c1c7"/><text x="418.0" y="523" text-anchor="middle">78</text></g>
-<g><title>32,000 measured bases · 93.6% covered</title><rect x="530" y="504" width="223" height="27" fill="#8dc4ca"/><text x="642.0" y="523" text-anchor="middle">74</text></g>
-<text x="12" y="551" font-weight="bold">17</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="532" width="193" height="27" fill="#8bc2c9"/><text x="209.0" y="551" text-anchor="middle">76</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="532" width="223" height="27" fill="#8dc4ca"/><text x="418.0" y="551" text-anchor="middle">74</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="530" y="532" width="223" height="27" fill="#8cc3c9"/><text x="642.0" y="551" text-anchor="middle">75</text></g>
-<text x="12" y="579" font-weight="bold">18</text>
-<g><title>32,000 measured bases · 94.6% covered</title><rect x="112" y="560" width="193" height="27" fill="#83bec5"/><text x="209.0" y="579" text-anchor="middle">82</text></g>
-<g><title>32,000 measured bases · 96.2% covered</title><rect x="306" y="560" width="223" height="27" fill="#83bec5"/><text x="418.0" y="579" text-anchor="middle">82</text></g>
-<g><title>32,000 measured bases · 96.4% covered</title><rect x="530" y="560" width="223" height="27" fill="#83bec5"/><text x="642.0" y="579" text-anchor="middle">82</text></g>
-<text x="12" y="607" font-weight="bold">19</text>
-<g><title>32,000 measured bases · 93.7% covered</title><rect x="112" y="588" width="193" height="27" fill="#94c7cd"/><text x="209.0" y="607" text-anchor="middle">69</text></g>
-<g><title>32,000 measured bases · 93.7% covered</title><rect x="306" y="588" width="223" height="27" fill="#96c8ce"/><text x="418.0" y="607" text-anchor="middle">68</text></g>
-<g><title>32,000 measured bases · 93.7% covered</title><rect x="530" y="588" width="223" height="27" fill="#94c7cd"/><text x="642.0" y="607" text-anchor="middle">69</text></g>
-<text x="12" y="635" font-weight="bold">20</text>
-<g><title>32,000 measured bases · 94.2% covered</title><rect x="112" y="616" width="193" height="27" fill="#85bfc6"/><text x="209.0" y="635" text-anchor="middle">80</text></g>
-<g><title>32,000 measured bases · 94.5% covered</title><rect x="306" y="616" width="223" height="27" fill="#87c0c7"/><text x="418.0" y="635" text-anchor="middle">79</text></g>
-<g><title>32,000 measured bases · 94.5% covered</title><rect x="530" y="616" width="223" height="27" fill="#87c0c7"/><text x="642.0" y="635" text-anchor="middle">79</text></g>
-<text x="12" y="663" font-weight="bold">21</text>
-<g><title>32,000 measured bases · 78.2% covered</title><rect x="112" y="644" width="193" height="27" fill="#8fc4cb"/><text x="209.0" y="663" text-anchor="middle">73</text></g>
-<g><title>32,000 measured bases · 79.9% covered</title><rect x="306" y="644" width="223" height="27" fill="#8fc4cb"/><text x="418.0" y="663" text-anchor="middle">73</text></g>
-<g><title>32,000 measured bases · 80.2% covered</title><rect x="530" y="644" width="223" height="27" fill="#90c5cb"/><text x="642.0" y="663" text-anchor="middle">72</text></g>
-<text x="12" y="691" font-weight="bold">22</text>
-<g><title>32,000 measured bases · 67.7% covered</title><rect x="112" y="672" width="193" height="27" fill="#9fcdd2"/><text x="209.0" y="691" text-anchor="middle">61</text></g>
-<g><title>32,000 measured bases · 67.7% covered</title><rect x="306" y="672" width="223" height="27" fill="#a2ced4"/><text x="418.0" y="691" text-anchor="middle">59</text></g>
-<g><title>32,000 measured bases · 67.3% covered</title><rect x="530" y="672" width="223" height="27" fill="#9fcdd2"/><text x="642.0" y="691" text-anchor="middle">61</text></g>
-<text x="12" y="719" font-weight="bold">X</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="700" width="193" height="27" fill="#b5d8dd"/><text x="209.0" y="719" text-anchor="middle">45</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="700" width="223" height="27" fill="#b6d9dd"/><text x="418.0" y="719" text-anchor="middle">44</text></g>
-<g><title>32,000 measured bases · 97.3% covered</title><rect x="530" y="700" width="223" height="27" fill="#7dbbc2"/><text x="642.0" y="719" text-anchor="middle">86</text></g>
-<text x="12" y="747" font-weight="bold">Y</text>
-<g><title>32,000 measured bases · 29.6% covered</title><rect x="112" y="728" width="193" height="27" fill="#f2f8fa"/><text x="209.0" y="747" text-anchor="middle">0</text></g>
-<g><title>32,000 measured bases · 29.4% covered</title><rect x="306" y="728" width="223" height="27" fill="#f2f8fa"/><text x="418.0" y="747" text-anchor="middle">0</text></g>
-<g><title>32,000 measured bases · 2.1% covered</title><rect x="530" y="728" width="223" height="27" fill="#f2f8fa"/><text x="642.0" y="747" text-anchor="middle">0</text></g>
-<text x="12" y="775" font-weight="bold">MT</text>
-<g><title>1,000 measured bases · 100.0% covered</title><rect x="112" y="756" width="193" height="27" fill="#4fa3ac"/><text x="209.0" y="775" text-anchor="middle">39256.5</text></g>
-<g><title>1,000 measured bases · 100.0% covered</title><rect x="306" y="756" width="223" height="27" fill="#4fa3ac"/><text x="418.0" y="775" text-anchor="middle">32706</text></g>
-<g><title>1,000 measured bases · 100.0% covered</title><rect x="530" y="756" width="223" height="27" fill="#4fa3ac"/><text x="642.0" y="775" text-anchor="middle">32134.5</text></g>
+<text x="12" y="50" font-size="12">Uncovered = percentage of A/C/G/T bases at 0×.</text>
+<text x="12" y="78" font-weight="bold">Chromosome</text>
+<text x="209.0" y="78" text-anchor="middle" font-weight="bold">HG002_NA24385_son</text>
+<text x="418.0" y="78" text-anchor="middle" font-weight="bold">HG003_NA24149_father</text>
+<text x="642.0" y="78" text-anchor="middle" font-weight="bold">HG004_NA24143_mother</text>
+<text x="12" y="109" font-weight="bold">1</text>
+<g><title>227,808,673 covered out of 230,481,012 A/C/G/T bases</title><rect x="112" y="90" width="193" height="40" fill="#81bdc4"/><text x="209.0" y="107" text-anchor="middle">83</text><text x="209.0" y="122" font-size="11" text-anchor="middle">1.16% uncovered</text></g>
+<g><title>227,909,677 covered out of 230,481,012 A/C/G/T bases</title><rect x="306" y="90" width="223" height="40" fill="#81bdc4"/><text x="418.0" y="107" text-anchor="middle">83</text><text x="418.0" y="122" font-size="11" text-anchor="middle">1.12% uncovered</text></g>
+<g><title>227,801,678 covered out of 230,481,012 A/C/G/T bases</title><rect x="530" y="90" width="223" height="40" fill="#83bec5"/><text x="642.0" y="107" text-anchor="middle">82</text><text x="642.0" y="122" font-size="11" text-anchor="middle">1.16% uncovered</text></g>
+<text x="12" y="150" font-weight="bold">2</text>
+<g><title>238,827,725 covered out of 240,548,228 A/C/G/T bases</title><rect x="112" y="131" width="193" height="40" fill="#7dbbc2"/><text x="209.0" y="148" text-anchor="middle">86</text><text x="209.0" y="163" font-size="11" text-anchor="middle">0.72% uncovered</text></g>
+<g><title>238,860,872 covered out of 240,548,228 A/C/G/T bases</title><rect x="306" y="131" width="223" height="40" fill="#7dbbc2"/><text x="418.0" y="148" text-anchor="middle">86</text><text x="418.0" y="163" font-size="11" text-anchor="middle">0.7% uncovered</text></g>
+<g><title>238,951,719 covered out of 240,548,228 A/C/G/T bases</title><rect x="530" y="131" width="223" height="40" fill="#7fbcc3"/><text x="642.0" y="148" text-anchor="middle">85</text><text x="642.0" y="163" font-size="11" text-anchor="middle">0.66% uncovered</text></g>
+<text x="12" y="191" font-weight="bold">3</text>
+<g><title>196,504,274 covered out of 198,100,135 A/C/G/T bases</title><rect x="112" y="172" width="193" height="40" fill="#7dbbc2"/><text x="209.0" y="189" text-anchor="middle">86</text><text x="209.0" y="204" font-size="11" text-anchor="middle">0.81% uncovered</text></g>
+<g><title>196,329,144 covered out of 198,100,135 A/C/G/T bases</title><rect x="306" y="172" width="223" height="40" fill="#7cbac1"/><text x="418.0" y="189" text-anchor="middle">87</text><text x="418.0" y="204" font-size="11" text-anchor="middle">0.89% uncovered</text></g>
+<g><title>196,443,901 covered out of 198,100,135 A/C/G/T bases</title><rect x="530" y="172" width="223" height="40" fill="#7fbcc3"/><text x="642.0" y="189" text-anchor="middle">85</text><text x="642.0" y="204" font-size="11" text-anchor="middle">0.84% uncovered</text></g>
+<text x="12" y="232" font-weight="bold">4</text>
+<g><title>188,174,153 covered out of 189,752,667 A/C/G/T bases</title><rect x="112" y="213" width="193" height="40" fill="#7abac1"/><text x="209.0" y="230" text-anchor="middle">88</text><text x="209.0" y="245" font-size="11" text-anchor="middle">0.83% uncovered</text></g>
+<g><title>188,063,711 covered out of 189,752,667 A/C/G/T bases</title><rect x="306" y="213" width="223" height="40" fill="#7abac1"/><text x="418.0" y="230" text-anchor="middle">88</text><text x="418.0" y="245" font-size="11" text-anchor="middle">0.89% uncovered</text></g>
+<g><title>187,927,410 covered out of 189,752,667 A/C/G/T bases</title><rect x="530" y="213" width="223" height="40" fill="#7cbac1"/><text x="642.0" y="230" text-anchor="middle">87</text><text x="642.0" y="245" font-size="11" text-anchor="middle">0.96% uncovered</text></g>
+<text x="12" y="273" font-weight="bold">5</text>
+<g><title>177,285,637 covered out of 178,983,193 A/C/G/T bases</title><rect x="112" y="254" width="193" height="40" fill="#7cbac1"/><text x="209.0" y="271" text-anchor="middle">87</text><text x="209.0" y="286" font-size="11" text-anchor="middle">0.95% uncovered</text></g>
+<g><title>177,412,608 covered out of 178,983,193 A/C/G/T bases</title><rect x="306" y="254" width="223" height="40" fill="#7cbac1"/><text x="418.0" y="271" text-anchor="middle">87</text><text x="418.0" y="286" font-size="11" text-anchor="middle">0.88% uncovered</text></g>
+<g><title>177,324,933 covered out of 178,983,193 A/C/G/T bases</title><rect x="530" y="254" width="223" height="40" fill="#7fbcc3"/><text x="642.0" y="271" text-anchor="middle">85</text><text x="642.0" y="286" font-size="11" text-anchor="middle">0.93% uncovered</text></g>
+<text x="12" y="314" font-weight="bold">6</text>
+<g><title>168,431,069 covered out of 170,078,522 A/C/G/T bases</title><rect x="112" y="295" width="193" height="40" fill="#7cbac1"/><text x="209.0" y="312" text-anchor="middle">87</text><text x="209.0" y="327" font-size="11" text-anchor="middle">0.97% uncovered</text></g>
+<g><title>168,427,709 covered out of 170,078,522 A/C/G/T bases</title><rect x="306" y="295" width="223" height="40" fill="#7cbac1"/><text x="418.0" y="312" text-anchor="middle">87</text><text x="418.0" y="327" font-size="11" text-anchor="middle">0.97% uncovered</text></g>
+<g><title>168,498,896 covered out of 170,078,522 A/C/G/T bases</title><rect x="530" y="295" width="223" height="40" fill="#7dbbc2"/><text x="642.0" y="312" text-anchor="middle">86</text><text x="642.0" y="327" font-size="11" text-anchor="middle">0.93% uncovered</text></g>
+<text x="12" y="355" font-weight="bold">7</text>
+<g><title>155,699,270 covered out of 158,970,131 A/C/G/T bases</title><rect x="112" y="336" width="193" height="40" fill="#80bcc3"/><text x="209.0" y="353" text-anchor="middle">84</text><text x="209.0" y="368" font-size="11" text-anchor="middle">2.06% uncovered</text></g>
+<g><title>155,675,809 covered out of 158,970,131 A/C/G/T bases</title><rect x="306" y="336" width="223" height="40" fill="#80bcc3"/><text x="418.0" y="353" text-anchor="middle">84</text><text x="418.0" y="368" font-size="11" text-anchor="middle">2.07% uncovered</text></g>
+<g><title>155,737,611 covered out of 158,970,131 A/C/G/T bases</title><rect x="530" y="336" width="223" height="40" fill="#81bdc4"/><text x="642.0" y="353" text-anchor="middle">83</text><text x="642.0" y="368" font-size="11" text-anchor="middle">2.03% uncovered</text></g>
+<text x="12" y="396" font-weight="bold">8</text>
+<g><title>142,451,488 covered out of 144,768,136 A/C/G/T bases</title><rect x="112" y="377" width="193" height="40" fill="#7fbcc3"/><text x="209.0" y="394" text-anchor="middle">85</text><text x="209.0" y="409" font-size="11" text-anchor="middle">1.6% uncovered</text></g>
+<g><title>142,482,915 covered out of 144,768,136 A/C/G/T bases</title><rect x="306" y="377" width="223" height="40" fill="#7fbcc3"/><text x="418.0" y="394" text-anchor="middle">85</text><text x="418.0" y="409" font-size="11" text-anchor="middle">1.58% uncovered</text></g>
+<g><title>142,755,759 covered out of 144,768,136 A/C/G/T bases</title><rect x="530" y="377" width="223" height="40" fill="#80bcc3"/><text x="642.0" y="394" text-anchor="middle">84</text><text x="642.0" y="409" font-size="11" text-anchor="middle">1.39% uncovered</text></g>
+<text x="12" y="437" font-weight="bold">9</text>
+<g><title>118,082,319 covered out of 121,790,550 A/C/G/T bases</title><rect x="112" y="418" width="193" height="40" fill="#83bec5"/><text x="209.0" y="435" text-anchor="middle">82</text><text x="209.0" y="450" font-size="11" text-anchor="middle">3.04% uncovered</text></g>
+<g><title>118,495,607 covered out of 121,790,550 A/C/G/T bases</title><rect x="306" y="418" width="223" height="40" fill="#83bec5"/><text x="418.0" y="435" text-anchor="middle">82</text><text x="418.0" y="450" font-size="11" text-anchor="middle">2.71% uncovered</text></g>
+<g><title>118,343,968 covered out of 121,790,550 A/C/G/T bases</title><rect x="530" y="418" width="223" height="40" fill="#84bfc5"/><text x="642.0" y="435" text-anchor="middle">81</text><text x="642.0" y="450" font-size="11" text-anchor="middle">2.83% uncovered</text></g>
+<text x="12" y="478" font-weight="bold">10</text>
+<g><title>131,567,728 covered out of 133,262,962 A/C/G/T bases</title><rect x="112" y="459" width="193" height="40" fill="#81bdc4"/><text x="209.0" y="476" text-anchor="middle">83</text><text x="209.0" y="491" font-size="11" text-anchor="middle">1.27% uncovered</text></g>
+<g><title>131,515,456 covered out of 133,262,962 A/C/G/T bases</title><rect x="306" y="459" width="223" height="40" fill="#81bdc4"/><text x="418.0" y="476" text-anchor="middle">83</text><text x="418.0" y="491" font-size="11" text-anchor="middle">1.31% uncovered</text></g>
+<g><title>131,628,381 covered out of 133,262,962 A/C/G/T bases</title><rect x="530" y="459" width="223" height="40" fill="#83bec5"/><text x="642.0" y="476" text-anchor="middle">82</text><text x="642.0" y="491" font-size="11" text-anchor="middle">1.23% uncovered</text></g>
+<text x="12" y="519" font-weight="bold">11</text>
+<g><title>132,659,866 covered out of 134,533,742 A/C/G/T bases</title><rect x="112" y="500" width="193" height="40" fill="#80bcc3"/><text x="209.0" y="517" text-anchor="middle">84</text><text x="209.0" y="532" font-size="11" text-anchor="middle">1.39% uncovered</text></g>
+<g><title>132,606,758 covered out of 134,533,742 A/C/G/T bases</title><rect x="306" y="500" width="223" height="40" fill="#81bdc4"/><text x="418.0" y="517" text-anchor="middle">83</text><text x="418.0" y="532" font-size="11" text-anchor="middle">1.43% uncovered</text></g>
+<g><title>132,822,277 covered out of 134,533,742 A/C/G/T bases</title><rect x="530" y="500" width="223" height="40" fill="#83bec5"/><text x="642.0" y="517" text-anchor="middle">82</text><text x="642.0" y="532" font-size="11" text-anchor="middle">1.27% uncovered</text></g>
+<text x="12" y="560" font-weight="bold">12</text>
+<g><title>131,413,047 covered out of 133,137,816 A/C/G/T bases</title><rect x="112" y="541" width="193" height="40" fill="#7fbcc3"/><text x="209.0" y="558" text-anchor="middle">85</text><text x="209.0" y="573" font-size="11" text-anchor="middle">1.3% uncovered</text></g>
+<g><title>131,574,004 covered out of 133,137,816 A/C/G/T bases</title><rect x="306" y="541" width="223" height="40" fill="#7fbcc3"/><text x="418.0" y="558" text-anchor="middle">85</text><text x="418.0" y="573" font-size="11" text-anchor="middle">1.17% uncovered</text></g>
+<g><title>131,883,087 covered out of 133,137,816 A/C/G/T bases</title><rect x="530" y="541" width="223" height="40" fill="#80bcc3"/><text x="642.0" y="558" text-anchor="middle">84</text><text x="642.0" y="573" font-size="11" text-anchor="middle">0.94% uncovered</text></g>
+<text x="12" y="601" font-weight="bold">13</text>
+<g><title>97,617,351 covered out of 97,983,125 A/C/G/T bases</title><rect x="112" y="582" width="193" height="40" fill="#7cbac1"/><text x="209.0" y="599" text-anchor="middle">87</text><text x="209.0" y="614" font-size="11" text-anchor="middle">0.37% uncovered</text></g>
+<g><title>97,625,478 covered out of 97,983,125 A/C/G/T bases</title><rect x="306" y="582" width="223" height="40" fill="#7cbac1"/><text x="418.0" y="599" text-anchor="middle">87</text><text x="418.0" y="614" font-size="11" text-anchor="middle">0.37% uncovered</text></g>
+<g><title>97,443,521 covered out of 97,983,125 A/C/G/T bases</title><rect x="530" y="582" width="223" height="40" fill="#7dbbc2"/><text x="642.0" y="599" text-anchor="middle">86</text><text x="642.0" y="614" font-size="11" text-anchor="middle">0.55% uncovered</text></g>
+<text x="12" y="642" font-weight="bold">14</text>
+<g><title>88,337,950 covered out of 88,518,101 A/C/G/T bases</title><rect x="112" y="623" width="193" height="40" fill="#7dbbc2"/><text x="209.0" y="640" text-anchor="middle">86</text><text x="209.0" y="655" font-size="11" text-anchor="middle">0.2% uncovered</text></g>
+<g><title>88,302,685 covered out of 88,518,101 A/C/G/T bases</title><rect x="306" y="623" width="223" height="40" fill="#7fbcc3"/><text x="418.0" y="640" text-anchor="middle">85</text><text x="418.0" y="655" font-size="11" text-anchor="middle">0.24% uncovered</text></g>
+<g><title>88,290,260 covered out of 88,518,101 A/C/G/T bases</title><rect x="530" y="623" width="223" height="40" fill="#80bcc3"/><text x="642.0" y="640" text-anchor="middle">84</text><text x="642.0" y="655" font-size="11" text-anchor="middle">0.26% uncovered</text></g>
+<text x="12" y="683" font-weight="bold">15</text>
+<g><title>81,273,325 covered out of 84,641,325 A/C/G/T bases</title><rect x="112" y="664" width="193" height="40" fill="#83bec5"/><text x="209.0" y="681" text-anchor="middle">82</text><text x="209.0" y="696" font-size="11" text-anchor="middle">3.98% uncovered</text></g>
+<g><title>81,451,784 covered out of 84,641,325 A/C/G/T bases</title><rect x="306" y="664" width="223" height="40" fill="#83bec5"/><text x="418.0" y="681" text-anchor="middle">82</text><text x="418.0" y="696" font-size="11" text-anchor="middle">3.77% uncovered</text></g>
+<g><title>81,337,531 covered out of 84,641,325 A/C/G/T bases</title><rect x="530" y="664" width="223" height="40" fill="#84bfc5"/><text x="642.0" y="681" text-anchor="middle">81</text><text x="642.0" y="696" font-size="11" text-anchor="middle">3.9% uncovered</text></g>
+<text x="12" y="724" font-weight="bold">16</text>
+<g><title>78,928,696 covered out of 81,805,943 A/C/G/T bases</title><rect x="112" y="705" width="193" height="40" fill="#88c1c7"/><text x="209.0" y="722" text-anchor="middle">78</text><text x="209.0" y="737" font-size="11" text-anchor="middle">3.52% uncovered</text></g>
+<g><title>78,839,886 covered out of 81,805,943 A/C/G/T bases</title><rect x="306" y="705" width="223" height="40" fill="#89c1c8"/><text x="418.0" y="722" text-anchor="middle">77</text><text x="418.0" y="737" font-size="11" text-anchor="middle">3.63% uncovered</text></g>
+<g><title>78,870,388 covered out of 81,805,943 A/C/G/T bases</title><rect x="530" y="705" width="223" height="40" fill="#8bc2c9"/><text x="642.0" y="722" text-anchor="middle">76</text><text x="642.0" y="737" font-size="11" text-anchor="middle">3.59% uncovered</text></g>
+<text x="12" y="765" font-weight="bold">17</text>
+<g><title>79,000,726 covered out of 82,920,204 A/C/G/T bases</title><rect x="112" y="746" width="193" height="40" fill="#88c1c7"/><text x="209.0" y="763" text-anchor="middle">78</text><text x="209.0" y="778" font-size="11" text-anchor="middle">4.73% uncovered</text></g>
+<g><title>78,998,237 covered out of 82,920,204 A/C/G/T bases</title><rect x="306" y="746" width="223" height="40" fill="#89c1c8"/><text x="418.0" y="763" text-anchor="middle">77</text><text x="418.0" y="778" font-size="11" text-anchor="middle">4.73% uncovered</text></g>
+<g><title>78,862,406 covered out of 82,920,204 A/C/G/T bases</title><rect x="530" y="746" width="223" height="40" fill="#8bc2c9"/><text x="642.0" y="763" text-anchor="middle">76</text><text x="642.0" y="778" font-size="11" text-anchor="middle">4.89% uncovered</text></g>
+<text x="12" y="806" font-weight="bold">18</text>
+<g><title>76,939,336 covered out of 80,089,605 A/C/G/T bases</title><rect x="112" y="787" width="193" height="40" fill="#80bcc3"/><text x="209.0" y="804" text-anchor="middle">84</text><text x="209.0" y="819" font-size="11" text-anchor="middle">3.93% uncovered</text></g>
+<g><title>76,960,790 covered out of 80,089,605 A/C/G/T bases</title><rect x="306" y="787" width="223" height="40" fill="#80bcc3"/><text x="418.0" y="804" text-anchor="middle">84</text><text x="418.0" y="819" font-size="11" text-anchor="middle">3.91% uncovered</text></g>
+<g><title>76,922,522 covered out of 80,089,605 A/C/G/T bases</title><rect x="530" y="787" width="223" height="40" fill="#81bdc4"/><text x="642.0" y="804" text-anchor="middle">83</text><text x="642.0" y="819" font-size="11" text-anchor="middle">3.95% uncovered</text></g>
+<text x="12" y="847" font-weight="bold">19</text>
+<g><title>55,524,844 covered out of 55,766,397 A/C/G/T bases</title><rect x="112" y="828" width="193" height="40" fill="#8dc4ca"/><text x="209.0" y="845" text-anchor="middle">74</text><text x="209.0" y="860" font-size="11" text-anchor="middle">0.43% uncovered</text></g>
+<g><title>55,538,347 covered out of 55,766,397 A/C/G/T bases</title><rect x="306" y="828" width="223" height="40" fill="#8fc4cb"/><text x="418.0" y="845" text-anchor="middle">73</text><text x="418.0" y="860" font-size="11" text-anchor="middle">0.41% uncovered</text></g>
+<g><title>55,533,168 covered out of 55,766,397 A/C/G/T bases</title><rect x="530" y="828" width="223" height="40" fill="#90c5cb"/><text x="642.0" y="845" text-anchor="middle">72</text><text x="642.0" y="860" font-size="11" text-anchor="middle">0.42% uncovered</text></g>
+<text x="12" y="888" font-weight="bold">20</text>
+<g><title>61,883,652 covered out of 63,944,257 A/C/G/T bases</title><rect x="112" y="869" width="193" height="40" fill="#87c0c7"/><text x="209.0" y="886" text-anchor="middle">79</text><text x="209.0" y="901" font-size="11" text-anchor="middle">3.22% uncovered</text></g>
+<g><title>62,167,505 covered out of 63,944,257 A/C/G/T bases</title><rect x="306" y="869" width="223" height="40" fill="#87c0c7"/><text x="418.0" y="886" text-anchor="middle">79</text><text x="418.0" y="901" font-size="11" text-anchor="middle">2.78% uncovered</text></g>
+<g><title>61,862,617 covered out of 63,944,257 A/C/G/T bases</title><rect x="530" y="869" width="223" height="40" fill="#88c1c7"/><text x="642.0" y="886" text-anchor="middle">78</text><text x="642.0" y="901" font-size="11" text-anchor="middle">3.26% uncovered</text></g>
+<text x="12" y="929" font-weight="bold">21</text>
+<g><title>35,704,864 covered out of 38,038,571 A/C/G/T bases</title><rect x="112" y="910" width="193" height="40" fill="#81bdc4"/><text x="209.0" y="927" text-anchor="middle">83</text><text x="209.0" y="942" font-size="11" text-anchor="middle">6.14% uncovered</text></g>
+<g><title>35,742,045 covered out of 38,038,571 A/C/G/T bases</title><rect x="306" y="910" width="223" height="40" fill="#81bdc4"/><text x="418.0" y="927" text-anchor="middle">83</text><text x="418.0" y="942" font-size="11" text-anchor="middle">6.04% uncovered</text></g>
+<g><title>35,689,175 covered out of 38,038,571 A/C/G/T bases</title><rect x="530" y="910" width="223" height="40" fill="#81bdc4"/><text x="642.0" y="927" text-anchor="middle">83</text><text x="642.0" y="942" font-size="11" text-anchor="middle">6.18% uncovered</text></g>
+<text x="12" y="970" font-weight="bold">22</text>
+<g><title>36,623,862 covered out of 37,071,980 A/C/G/T bases</title><rect x="112" y="951" width="193" height="40" fill="#8cc3c9"/><text x="209.0" y="968" text-anchor="middle">75</text><text x="209.0" y="983" font-size="11" text-anchor="middle">1.21% uncovered</text></g>
+<g><title>36,542,332 covered out of 37,071,980 A/C/G/T bases</title><rect x="306" y="951" width="223" height="40" fill="#8dc4ca"/><text x="418.0" y="968" text-anchor="middle">74</text><text x="418.0" y="983" font-size="11" text-anchor="middle">1.43% uncovered</text></g>
+<g><title>36,569,939 covered out of 37,071,980 A/C/G/T bases</title><rect x="530" y="951" width="223" height="40" fill="#8fc4cb"/><text x="642.0" y="968" text-anchor="middle">73</text><text x="642.0" y="983" font-size="11" text-anchor="middle">1.35% uncovered</text></g>
+<text x="12" y="1011" font-weight="bold">X</text>
+<g><title>149,473,640 covered out of 154,893,029 A/C/G/T bases</title><rect x="112" y="992" width="193" height="40" fill="#b9dadf"/><text x="209.0" y="1009" text-anchor="middle">42</text><text x="209.0" y="1024" font-size="11" text-anchor="middle">3.5% uncovered</text></g>
+<g><title>149,294,194 covered out of 154,893,029 A/C/G/T bases</title><rect x="306" y="992" width="223" height="40" fill="#b9dadf"/><text x="418.0" y="1009" text-anchor="middle">42</text><text x="418.0" y="1024" font-size="11" text-anchor="middle">3.61% uncovered</text></g>
+<g><title>149,847,560 covered out of 154,893,029 A/C/G/T bases</title><rect x="530" y="992" width="223" height="40" fill="#83bec5"/><text x="642.0" y="1009" text-anchor="middle">82</text><text x="642.0" y="1024" font-size="11" text-anchor="middle">3.26% uncovered</text></g>
+<text x="12" y="1052" font-weight="bold">Y</text>
+<g><title>18,250,461 covered out of 23,636,355 A/C/G/T bases</title><rect x="112" y="1033" width="193" height="40" fill="#c0dee2"/><text x="209.0" y="1050" text-anchor="middle">37</text><text x="209.0" y="1065" font-size="11" text-anchor="middle">22.79% uncovered</text></g>
+<g><title>18,251,673 covered out of 23,636,355 A/C/G/T bases</title><rect x="306" y="1033" width="223" height="40" fill="#c0dee2"/><text x="418.0" y="1050" text-anchor="middle">37</text><text x="418.0" y="1065" font-size="11" text-anchor="middle">22.78% uncovered</text></g>
+<g><title>1,037,870 covered out of 23,636,355 A/C/G/T bases</title><rect x="530" y="1033" width="223" height="40" fill="#f2f8fa"/><text x="642.0" y="1050" text-anchor="middle">0</text><text x="642.0" y="1065" font-size="11" text-anchor="middle">95.61% uncovered</text></g>
+<text x="12" y="1093" font-weight="bold">MT</text>
+<g><title>16,568 covered out of 16,568 A/C/G/T bases</title><rect x="112" y="1074" width="193" height="40" fill="#4fa3ac"/><text x="209.0" y="1091" text-anchor="middle">38348</text><text x="209.0" y="1106" font-size="11" text-anchor="middle">0% uncovered</text></g>
+<g><title>16,568 covered out of 16,568 A/C/G/T bases</title><rect x="306" y="1074" width="223" height="40" fill="#4fa3ac"/><text x="418.0" y="1091" text-anchor="middle">31868</text><text x="418.0" y="1106" font-size="11" text-anchor="middle">0% uncovered</text></g>
+<g><title>16,568 covered out of 16,568 A/C/G/T bases</title><rect x="530" y="1074" width="223" height="40" fill="#4fa3ac"/><text x="642.0" y="1091" text-anchor="middle">31279</text><text x="642.0" y="1106" font-size="11" text-anchor="middle">0% uncovered</text></g>
 </g></svg>
