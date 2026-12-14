@@ -1,110 +1,110 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="766" height="798" viewBox="0 0 766 798" role="img" aria-label="Chromosome coverage table">
-<title>Mean chromosome depth (×)</title>
+<title>Median chromosome depth (×)</title>
 <rect width="100%" height="100%" fill="white"/>
 <g font-family="sans-serif" font-size="13" fill="#142536">
-<text x="12" y="29" font-size="21" font-weight="bold">Mean chromosome depth (×)</text>
+<text x="12" y="29" font-size="21" font-weight="bold">Median chromosome depth (×)</text>
 <text x="12" y="72" font-weight="bold">Chromosome</text>
 <text x="209.0" y="72" text-anchor="middle" font-weight="bold">HG002_NA24385_son</text>
 <text x="418.0" y="72" text-anchor="middle" font-weight="bold">HG003_NA24149_father</text>
 <text x="642.0" y="72" text-anchor="middle" font-weight="bold">HG004_NA24143_mother</text>
 <text x="12" y="103" font-weight="bold">1</text>
-<g><title>32,000 measured bases · 92.6% covered</title><rect x="112" y="84" width="193" height="27" fill="#8bc2c9"/><text x="209.0" y="103" text-anchor="middle">76.132875</text></g>
-<g><title>32,000 measured bases · 92.5% covered</title><rect x="306" y="84" width="223" height="27" fill="#8ec4ca"/><text x="418.0" y="103" text-anchor="middle">73.955125</text></g>
-<g><title>32,000 measured bases · 92.5% covered</title><rect x="530" y="84" width="223" height="27" fill="#8bc2c9"/><text x="642.0" y="103" text-anchor="middle">75.597688</text></g>
+<g><title>32,000 measured bases · 92.6% covered</title><rect x="112" y="84" width="193" height="27" fill="#83bec5"/><text x="209.0" y="103" text-anchor="middle">82</text></g>
+<g><title>32,000 measured bases · 92.5% covered</title><rect x="306" y="84" width="223" height="27" fill="#84bfc5"/><text x="418.0" y="103" text-anchor="middle">81</text></g>
+<g><title>32,000 measured bases · 92.5% covered</title><rect x="530" y="84" width="223" height="27" fill="#83bec5"/><text x="642.0" y="103" text-anchor="middle">82</text></g>
 <text x="12" y="131" font-weight="bold">2</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="112" width="193" height="27" fill="#80bdc3"/><text x="209.0" y="131" text-anchor="middle">83.961656</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="112" width="223" height="27" fill="#7fbcc3"/><text x="418.0" y="131" text-anchor="middle">84.310906</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="530" y="112" width="223" height="27" fill="#80bcc3"/><text x="642.0" y="131" text-anchor="middle">84.051844</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="112" width="193" height="27" fill="#7fbcc3"/><text x="209.0" y="131" text-anchor="middle">85</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="112" width="223" height="27" fill="#7fbcc3"/><text x="418.0" y="131" text-anchor="middle">85</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="530" y="112" width="223" height="27" fill="#7dbbc2"/><text x="642.0" y="131" text-anchor="middle">86</text></g>
 <text x="12" y="159" font-weight="bold">3</text>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="112" y="140" width="193" height="27" fill="#7ab9c0"/><text x="209.0" y="159" text-anchor="middle">88.525969</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="306" y="140" width="223" height="27" fill="#7abac1"/><text x="418.0" y="159" text-anchor="middle">88.089969</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="530" y="140" width="223" height="27" fill="#79b9c0"/><text x="642.0" y="159" text-anchor="middle">89.1585</text></g>
+<g><title>32,000 measured bases · 100.0% covered</title><rect x="112" y="140" width="193" height="27" fill="#79b9c0"/><text x="209.0" y="159" text-anchor="middle">89</text></g>
+<g><title>32,000 measured bases · 100.0% covered</title><rect x="306" y="140" width="223" height="27" fill="#79b9c0"/><text x="418.0" y="159" text-anchor="middle">89</text></g>
+<g><title>32,000 measured bases · 100.0% covered</title><rect x="530" y="140" width="223" height="27" fill="#76b8bf"/><text x="642.0" y="159" text-anchor="middle">91</text></g>
 <text x="12" y="187" font-weight="bold">4</text>
-<g><title>32,000 measured bases · 99.3% covered</title><rect x="112" y="168" width="193" height="27" fill="#7abac1"/><text x="209.0" y="187" text-anchor="middle">88.009844</text></g>
-<g><title>32,000 measured bases · 97.9% covered</title><rect x="306" y="168" width="223" height="27" fill="#7bbac1"/><text x="418.0" y="187" text-anchor="middle">87.755344</text></g>
-<g><title>32,000 measured bases · 99.4% covered</title><rect x="530" y="168" width="223" height="27" fill="#7ebbc2"/><text x="642.0" y="187" text-anchor="middle">85.753</text></g>
+<g><title>32,000 measured bases · 99.3% covered</title><rect x="112" y="168" width="193" height="27" fill="#78b8c0"/><text x="209.0" y="187" text-anchor="middle">90</text></g>
+<g><title>32,000 measured bases · 97.9% covered</title><rect x="306" y="168" width="223" height="27" fill="#76b8bf"/><text x="418.0" y="187" text-anchor="middle">91</text></g>
+<g><title>32,000 measured bases · 99.4% covered</title><rect x="530" y="168" width="223" height="27" fill="#7abac1"/><text x="642.0" y="187" text-anchor="middle">88</text></g>
 <text x="12" y="215" font-weight="bold">5</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="196" width="193" height="27" fill="#84bec5"/><text x="209.0" y="215" text-anchor="middle">81.19225</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="196" width="223" height="27" fill="#82bec5"/><text x="418.0" y="215" text-anchor="middle">82.142156</text></g>
-<g><title>32,000 measured bases · 96.8% covered</title><rect x="530" y="196" width="223" height="27" fill="#84bfc5"/><text x="642.0" y="215" text-anchor="middle">80.796031</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="196" width="193" height="27" fill="#80bcc3"/><text x="209.0" y="215" text-anchor="middle">84</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="196" width="223" height="27" fill="#7fbcc3"/><text x="418.0" y="215" text-anchor="middle">85</text></g>
+<g><title>32,000 measured bases · 96.8% covered</title><rect x="530" y="196" width="223" height="27" fill="#80bcc3"/><text x="642.0" y="215" text-anchor="middle">84</text></g>
 <text x="12" y="243" font-weight="bold">6</text>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="112" y="224" width="193" height="27" fill="#77b8bf"/><text x="209.0" y="243" text-anchor="middle">90.476844</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="306" y="224" width="223" height="27" fill="#78b8bf"/><text x="418.0" y="243" text-anchor="middle">90.064219</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="530" y="224" width="223" height="27" fill="#7ab9c1"/><text x="642.0" y="243" text-anchor="middle">88.429281</text></g>
+<g><title>32,000 measured bases · 100.0% covered</title><rect x="112" y="224" width="193" height="27" fill="#76b8bf"/><text x="209.0" y="243" text-anchor="middle">91</text></g>
+<g><title>32,000 measured bases · 100.0% covered</title><rect x="306" y="224" width="223" height="27" fill="#78b8c0"/><text x="418.0" y="243" text-anchor="middle">90</text></g>
+<g><title>32,000 measured bases · 100.0% covered</title><rect x="530" y="224" width="223" height="27" fill="#79b9c0"/><text x="642.0" y="243" text-anchor="middle">89</text></g>
 <text x="12" y="271" font-weight="bold">7</text>
-<g><title>32,000 measured bases · 99.9% covered</title><rect x="112" y="252" width="193" height="27" fill="#7ebcc3"/><text x="209.0" y="271" text-anchor="middle">85.320344</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="306" y="252" width="223" height="27" fill="#7dbbc2"/><text x="418.0" y="271" text-anchor="middle">86.395906</text></g>
-<g><title>32,000 measured bases · 100.0% covered</title><rect x="530" y="252" width="223" height="27" fill="#81bdc4"/><text x="642.0" y="271" text-anchor="middle">83.491375</text></g>
+<g><title>32,000 measured bases · 99.9% covered</title><rect x="112" y="252" width="193" height="27" fill="#7abac1"/><text x="209.0" y="271" text-anchor="middle">88</text></g>
+<g><title>32,000 measured bases · 100.0% covered</title><rect x="306" y="252" width="223" height="27" fill="#79b9c0"/><text x="418.0" y="271" text-anchor="middle">89</text></g>
+<g><title>32,000 measured bases · 100.0% covered</title><rect x="530" y="252" width="223" height="27" fill="#7cbac1"/><text x="642.0" y="271" text-anchor="middle">87</text></g>
 <text x="12" y="299" font-weight="bold">8</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="280" width="193" height="27" fill="#85bfc6"/><text x="209.0" y="299" text-anchor="middle">80.012906</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="280" width="223" height="27" fill="#84bec5"/><text x="418.0" y="299" text-anchor="middle">81.288969</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="530" y="280" width="223" height="27" fill="#85bfc6"/><text x="642.0" y="299" text-anchor="middle">80.570188</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="280" width="193" height="27" fill="#81bdc4"/><text x="209.0" y="299" text-anchor="middle">83</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="280" width="223" height="27" fill="#81bdc4"/><text x="418.0" y="299" text-anchor="middle">83</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="530" y="280" width="223" height="27" fill="#81bdc4"/><text x="642.0" y="299" text-anchor="middle">83</text></g>
 <text x="12" y="327" font-weight="bold">9</text>
-<g><title>32,000 measured bases · 86.8% covered</title><rect x="112" y="308" width="193" height="27" fill="#95c7cd"/><text x="209.0" y="327" text-anchor="middle">68.506875</text></g>
-<g><title>32,000 measured bases · 86.6% covered</title><rect x="306" y="308" width="223" height="27" fill="#95c7cd"/><text x="418.0" y="327" text-anchor="middle">68.761156</text></g>
-<g><title>32,000 measured bases · 86.7% covered</title><rect x="530" y="308" width="223" height="27" fill="#98c9cf"/><text x="642.0" y="327" text-anchor="middle">66.03575</text></g>
+<g><title>32,000 measured bases · 86.8% covered</title><rect x="112" y="308" width="193" height="27" fill="#8bc2c9"/><text x="209.0" y="327" text-anchor="middle">76</text></g>
+<g><title>32,000 measured bases · 86.6% covered</title><rect x="306" y="308" width="223" height="27" fill="#8bc2c9"/><text x="418.0" y="327" text-anchor="middle">76</text></g>
+<g><title>32,000 measured bases · 86.7% covered</title><rect x="530" y="308" width="223" height="27" fill="#8cc3c9"/><text x="642.0" y="327" text-anchor="middle">75</text></g>
 <text x="12" y="355" font-weight="bold">10</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="336" width="193" height="27" fill="#80bdc4"/><text x="209.0" y="355" text-anchor="middle">83.585719</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="336" width="223" height="27" fill="#80bcc3"/><text x="418.0" y="355" text-anchor="middle">84.031437</text></g>
-<g><title>32,000 measured bases · 96.7% covered</title><rect x="530" y="336" width="223" height="27" fill="#84bec5"/><text x="642.0" y="355" text-anchor="middle">81.298875</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="336" width="193" height="27" fill="#7dbbc2"/><text x="209.0" y="355" text-anchor="middle">86</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="336" width="223" height="27" fill="#7dbbc2"/><text x="418.0" y="355" text-anchor="middle">86</text></g>
+<g><title>32,000 measured bases · 96.7% covered</title><rect x="530" y="336" width="223" height="27" fill="#80bcc3"/><text x="642.0" y="355" text-anchor="middle">84</text></g>
 <text x="12" y="383" font-weight="bold">11</text>
-<g><title>32,000 measured bases · 96.7% covered</title><rect x="112" y="364" width="193" height="27" fill="#82bec4"/><text x="209.0" y="383" text-anchor="middle">82.580313</text></g>
-<g><title>32,000 measured bases · 97.3% covered</title><rect x="306" y="364" width="223" height="27" fill="#80bdc4"/><text x="418.0" y="383" text-anchor="middle">83.67025</text></g>
-<g><title>32,000 measured bases · 97.6% covered</title><rect x="530" y="364" width="223" height="27" fill="#84bfc5"/><text x="642.0" y="383" text-anchor="middle">81.029625</text></g>
+<g><title>32,000 measured bases · 96.7% covered</title><rect x="112" y="364" width="193" height="27" fill="#7dbbc2"/><text x="209.0" y="383" text-anchor="middle">86</text></g>
+<g><title>32,000 measured bases · 97.3% covered</title><rect x="306" y="364" width="223" height="27" fill="#7dbbc2"/><text x="418.0" y="383" text-anchor="middle">86</text></g>
+<g><title>32,000 measured bases · 97.6% covered</title><rect x="530" y="364" width="223" height="27" fill="#7fbcc3"/><text x="642.0" y="383" text-anchor="middle">85</text></g>
 <text x="12" y="411" font-weight="bold">12</text>
-<g><title>32,000 measured bases · 98.5% covered</title><rect x="112" y="392" width="193" height="27" fill="#87c0c7"/><text x="209.0" y="411" text-anchor="middle">78.851219</text></g>
-<g><title>32,000 measured bases · 99.2% covered</title><rect x="306" y="392" width="223" height="27" fill="#85bfc6"/><text x="418.0" y="411" text-anchor="middle">80.238594</text></g>
-<g><title>32,000 measured bases · 99.6% covered</title><rect x="530" y="392" width="223" height="27" fill="#89c1c8"/><text x="642.0" y="411" text-anchor="middle">77.567969</text></g>
+<g><title>32,000 measured bases · 98.5% covered</title><rect x="112" y="392" width="193" height="27" fill="#81bdc4"/><text x="209.0" y="411" text-anchor="middle">83</text></g>
+<g><title>32,000 measured bases · 99.2% covered</title><rect x="306" y="392" width="223" height="27" fill="#83bec5"/><text x="418.0" y="411" text-anchor="middle">82</text></g>
+<g><title>32,000 measured bases · 99.6% covered</title><rect x="530" y="392" width="223" height="27" fill="#88c1c7"/><text x="642.0" y="411" text-anchor="middle">78</text></g>
 <text x="12" y="439" font-weight="bold">13</text>
-<g><title>32,000 measured bases · 87.3% covered</title><rect x="112" y="420" width="193" height="27" fill="#8cc3c9"/><text x="209.0" y="439" text-anchor="middle">74.764656</text></g>
-<g><title>32,000 measured bases · 87.5% covered</title><rect x="306" y="420" width="223" height="27" fill="#8dc3c9"/><text x="418.0" y="439" text-anchor="middle">74.687156</text></g>
-<g><title>32,000 measured bases · 87.4% covered</title><rect x="530" y="420" width="223" height="27" fill="#8fc5cb"/><text x="642.0" y="439" text-anchor="middle">72.64025</text></g>
+<g><title>32,000 measured bases · 87.3% covered</title><rect x="112" y="420" width="193" height="27" fill="#80bcc3"/><text x="209.0" y="439" text-anchor="middle">84</text></g>
+<g><title>32,000 measured bases · 87.5% covered</title><rect x="306" y="420" width="223" height="27" fill="#80bcc3"/><text x="418.0" y="439" text-anchor="middle">84</text></g>
+<g><title>32,000 measured bases · 87.4% covered</title><rect x="530" y="420" width="223" height="27" fill="#81bdc4"/><text x="642.0" y="439" text-anchor="middle">83</text></g>
 <text x="12" y="467" font-weight="bold">14</text>
-<g><title>32,000 measured bases · 84.4% covered</title><rect x="112" y="448" width="193" height="27" fill="#91c5cc"/><text x="209.0" y="467" text-anchor="middle">71.433031</text></g>
-<g><title>32,000 measured bases · 84.4% covered</title><rect x="306" y="448" width="223" height="27" fill="#8ec4ca"/><text x="418.0" y="467" text-anchor="middle">73.698781</text></g>
-<g><title>32,000 measured bases · 84.4% covered</title><rect x="530" y="448" width="223" height="27" fill="#91c6cc"/><text x="642.0" y="467" text-anchor="middle">71.140969</text></g>
+<g><title>32,000 measured bases · 84.4% covered</title><rect x="112" y="448" width="193" height="27" fill="#83bec5"/><text x="209.0" y="467" text-anchor="middle">82</text></g>
+<g><title>32,000 measured bases · 84.4% covered</title><rect x="306" y="448" width="223" height="27" fill="#80bcc3"/><text x="418.0" y="467" text-anchor="middle">84</text></g>
+<g><title>32,000 measured bases · 84.4% covered</title><rect x="530" y="448" width="223" height="27" fill="#83bec5"/><text x="642.0" y="467" text-anchor="middle">82</text></g>
 <text x="12" y="495" font-weight="bold">15</text>
-<g><title>32,000 measured bases · 75.0% covered</title><rect x="112" y="476" width="193" height="27" fill="#99cad0"/><text x="209.0" y="495" text-anchor="middle">65.259281</text></g>
-<g><title>32,000 measured bases · 75.0% covered</title><rect x="306" y="476" width="223" height="27" fill="#9bcad0"/><text x="418.0" y="495" text-anchor="middle">64.3675</text></g>
-<g><title>32,000 measured bases · 74.9% covered</title><rect x="530" y="476" width="223" height="27" fill="#9bcbd0"/><text x="642.0" y="495" text-anchor="middle">64.19075</text></g>
+<g><title>32,000 measured bases · 75.0% covered</title><rect x="112" y="476" width="193" height="27" fill="#85bfc6"/><text x="209.0" y="495" text-anchor="middle">80</text></g>
+<g><title>32,000 measured bases · 75.0% covered</title><rect x="306" y="476" width="223" height="27" fill="#87c0c7"/><text x="418.0" y="495" text-anchor="middle">79</text></g>
+<g><title>32,000 measured bases · 74.9% covered</title><rect x="530" y="476" width="223" height="27" fill="#88c1c7"/><text x="642.0" y="495" text-anchor="middle">78</text></g>
 <text x="12" y="523" font-weight="bold">16</text>
-<g><title>32,000 measured bases · 93.8% covered</title><rect x="112" y="504" width="193" height="27" fill="#92c6cc"/><text x="209.0" y="523" text-anchor="middle">70.361281</text></g>
-<g><title>32,000 measured bases · 93.6% covered</title><rect x="306" y="504" width="223" height="27" fill="#91c6cc"/><text x="418.0" y="523" text-anchor="middle">71.165562</text></g>
-<g><title>32,000 measured bases · 93.6% covered</title><rect x="530" y="504" width="223" height="27" fill="#95c7cd"/><text x="642.0" y="523" text-anchor="middle">68.744656</text></g>
+<g><title>32,000 measured bases · 93.8% covered</title><rect x="112" y="504" width="193" height="27" fill="#8bc2c9"/><text x="209.0" y="523" text-anchor="middle">76</text></g>
+<g><title>32,000 measured bases · 93.6% covered</title><rect x="306" y="504" width="223" height="27" fill="#88c1c7"/><text x="418.0" y="523" text-anchor="middle">78</text></g>
+<g><title>32,000 measured bases · 93.6% covered</title><rect x="530" y="504" width="223" height="27" fill="#8dc4ca"/><text x="642.0" y="523" text-anchor="middle">74</text></g>
 <text x="12" y="551" font-weight="bold">17</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="532" width="193" height="27" fill="#8ec4ca"/><text x="209.0" y="551" text-anchor="middle">73.935906</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="532" width="223" height="27" fill="#8ec4ca"/><text x="418.0" y="551" text-anchor="middle">73.76325</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="530" y="532" width="223" height="27" fill="#8ec4ca"/><text x="642.0" y="551" text-anchor="middle">73.329562</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="532" width="193" height="27" fill="#8bc2c9"/><text x="209.0" y="551" text-anchor="middle">76</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="532" width="223" height="27" fill="#8dc4ca"/><text x="418.0" y="551" text-anchor="middle">74</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="530" y="532" width="223" height="27" fill="#8cc3c9"/><text x="642.0" y="551" text-anchor="middle">75</text></g>
 <text x="12" y="579" font-weight="bold">18</text>
-<g><title>32,000 measured bases · 94.6% covered</title><rect x="112" y="560" width="193" height="27" fill="#87c0c7"/><text x="209.0" y="579" text-anchor="middle">78.803687</text></g>
-<g><title>32,000 measured bases · 96.2% covered</title><rect x="306" y="560" width="223" height="27" fill="#87c0c7"/><text x="418.0" y="579" text-anchor="middle">79.12625</text></g>
-<g><title>32,000 measured bases · 96.4% covered</title><rect x="530" y="560" width="223" height="27" fill="#88c1c7"/><text x="642.0" y="579" text-anchor="middle">78.126031</text></g>
+<g><title>32,000 measured bases · 94.6% covered</title><rect x="112" y="560" width="193" height="27" fill="#83bec5"/><text x="209.0" y="579" text-anchor="middle">82</text></g>
+<g><title>32,000 measured bases · 96.2% covered</title><rect x="306" y="560" width="223" height="27" fill="#83bec5"/><text x="418.0" y="579" text-anchor="middle">82</text></g>
+<g><title>32,000 measured bases · 96.4% covered</title><rect x="530" y="560" width="223" height="27" fill="#83bec5"/><text x="642.0" y="579" text-anchor="middle">82</text></g>
 <text x="12" y="607" font-weight="bold">19</text>
-<g><title>32,000 measured bases · 93.7% covered</title><rect x="112" y="588" width="193" height="27" fill="#96c8ce"/><text x="209.0" y="607" text-anchor="middle">67.443313</text></g>
-<g><title>32,000 measured bases · 93.7% covered</title><rect x="306" y="588" width="223" height="27" fill="#99c9cf"/><text x="418.0" y="607" text-anchor="middle">65.763094</text></g>
-<g><title>32,000 measured bases · 93.7% covered</title><rect x="530" y="588" width="223" height="27" fill="#98c9cf"/><text x="642.0" y="607" text-anchor="middle">66.409375</text></g>
+<g><title>32,000 measured bases · 93.7% covered</title><rect x="112" y="588" width="193" height="27" fill="#94c7cd"/><text x="209.0" y="607" text-anchor="middle">69</text></g>
+<g><title>32,000 measured bases · 93.7% covered</title><rect x="306" y="588" width="223" height="27" fill="#96c8ce"/><text x="418.0" y="607" text-anchor="middle">68</text></g>
+<g><title>32,000 measured bases · 93.7% covered</title><rect x="530" y="588" width="223" height="27" fill="#94c7cd"/><text x="642.0" y="607" text-anchor="middle">69</text></g>
 <text x="12" y="635" font-weight="bold">20</text>
-<g><title>32,000 measured bases · 94.2% covered</title><rect x="112" y="616" width="193" height="27" fill="#8bc2c9"/><text x="209.0" y="635" text-anchor="middle">75.763969</text></g>
-<g><title>32,000 measured bases · 94.5% covered</title><rect x="306" y="616" width="223" height="27" fill="#8cc3c9"/><text x="418.0" y="635" text-anchor="middle">75.249094</text></g>
-<g><title>32,000 measured bases · 94.5% covered</title><rect x="530" y="616" width="223" height="27" fill="#8cc3c9"/><text x="642.0" y="635" text-anchor="middle">74.742031</text></g>
+<g><title>32,000 measured bases · 94.2% covered</title><rect x="112" y="616" width="193" height="27" fill="#85bfc6"/><text x="209.0" y="635" text-anchor="middle">80</text></g>
+<g><title>32,000 measured bases · 94.5% covered</title><rect x="306" y="616" width="223" height="27" fill="#87c0c7"/><text x="418.0" y="635" text-anchor="middle">79</text></g>
+<g><title>32,000 measured bases · 94.5% covered</title><rect x="530" y="616" width="223" height="27" fill="#87c0c7"/><text x="642.0" y="635" text-anchor="middle">79</text></g>
 <text x="12" y="663" font-weight="bold">21</text>
-<g><title>32,000 measured bases · 78.2% covered</title><rect x="112" y="644" width="193" height="27" fill="#a1ced3"/><text x="209.0" y="663" text-anchor="middle">59.703562</text></g>
-<g><title>32,000 measured bases · 79.9% covered</title><rect x="306" y="644" width="223" height="27" fill="#a0cdd3"/><text x="418.0" y="663" text-anchor="middle">60.067156</text></g>
-<g><title>32,000 measured bases · 80.2% covered</title><rect x="530" y="644" width="223" height="27" fill="#a1ced3"/><text x="642.0" y="663" text-anchor="middle">59.618375</text></g>
+<g><title>32,000 measured bases · 78.2% covered</title><rect x="112" y="644" width="193" height="27" fill="#8fc4cb"/><text x="209.0" y="663" text-anchor="middle">73</text></g>
+<g><title>32,000 measured bases · 79.9% covered</title><rect x="306" y="644" width="223" height="27" fill="#8fc4cb"/><text x="418.0" y="663" text-anchor="middle">73</text></g>
+<g><title>32,000 measured bases · 80.2% covered</title><rect x="530" y="644" width="223" height="27" fill="#90c5cb"/><text x="642.0" y="663" text-anchor="middle">72</text></g>
 <text x="12" y="691" font-weight="bold">22</text>
-<g><title>32,000 measured bases · 67.7% covered</title><rect x="112" y="672" width="193" height="27" fill="#add4d9"/><text x="209.0" y="691" text-anchor="middle">50.853375</text></g>
-<g><title>32,000 measured bases · 67.7% covered</title><rect x="306" y="672" width="223" height="27" fill="#afd5da"/><text x="418.0" y="691" text-anchor="middle">49.618125</text></g>
-<g><title>32,000 measured bases · 67.3% covered</title><rect x="530" y="672" width="223" height="27" fill="#afd5da"/><text x="642.0" y="691" text-anchor="middle">49.579813</text></g>
+<g><title>32,000 measured bases · 67.7% covered</title><rect x="112" y="672" width="193" height="27" fill="#9fcdd2"/><text x="209.0" y="691" text-anchor="middle">61</text></g>
+<g><title>32,000 measured bases · 67.7% covered</title><rect x="306" y="672" width="223" height="27" fill="#a2ced4"/><text x="418.0" y="691" text-anchor="middle">59</text></g>
+<g><title>32,000 measured bases · 67.3% covered</title><rect x="530" y="672" width="223" height="27" fill="#9fcdd2"/><text x="642.0" y="691" text-anchor="middle">61</text></g>
 <text x="12" y="719" font-weight="bold">X</text>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="700" width="193" height="27" fill="#b6d9dd"/><text x="209.0" y="719" text-anchor="middle">44.340594</text></g>
-<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="700" width="223" height="27" fill="#b7d9de"/><text x="418.0" y="719" text-anchor="middle">43.134875</text></g>
-<g><title>32,000 measured bases · 97.3% covered</title><rect x="530" y="700" width="223" height="27" fill="#82bec4"/><text x="642.0" y="719" text-anchor="middle">82.573063</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="112" y="700" width="193" height="27" fill="#b5d8dd"/><text x="209.0" y="719" text-anchor="middle">45</text></g>
+<g><title>32,000 measured bases · 96.9% covered</title><rect x="306" y="700" width="223" height="27" fill="#b6d9dd"/><text x="418.0" y="719" text-anchor="middle">44</text></g>
+<g><title>32,000 measured bases · 97.3% covered</title><rect x="530" y="700" width="223" height="27" fill="#7dbbc2"/><text x="642.0" y="719" text-anchor="middle">86</text></g>
 <text x="12" y="747" font-weight="bold">Y</text>
-<g><title>32,000 measured bases · 29.6% covered</title><rect x="112" y="728" width="193" height="27" fill="#e3f0f3"/><text x="209.0" y="747" text-anchor="middle">10.739531</text></g>
-<g><title>32,000 measured bases · 29.4% covered</title><rect x="306" y="728" width="223" height="27" fill="#e3f0f3"/><text x="418.0" y="747" text-anchor="middle">11.341125</text></g>
-<g><title>32,000 measured bases · 2.1% covered</title><rect x="530" y="728" width="223" height="27" fill="#f2f8fa"/><text x="642.0" y="747" text-anchor="middle">0.049375</text></g>
+<g><title>32,000 measured bases · 29.6% covered</title><rect x="112" y="728" width="193" height="27" fill="#f2f8fa"/><text x="209.0" y="747" text-anchor="middle">0</text></g>
+<g><title>32,000 measured bases · 29.4% covered</title><rect x="306" y="728" width="223" height="27" fill="#f2f8fa"/><text x="418.0" y="747" text-anchor="middle">0</text></g>
+<g><title>32,000 measured bases · 2.1% covered</title><rect x="530" y="728" width="223" height="27" fill="#f2f8fa"/><text x="642.0" y="747" text-anchor="middle">0</text></g>
 <text x="12" y="775" font-weight="bold">MT</text>
-<g><title>1,000 measured bases · 100.0% covered</title><rect x="112" y="756" width="193" height="27" fill="#4fa3ac"/><text x="209.0" y="775" text-anchor="middle">38977.55</text></g>
-<g><title>1,000 measured bases · 100.0% covered</title><rect x="306" y="756" width="223" height="27" fill="#4fa3ac"/><text x="418.0" y="775" text-anchor="middle">32348.948</text></g>
-<g><title>1,000 measured bases · 100.0% covered</title><rect x="530" y="756" width="223" height="27" fill="#4fa3ac"/><text x="642.0" y="775" text-anchor="middle">31821.903</text></g>
+<g><title>1,000 measured bases · 100.0% covered</title><rect x="112" y="756" width="193" height="27" fill="#4fa3ac"/><text x="209.0" y="775" text-anchor="middle">39256.5</text></g>
+<g><title>1,000 measured bases · 100.0% covered</title><rect x="306" y="756" width="223" height="27" fill="#4fa3ac"/><text x="418.0" y="775" text-anchor="middle">32706</text></g>
+<g><title>1,000 measured bases · 100.0% covered</title><rect x="530" y="756" width="223" height="27" fill="#4fa3ac"/><text x="642.0" y="775" text-anchor="middle">32134.5</text></g>
 </g></svg>

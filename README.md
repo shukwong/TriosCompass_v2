@@ -790,9 +790,7 @@ After alignment, the workflow samples 32 evenly spaced 1 kb windows per nuclear 
 
 Run the Snakemake target `parental_sex_gate` to generate QC and enforce the checks without running variant callers. [Configuration, outputs and QC targets](config/README.md#chromosome-coverage-and-parental-sex-checks)
 
-In the GIAB chromosome 22 example, HG002 has a median of 84× and a mode of 75× across 32,000 sampled bases. At an 80× minimum, its median cell is visible and its mode cell is blank. Open the downloaded HTML in a browser to use the controls. [Interactive median and mode table](data/giab80x_chromosome_qc/chr22_window_depth.html)
-
-The archived genome-wide GIAB 80× window totals provide chromosome means. [Genome-wide coverage table](data/giab80x_chromosome_qc/coverage.html) · [Static table](data/giab80x_chromosome_qc/coverage_heatmap.svg) · [Sex check summary](data/giab80x_chromosome_qc/trio_qc.tsv)
+The GIAB 80× example uses the original full-trio alignments. Its coverage table contains pooled median and mode for chromosomes 1–22, X, Y and MT in HG002, HG003 and HG004. Open the HTML in a browser to switch statistics or set a minimum depth. The TSV includes both values side by side. [Interactive coverage table](data/giab80x_chromosome_qc/coverage.html) · [Chromosome depths (TSV)](data/giab80x_chromosome_qc/chromosomes.tsv) · [Median table (SVG)](data/giab80x_chromosome_qc/coverage_heatmap.svg) · [Sex check summary](data/giab80x_chromosome_qc/trio_qc.tsv)
 
 #### MultiQC report
 The MultiQC report is a colletion of QC metrics of NGS data.
