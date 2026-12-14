@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Produce window depths with the explicitly supplied BAM/CRAM index.
+# Collect depth histograms using the explicitly supplied BAM/CRAM and reference indexes.
 set -euo pipefail
-if [[ $# != 5 ]]; then
-    echo "Usage: bash chromosome_bedcov.sh alignment index reference reference.fai output.tsv" >&2
+if (( $# < 5 || $# > 6 )); then
+    echo "Usage: bash chromosome_bedcov.sh alignment index reference reference.fai output.tsv [bedcov_windows_acgt|whole_acgt]" >&2
     exit 2
 fi
 bam=$1
@@ -10,6 +10,12 @@ index=$2
 reference=$3
 fai=$4
 output=$5
+mode=${6:-legacy}
+case "$mode" in
+    legacy|bedcov_windows_acgt|whole_acgt) ;;
+    *) echo "Unknown coverage mode: $mode" >&2; exit 2 ;;
+esac
+export LC_ALL=C
 tmp=$(mktemp -d "$(dirname "$output")/.bedcov.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
@@ -17,7 +23,7 @@ samtools quickcheck "$bam"
 samtools view -H --reference "$reference" "$bam" > "$tmp/header.sam"
 # Match both spelling and length to the supplied reference. Ignore decoys and
 # retain missing canonical chromosomes as missing in the downstream report.
-awk -F '\t' '
+awk -F '\t' -v mode="$mode" '
     function canonical(name, c) {
         c = name
         sub(/^chr/, "", c)
@@ -44,7 +50,9 @@ awk -F '\t' '
             failed("Alignment/reference contig name or length mismatch for " name " (alignment length " len ")")
         }
         # MT can have tens of thousands of reads per base. Sample one centered window.
-        if (chrom == "MT" && len > 1000) {
+        if (mode == "whole_acgt") {
+            printf "%s\t0\t%d\t%d\n", name, len, len
+        } else if (chrom == "MT" && len > 1000) {
             start = int((len - 1000) / 2)
             printf "%s\t%d\t%d\t%d\n", name, start, start + 1000, len
         } else if (len <= 32000) {
@@ -61,54 +69,34 @@ if [[ ! -s "$tmp/windows.bed" ]]; then
     echo "No canonical human chromosome in the alignment header of $bam" >&2
     exit 1
 fi
-# Fetch overlapping reads once with the supplied index. Clip their depth to
-# the sampled intervals; depth omits deletions/skips and counts both mates.
-samtools view -u -M -L "$tmp/windows.bed" -q 20 -F 0xF04 -T "$reference" -X "$bam" "$index" |
-samtools depth -q 0 -b "$tmp/windows.bed" - |
-awk '
-    BEGIN {
-        FS = OFS = "\t"
-        window = 1
-        print "reference_contig", "start0", "end0", "length_bp", "sum_depth", "covered_bases", "median_depth", "mode_depth", "depth_histogram"
-    }
-    NR == FNR {
-        ++n
-        bed[n] = $0; contig[n] = $1; start[n] = $2; end[n] = $3
-        next
-    }
-    function emit(    width, lower, upper, lo, hi, mode, d, cumulative, histogram) {
-        width = end[window] - start[window]
-        # depth can omit uncovered positions, including entire windows.
-        count[0] = width - covered
-        lower = int((width + 1) / 2)
-        upper = int(width / 2) + 1
-        # Ascending depths choose the smaller mode when frequencies tie.
-        mode = 0
-        for (d = 0; d <= max_depth; ++d) {
-            if (!(d in count)) continue
-            if (count[d] > count[mode]) mode = d
-            if (cumulative < lower) lo = d
-            if (cumulative < upper) hi = d
-            cumulative += count[d]
-            if (count[d] > 0)
-                histogram = histogram (histogram ? "," : "") sprintf("%d:%d", d, count[d])
+# The indexed multi-region iterator emits each overlapping read once. Restrict
+# depth to the intervals, omit deletions/skips, and count overlapping mates.
+alignment_depth() {
+    samtools view -u -M -L "$tmp/windows.bed" -q 20 -F 0xF04 -T "$reference" -X "$bam" "$index" |
+    samtools depth -q 0 -b "$tmp/windows.bed" -
+}
+
+reducer="$(dirname "$0")/chromosome_acgt_depth.awk"
+if [[ "$mode" == legacy ]]; then
+    alignment_depth | awk -v mode="$mode" -f "$reducer" "$tmp/windows.bed" - > "$tmp/report"
+else
+    # Bound the FASTA memory used by faidx as well as the reducer. A batch of
+    # consecutive 64 KiB regions avoids loading an entire chromosome at once.
+    chunk=65536
+    awk -v chunk="$chunk" '{
+        for (start = $2; start < $3; start += chunk) {
+            end = start + chunk
+            if (end > $3) end = $3
+            printf "%s:%.0f-%.0f\n", $1, start + 1, end
         }
-        printf "%s\t%.0f\t%d\t%.1f\t%d\t%s\n", bed[window], total, covered, (lo + hi) / 2, mode, histogram
-        for (d in count) delete count[d]
-        total = covered = max_depth = 0
-        ++window
-    }
-    {
-        while (window <= n && ($1 != contig[window] || $2 > end[window])) emit()
-        if (window > n || $2 <= start[window]) {
-            print "Unexpected depth position " $1 ":" $2 > "/dev/stderr"
-            exit 1
-        }
-        if ($3 > 0) {
-            ++count[$3]; ++covered; total += $3
-            if ($3 > max_depth) max_depth = $3
-        }
-    }
-    END { while (window <= n) emit() }
-' "$tmp/windows.bed" - > "$tmp/report"
+    }' "$tmp/windows.bed" > "$tmp/reference.regions"
+    exec {ref_fd}< <(samtools faidx --fai-idx "$fai" -n "$chunk" -r "$tmp/reference.regions" "$reference")
+    ref_pid=$!
+    result=0
+    alignment_depth | awk -v mode="$mode" -v ref="/dev/fd/$ref_fd" -v chunk="$chunk" \
+        -f "$reducer" "$tmp/windows.bed" - > "$tmp/report" || result=$?
+    exec {ref_fd}<&-
+    wait "$ref_pid" || exit 1
+    if (( result != 0 )); then exit "$result"; fi
+fi
 mv "$tmp/report" "$output"

@@ -34,7 +34,7 @@ XY_Y = (0.08, 0.80)
 CHROM_FIELDS = ("sample", "chromosome", "reference_contig", "length_bp",
                 "selected_reads", "covered_bases", "covered_percent", "mean_depth",
                 "autosomal_median_depth", "relative_depth", "measurement", "measured_bases", "windows",
-                "median_depth", "mode_depth")
+                "median_depth", "mode_depth", "eligible_bases", "uncovered_bases", "uncovered_percent")
 CHECK_FIELDS = ("family", "sample", "role", "ped_sex", "expected_pattern", "expectation_source",
                 "autosomal_median_depth", "x_to_autosomes", "y_to_autosomes",
                 "coverage_pattern", "status", "reason")
@@ -46,7 +46,7 @@ NONBLOCKING = {"MATCH", "REVIEW", "CHILD_MISMATCH", "NO_EXPECTATION"}
 class WindowDepth:
     start: int
     end: int
-    mean_depth: float
+    mean_depth: Optional[float]
     median_depth: Optional[float]
     mode_depth: Optional[int]
 
@@ -57,16 +57,29 @@ class Coverage:
     length: int
     reads: Optional[int]
     bases: int
-    depth: float
+    depth: Optional[float]
     measured_bases: Optional[int] = None
     windows: Optional[int] = None
     window_depths: Tuple[WindowDepth, ...] = ()
     median_depth: Optional[float] = None
     mode_depth: Optional[int] = None
+    eligible_bases: Optional[int] = None
+
+    @property
+    def depth_denominator(self):
+        return self.measured_length if self.eligible_bases is None else self.eligible_bases
 
     @property
     def breadth(self):
-        return self.bases / self.measured_length
+        return self.bases / self.depth_denominator if self.depth_denominator else None
+
+    @property
+    def uncovered_bases(self):
+        return self.depth_denominator - self.bases
+
+    @property
+    def uncovered_percent(self):
+        return 100 * self.uncovered_bases / self.depth_denominator if self.depth_denominator else None
 
     @property
     def measured_length(self):
@@ -74,7 +87,8 @@ class Coverage:
 
     @property
     def measurement(self):
-        return "whole_chromosome" if self.windows is None else "bedcov_windows"
+        method = "whole_chromosome" if self.windows is None else "bedcov_windows"
+        return method if self.eligible_bases is None else method + "_acgt"
 
 
 def canonical(reference):
@@ -85,6 +99,7 @@ def canonical(reference):
 WINDOW_FIELDS = ("reference_contig", "start0", "end0", "length_bp", "sum_depth", "covered_bases")
 WINDOW_DEPTH_FIELDS = (*WINDOW_FIELDS, "median_depth", "mode_depth")
 WINDOW_HIST_FIELDS = (*WINDOW_DEPTH_FIELDS, "depth_histogram")
+ACGT_FIELDS = ("reference_contig", "start0", "end0", "length_bp", "measurement", "eligible_bases", "depth_histogram")
 
 
 def parse_histogram(text):
@@ -99,6 +114,8 @@ def parse_histogram(text):
 
 def depth_statistics(counts):
     """Median and lowest tied mode over individual bases in a depth histogram."""
+    if not counts:
+        return None, None
     n = sum(counts.values())
     lower_rank = (n + 1) // 2
     upper_rank = n // 2 + 1
@@ -123,16 +140,21 @@ class WindowTotal:
     depth_sum: int = 0
     covered: int = 0
     counts: Counter = field(default_factory=Counter)
+    eligible: Optional[int] = None
+    selected_reads: Optional[int] = None
 
-    def coverage(self):
+    def coverage(self, whole=False):
         median_depth = mode_depth = None
         if self.counts:
             median_depth, mode_depth = depth_statistics(self.counts)
         elif len(self.window_depths) == 1:
             window = self.window_depths[0]
             median_depth, mode_depth = window.median_depth, window.mode_depth
-        return Coverage(self.reference, self.length, None, self.covered, self.depth_sum / self.measured,
-                        self.measured, len(self.window_depths), tuple(self.window_depths), median_depth, mode_depth)
+        denominator = self.measured if self.eligible is None else self.eligible
+        return Coverage(self.reference, self.length, self.selected_reads, self.covered,
+                        self.depth_sum / denominator if denominator else None, self.measured,
+                        None if whole else len(self.window_depths), () if whole else tuple(self.window_depths),
+                        median_depth, mode_depth, self.eligible)
 
 
 def read_windows(path, reader):
@@ -182,15 +204,64 @@ def read_windows(path, reader):
     return {chrom: entry.coverage() for chrom, entry in totals.items()}
 
 
+def read_acgt(path, lines, fields):
+    """Parse raw tab-delimited histograms without the CSV parser's per-field length limit."""
+    totals = {}
+    method = None
+    for line_number, line in enumerate(lines, 2):
+        values = line.rstrip("\r\n").split("\t")
+        if len(values) != len(fields):
+            raise ValueError(f"{path}:{line_number}: incorrect number of ACGT coverage columns")
+        name, start, end, length, row_method, eligible, histogram = values[:7]
+        chrom = canonical(name)
+        if row_method not in ("whole_chromosome_acgt", "bedcov_windows_acgt") or method not in (None, row_method):
+            raise ValueError(f"{path}:{line_number}: invalid or mixed ACGT measurements")
+        method = row_method
+        whole = method == "whole_chromosome_acgt"
+        try:
+            start, end, length, eligible = map(int, (start, end, length, eligible))
+            counts = parse_histogram(histogram) if histogram else Counter()
+            reads = int(values[7]) if len(values) > 7 and values[7] not in ("", NA) else None
+        except ValueError as error:
+            raise ValueError(f"{path}:{line_number}: invalid ACGT coverage for {name}") from error
+        if (chrom not in CHROMOSOMES or not 0 <= start < end <= length or not 0 <= eligible <= end - start
+                or (whole and (start != 0 or end != length)) or sum(counts.values()) != eligible
+                or (reads is not None and (not whole or reads < 0))):
+            raise ValueError(f"{path}:{line_number}: invalid ACGT interval, eligible bases or histogram for {name}")
+        if chrom not in totals:
+            totals[chrom] = WindowTotal(name, length, eligible=0)
+        entry = totals[chrom]
+        if entry.reference != name or entry.length != length or entry.last_end > start:
+            raise ValueError(f"{path}:{line_number}: inconsistent or overlapping intervals for {chrom}")
+        entry.last_end = end
+        entry.measured += end - start
+        entry.eligible += eligible
+        entry.covered += eligible - counts[0]
+        depth_sum = sum(d * n for d, n in counts.items())
+        entry.depth_sum += depth_sum
+        entry.counts.update(counts)
+        if whole:
+            entry.selected_reads = reads
+        else:
+            med, mode = depth_statistics(counts)
+            entry.window_depths.append(WindowDepth(start, end, depth_sum / eligible if eligible else None, med, mode))
+    if not totals:
+        raise ValueError(f"{path}: no ACGT coverage intervals")
+    return {chrom: entry.coverage(whole=method == "whole_chromosome_acgt") for chrom, entry in totals.items()}
+
+
 def read_coverage(path):
     result = {}
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
-        if tuple(reader.fieldnames or ()) in (WINDOW_FIELDS, WINDOW_DEPTH_FIELDS, WINDOW_HIST_FIELDS):
+        fields = tuple(reader.fieldnames or ())
+        if fields in (ACGT_FIELDS, (*ACGT_FIELDS, "selected_reads")):
+            return read_acgt(path, f, fields)
+        if fields in (WINDOW_FIELDS, WINDOW_DEPTH_FIELDS, WINDOW_HIST_FIELDS):
             return read_windows(path, reader)
         required = {"#rname", "startpos", "endpos", "numreads", "covbases", "meandepth"}
         if not required.issubset(reader.fieldnames or ()):
-            raise ValueError(f"{path}: expected a samtools coverage or bedcov window table")
+            raise ValueError(f"{path}: expected an ACGT histogram, samtools coverage or bedcov window table")
         for row in reader:
             reference = row["#rname"]
             chrom = canonical(reference)
@@ -213,19 +284,22 @@ def fmt(value):
 
 
 def baseline(data):
-    if all(chrom in data for chrom in AUTOSOMES):
+    if all(chrom in data and data[chrom].depth is not None for chrom in AUTOSOMES):
         return median(data[chrom].depth for chrom in AUTOSOMES)
     return None
 
 
 def ratio(value, auto_depth):
-    return value.depth / auto_depth if value is not None and auto_depth else None
+    return value.depth / auto_depth if value is not None and value.depth is not None and auto_depth else None
 
 
 def infer_pattern(data, auto_depth, x, y):
     missing = [chrom for chrom in NUCLEAR if chrom not in data]
     if missing:
         return "indeterminate", "Missing reference contigs: " + ", ".join(missing)
+    ineligible = [chrom for chrom in NUCLEAR if data[chrom].eligible_bases == 0]
+    if ineligible:
+        return "indeterminate", "No eligible A/C/G/T reference bases: " + ", ".join(ineligible)
     if auto_depth < MIN_AUTOSOMAL_DEPTH:
         return "indeterminate", "Low median autosomal depth"
     if median(data[c].breadth for c in AUTOSOMES) < MIN_AUTOSOMAL_BREADTH:
@@ -275,12 +349,15 @@ def chromosome_rows(all_data):
                 fields = (NA,) * 6
             else:
                 fields = (value.reference, value.length, NA if value.reads is None else value.reads, value.bases,
-                          fmt(100 * value.breadth), fmt(value.depth))
+                          fmt(100 * value.breadth if value.breadth is not None else None), fmt(value.depth))
             yield (sample, chrom, *fields, fmt(auto_depth), fmt(ratio(value, auto_depth)),
                    NA if value is None else value.measurement,
                    NA if value is None else value.measured_length,
                    NA if value is None or value.windows is None else value.windows,
-                   fmt(value.median_depth if value else None), fmt(value.mode_depth if value else None))
+                   fmt(value.median_depth if value else None), fmt(value.mode_depth if value else None),
+                   NA if value is None or value.eligible_bases is None else value.eligible_bases,
+                   NA if value is None else value.uncovered_bases,
+                   fmt(value.uncovered_percent if value else None))
 
 
 def write_tsv(path, fields, rows):
@@ -347,14 +424,15 @@ def heatmap_svg(all_data):
 
 
 def write_plot(args, all_data, checks):
-    window_samples = {s: d for s, d in all_data.items() if any(v.window_depths for v in d.values())}
-    whole_samples = {s: d for s, d in all_data.items() if s not in window_samples}
+    matrix_samples = {s: d for s, d in all_data.items()
+                      if any(v.windows is not None or v.eligible_bases is not None for v in d.values())}
+    whole_samples = {s: d for s, d in all_data.items() if s not in matrix_samples}
     whole_svg = heatmap_svg(whole_samples) if whole_samples else None
-    if window_samples:
+    if matrix_samples:
         from window_depth_plot import coverage_table
 
-        chromosomes = [c for c in CHROMOSOMES if c != "MT" or any(c in d for d in window_samples.values())]
-        svg, window_html = coverage_table(window_samples, chromosomes)
+        chromosomes = [c for c in CHROMOSOMES if c != "MT" or any(c in d for d in matrix_samples.values())]
+        svg, window_html = coverage_table(matrix_samples, chromosomes)
     else:
         svg, window_html = whole_svg, ""
     heatmap = getattr(args, "heatmap", None)
@@ -372,7 +450,8 @@ font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-
 #depth-table{font-variant-numeric:tabular-nums;color:#142536}
 #depth-table caption{text-align:left;font-weight:600;padding:.6rem 0}
 #depth-table td{padding:0;text-align:center;min-width:5rem}
-#depth-table td span:not([hidden]){display:block;padding:.4rem .75rem}
+#depth-table td span:not([hidden]){display:block;padding:.24rem .75rem;font-weight:600}
+#depth-table .uncovered{display:block;padding:.2rem .5rem;font-size:.76rem;white-space:nowrap}
 #depth-table th[scope=row]{position:sticky;left:0}
 #depth-table th[scope=col]{white-space:nowrap}
 .block{background:#fdd8d6}.review{background:#ffefc6}p{max-width:85ch}</style>
@@ -387,7 +466,7 @@ font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-
         f.write("<p>")
         links = [(args.chromosomes, "Chromosome coverage TSV"), (args.sex_checks, "Sex checks TSV")]
         if heatmap:
-            links.append((heatmap, "Download coverage table (SVG)" if window_samples else "Download heatmap (SVG)"))
+            links.append((heatmap, "Download coverage table (SVG)" if matrix_samples else "Download heatmap (SVG)"))
         for path, label in links:
             relative_path = quote(os.path.relpath(path, Path(args.plot).parent))
             f.write(f'<a href="{relative_path}">{label}</a> &nbsp; ')

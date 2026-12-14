@@ -8,6 +8,11 @@ if _coverage_settings.get("enable", True):
     _coverage_method = _coverage_settings.get("method", "bedcov")
     if _coverage_method not in ("bedcov", "whole"):
         raise ValueError("bam_qc.chromosome_coverage.method must be bedcov or whole")
+    _coverage_reference_bases = _coverage_settings.get("reference_bases", "all")
+    if _coverage_reference_bases not in ("all", "acgt"):
+        raise ValueError("bam_qc.chromosome_coverage.reference_bases must be all or acgt")
+    _acgt_mode = {"whole": "whole_acgt", "bedcov": "bedcov_windows_acgt"}[_coverage_method]
+    _collector_args = [_acgt_mode] if _coverage_reference_bases == "acgt" else []
     _coverage_mem = _coverage_settings.get("mem_mb", 1024 if _coverage_method == "bedcov" else 4096)
     _coverage_time = _coverage_settings.get("runtime_minutes", 60 if _coverage_method == "bedcov" else 1440)
     for _key, _value in (("mem_mb", _coverage_mem), ("runtime_minutes", _coverage_time)):
@@ -18,7 +23,7 @@ if _coverage_settings.get("enable", True):
     _coverage_script = workflow.source_path("../scripts/chromosome_coverage.py")
     _coverage_python = tc_container("utility", "docker://python:3.11-slim")
     _coverage_samtools = tc_container("samtools", "docker://euformatics/samtools:1.19.2")
-    if _coverage_method == "bedcov":
+    if _coverage_method == "bedcov" or _collector_args:
         def _sidecars(bam):
             extensions = [".crai"] if bam.lower().endswith(".cram") else [".csi", ".bai"]
             return [base + ext for ext in extensions for base in (bam, os.path.splitext(bam)[0])]
@@ -51,13 +56,15 @@ if _coverage_settings.get("enable", True):
         rule chromosome_coverage:
             input:
                 measure=workflow.source_path("../scripts/chromosome_bedcov.sh"),
+                reducer=workflow.source_path("../scripts/chromosome_acgt_depth.awk"),
                 bam=get_bam_by_subj, idx=_coverage_index, ref=genome, fai=genome_fai
-            output: _coverage_dir + "/samples/bedcov/{subj}.tsv"
+            output: _coverage_dir + "/samples/" + (_acgt_mode if _collector_args else "bedcov") + "/{subj}.tsv"
+            params: mode=_collector_args
             resources: mem_mb=_coverage_mem, runtime=_coverage_time
             benchmark: output_dir + "/benchmark/chromosome_coverage/{subj}.tsv"
             conda: None if workflow.use_singularity else "../envs/samtools.yaml"
             container: _coverage_samtools
-            shell: "bash {input.measure:q} {input.bam:q} {input.idx:q} {input.ref:q} {input.fai:q} {output:q}"
+            shell: "bash {input.measure:q} {input.bam:q} {input.idx:q} {input.ref:q} {input.fai:q} {output:q} {params.mode:q}"
     else:
         rule chromosome_coverage:
             input: bam=get_bam_by_subj, ref=genome, fai=genome_fai

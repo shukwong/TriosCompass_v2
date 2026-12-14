@@ -44,12 +44,12 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         with (self.work / "output/chromosome_coverage/sex_checks.tsv").open() as handle:
             return {r["sample"]: r for r in csv.DictReader(handle, delimiter="\t")}
 
-    def run_target(self, target, allowed_rules=()):
+    def run_target(self, target, allowed_rules=(), cores=2):
         config = self.work / "config.yaml"
         config.write_text(self.yaml.safe_dump(self.config))
         return subprocess.run(
             [sys.executable, "-m", "snakemake", "--snakefile", str(workflow_tests.REPO / "workflow/Snakefile"),
-             "--directory", str(self.work), "--configfile", str(config), "--cores", "2",
+             "--directory", str(self.work), "--configfile", str(config), "--cores", str(cores),
              "--nolock", "--nocolor", target,
              *(["--allowed-rules", *allowed_rules] if allowed_rules else [])],
             cwd=self.work, env=self.env, text=True, stdout=subprocess.PIPE,
@@ -170,6 +170,30 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         result = self.run_target("chromosome_coverage_qc")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue((self.work / "output/chromosome_coverage/coverage.html").is_file())
+
+    @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
+    def test_whole_acgt_report(self):
+        self.write_trio()
+        # The same reads cover every reference position; only 48 bases are A/C/G/T.
+        self.ref.write_text("".join(f">{contig}\n" + ("acgt" * 12) + ("NY" * 6) + "\n"
+                                    for contig in CONTIGS))
+        subprocess.run(["samtools", "faidx", str(self.ref)], check=True)
+        self.config["bam_qc"]["chromosome_coverage"] = {"method": "whole", "reference_bases": "acgt"}
+        result = self.run_target("chromosome_coverage_qc", cores=1)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        output = self.work / "output/chromosome_coverage"
+        with (output / "chromosomes.tsv").open() as f:
+            rows = {(r["sample"], r["chromosome"]): r for r in csv.DictReader(f, delimiter="\t")}
+        for sample in ("dad", "mom", "kid"):
+            r = rows[sample, "1"]
+            self.assertEqual((r["measurement"], int(r["eligible_bases"]), int(r["covered_bases"])),
+                             ("whole_chromosome_acgt", 48, 48))
+            self.assertEqual((float(r["median_depth"]), int(r["mode_depth"]), float(r["uncovered_percent"])),
+                             (30, 30, 0))
+        mother_y = rows["mom", "Y"]
+        self.assertEqual((int(mother_y["uncovered_bases"]), float(mother_y["uncovered_percent"])), (48, 100))
+        self.assertIn("percent uncovered", (output / "coverage.html").read_text())
+        self.assertEqual(self.checks()["mom"]["status"], "MATCH")
 
     def test_existing_index_prefers_latest_populated_sidecar(self):
         older = self.work / "dad.bam.csi"

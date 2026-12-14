@@ -148,11 +148,12 @@ class ChromosomeCoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             base = Path(work)
             ref = base / "ref.fa"
-            ref.write_text(">chr1\n" + "A" * 64000 + "\n>chr2\nAAAA\n>chr3\nAAAAA\n>chrM\n"
-                           + mt_length * "A" + "\n")
+            ref.write_text(">chr1\n" + "A" * 64000 + "\n>chr2\nAAAA\n>chr3\nAAAAA\n"
+                           + ">chr4\nacgtnRYA\n>chr5\nNRyS\n>chrM\n" + mt_length * "A" + "\n")
             subprocess.run(["samtools", "faidx", ref], check=True)
             header = ("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:64000\n"
-                      f"@SQ\tSN:chr2\tLN:4\n@SQ\tSN:chr3\tLN:5\n@SQ\tSN:chrM\tLN:{mt_length}\n")
+                      "@SQ\tSN:chr2\tLN:4\n@SQ\tSN:chr3\tLN:5\n"
+                      f"@SQ\tSN:chr4\tLN:8\n@SQ\tSN:chr5\tLN:4\n@SQ\tSN:chrM\tLN:{mt_length}\n")
             sam = [header]
             for read, flag, mq in (("kept", 0, 20), ("low", 0, 19), ("sec", 256, 60),
                                     ("dup", 1024, 60), ("supp", 2048, 60), ("qc", 512, 60)):
@@ -164,6 +165,11 @@ class ChromosomeCoverageTests(unittest.TestCase):
                 sam.append(f"end{i}\t0\tchr2\t3\t60\t2M\t*\t0\t0\tAA\tII\n")
             for i in range(2):
                 sam.append(f"mid{i}\t0\tchr3\t2\t60\t3M\t*\t0\t0\tAAA\tIII\n")
+            # chr4: four lowercase ACGT bases at 2× and one uncovered A; three
+            # intervening ambiguous positions have reads and must still be excluded.
+            for i in range(2):
+                sam.append(f"mixed{i}\t0\tchr4\t1\t60\t7M\t*\t0\t0\tACGTAAA\tIIIIIII\n")
+            sam.append("ambiguous\t0\tchr5\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\n")
             bam = base / "reads.bam"
             subprocess.run(["samtools", "view", "-b", "-o", bam, "-"], input="".join(sam),
                            text=True, check=True)
@@ -174,8 +180,8 @@ class ChromosomeCoverageTests(unittest.TestCase):
                     index = base / ("custom" + source.suffix + ".index")
                     subprocess.run(["samtools", "index", source, index], check=True)
                     out = base / "coverage.tsv"
-                    subprocess.run(["bash", helper, source, index, ref, str(ref) + ".fai", out],
-                                   check=True)
+                    command = ["bash", helper, source, index, ref, str(ref) + ".fai", out]
+                    subprocess.run([*command, "bedcov_windows_acgt"], check=True)
                     values = qc.read_coverage(out)
                     chrom = values["1"]
                     self.assertEqual((chrom.length, chrom.windows, chrom.measured_length),
@@ -194,26 +200,52 @@ class ChromosomeCoverageTests(unittest.TestCase):
                     self.assertEqual(values["3"].window_depths, (qc.WindowDepth(0, 5, 1.2, 2, 2),))
                     self.assertEqual(values["MT"].window_depths[0].median_depth, 0)
                     self.assertEqual(values["MT"].window_depths[0].mode_depth, 0)
+                    self.check_masked_contigs(values, "bedcov_windows_acgt")
                     self.assertIsNone(chrom.reads)
                     row = next(qc.chromosome_rows({"sample": values}))
-                    self.assertEqual((row[4], row[10], row[11]), ("NA", "bedcov_windows", 32000))
+                    self.assertEqual((row[4], row[10], row[11]), ("NA", "bedcov_windows_acgt", 32000))
+                    subprocess.run([*command, "whole_acgt"], check=True)
+                    whole = qc.read_coverage(out)
+                    self.check_masked_contigs(whole, "whole_chromosome_acgt")
+                    self.assertEqual((whole["1"].eligible_bases, whole["1"].bases), (64000, 6))
+                    self.assertEqual(whole["1"].depth, 6 / 64000)
                     # A different assembly must not reuse the same contig coordinates.
                     broken_fai = base / "wrong.fai"
                     broken_fai.write_text(f"chr1\t64001\nchrM\t{mt_length}\n")
-                    result = subprocess.run(["bash", helper, source, index, ref, broken_fai, out],
-                                            text=True, stderr=subprocess.PIPE)
+                    result = subprocess.run(["bash", helper, source, index, ref, broken_fai, out,
+                                             "bedcov_windows_acgt"], text=True, stderr=subprocess.PIPE)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("Alignment/reference", result.stderr)
+
+    def check_masked_contigs(self, values, measurement):
+        rows = {r[1]: dict(zip(qc.CHROM_FIELDS, r)) for r in qc.chromosome_rows({"sample": values})}
+        mixed, ambiguous = values["4"], values["5"]
+        self.assertEqual((mixed.measurement, mixed.length, mixed.eligible_bases, mixed.bases),
+                         (measurement, 8, 5, 4))
+        self.assertEqual((mixed.depth, mixed.median_depth, mixed.mode_depth, mixed.uncovered_percent),
+                         (1.6, 2, 2, 20))
+        self.assertEqual([int(rows["4"][key]) for key in ("eligible_bases", "uncovered_bases", "uncovered_percent")],
+                         [5, 1, 20])
+        self.assertEqual((ambiguous.measurement, ambiguous.length, ambiguous.eligible_bases, ambiguous.bases),
+                         (measurement, 4, 0, 0))
+        self.assertEqual((ambiguous.depth, ambiguous.breadth, ambiguous.median_depth, ambiguous.mode_depth,
+                          ambiguous.uncovered_percent), (None, None, None, None, None))
+        self.assertEqual((int(rows["5"]["eligible_bases"]), int(rows["5"]["uncovered_bases"]),
+                          rows["5"]["uncovered_percent"]), (0, 0, "NA"))
+        full = profile()
+        full["5"] = ambiguous
+        self.assertEqual(qc.check_member(self.mother, full)["status"], "REVIEW")
 
     def test_report_pools_sampled_bases_into_chromosome_by_sample_matrix(self):
         with tempfile.TemporaryDirectory() as work:
             base = Path(work)
             exact, legacy = base / "exact.tsv", base / "legacy.tsv"
             # chr1 pooled depths: 0,0,1,2,2,2,3,3,3,3. Neither window has mode 3.
-            qc.write_tsv(exact, qc.WINDOW_HIST_FIELDS, [
-                ("chr1", 0, 4, 100, 4, 2, 0.5, 0, "0:2,1:1,3:1"),
-                ("chr1", 90, 96, 100, 15, 6, 2.5, 2, "2:3,3:3"),
-                ("chrX", 0, 4, 50, 0, 0, 0, 0, "0:4"),
+            qc.write_tsv(exact, qc.ACGT_FIELDS, [
+                ("chr1", 0, 6, 100, "bedcov_windows_acgt", 4, "0:2,1:1,3:1"),
+                ("chr1", 90, 97, 100, "bedcov_windows_acgt", 6, "2:3,3:3"),
+                ("chrX", 0, 4, 50, "bedcov_windows_acgt", 4, "0:4"),
+                ("chrY", 0, 10, 10, "bedcov_windows_acgt", 0, ""),
             ])
             qc.write_tsv(legacy, qc.WINDOW_FIELDS, [("chr1", 0, 4, 100, 2, 2)])
             data = {"new <sample>": qc.read_coverage(exact), "legacy": qc.read_coverage(legacy)}
@@ -233,12 +265,17 @@ class ChromosomeCoverageTests(unittest.TestCase):
             self.assertTrue(all(len(row) == len(data) for row in cells.values()))
             chr1, legacy_chr1 = cells["1"]
             self.assertEqual((float(chr1.get("data-median")), int(chr1.get("data-mode"))), (2, 3))
+            self.assertEqual(float(chr1.get("data-uncovered-percent")), 20)
+            self.assertRegex(chr1.find("small").text, r"20(?:\.0+)?% uncovered")
+            self.assertNotIn("hidden", chr1.find("small").attrib)
             self.assertIsNone(legacy_chr1.get("data-median"))
             self.assertIsNone(legacy_chr1.get("data-mode"))
             self.assertIn("NA", "".join(legacy_chr1.itertext()))
             chr_x, _ = cells["X"]
             self.assertEqual((float(chr_x.get("data-median")), int(chr_x.get("data-mode"))), (0, 0))
+            self.assertEqual(float(chr_x.get("data-uncovered-percent")), 100)
             for missing in cells["Y"]:
+                self.assertIsNone(missing.get("data-uncovered-percent"))
                 self.assertIsNone(missing.get("data-median"))
                 self.assertIn("NA", "".join(missing.itertext()))
 
@@ -246,6 +283,7 @@ class ChromosomeCoverageTests(unittest.TestCase):
             legacy_cell = read_depth_table(args.plot.read_text()).find("./tbody/tr/td")
             self.assertEqual(float(legacy_cell.get("data-mean")), 0.5)
             self.assertIsNone(legacy_cell.get("data-median"))
+            self.assertEqual(float(legacy_cell.get("data-uncovered-percent")), 50)
 
     def test_histogramless_window_stats_require_a_single_window_for_exact_pooling(self):
         with tempfile.TemporaryDirectory() as work:

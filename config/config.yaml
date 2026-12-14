@@ -28,6 +28,7 @@ bam_qc:
   chromosome_coverage:
     enable: true
     method: bedcov
+    reference_bases: all
   flagstat:
     enable: true
   collectwgsmetrics:
