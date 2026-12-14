@@ -90,6 +90,22 @@ class WorkflowConfigurationTests(unittest.TestCase):
         for name in ("run_rufus", "telomerecat", "bam2bam", "igv_reports_dnsv", "calibrate_small_variants"):
             self.assertNotIn("rule " + name + ":", output)
 
+    def test_chromosome_scoped_primary_and_structural_callers(self):
+        self.config["ref"]["calling_contigs"] = ["chr1"]
+        cram = self.work / "kid.cram"
+        cram.touch()
+        self.manifest.write_text(self.manifest.read_text().replace(str(self.work / "kid.bam"), str(cram)))
+        self.config["dnSV"] = {"enable": True, "exclude_bed": str(self.exclude),
+                               "GraphTyper2+smoove": {"enable": True}, "Manta": {"enable": True}}
+        _, output = self.dryrun()
+        self.assertGreaterEqual(output.count("-L chr1"), 6)
+        self.assertGreaterEqual(output.count("--region chr1"), 4)
+        self.assertIn("svimmer output/trio_manta_list/FAM1.manta_vcf.lst chr1 --ids", output)
+        self.assertIn("--force_use_input_ref_for_cram_reading", output)
+        self.assertIn(" ::: chr1", output)
+        self.assertIn("for chrom in chr1;", output)
+        self.assertNotIn(" ::: chr1 chr2", output)
+
     def test_child_strand_rule_uses_ped_child_and_optional_cutoffs(self):
         self.config["call_dnm"]["hc"] = {"child_strand_bias": {"max_sor": 2.5, "min_alt_per_strand": 1}}
         _, output = self.dryrun(targets=("output/dnm_vcf/FAM1.dnm.vcf.gz",))

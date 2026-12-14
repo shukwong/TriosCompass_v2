@@ -6,13 +6,14 @@ rule config_manta_joint_call:
         output_dir + '/manta_joint/{fam}/runWorkflow.py',
         output_dir + '/manta_joint/{fam}/runWorkflow.py.config.pickle'
     params:
+        regions = contig_options("--region"),
         prefix = output_dir + '/manta_joint/{fam}',
         bams = lambda w, input: " --bam ".join(input.bams),
         config_command = config["dnSV"]["Manta"].get("config_command", "/manta-1.6.0.centos6_x86_64/bin/configManta.py")
     singularity: tc_container("manta_joint", "docker://kfdrc/manta:1.6.0")
     shell:
         '{params.config_command:q} \
-            --bam {params.bams} \
+            --bam {params.bams} {params.regions:q} \
             --referenceFasta {input.ref} \
             --runDir {params.prefix}'
 

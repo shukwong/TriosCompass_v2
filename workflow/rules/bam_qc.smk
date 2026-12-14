@@ -1,38 +1,48 @@
 # Optional sample QC. Filtered BAMs are exports, never implicit caller inputs.
+include: "cram_compatibility.smk"
+
 _bam_qc = config.get("bam_qc", {})
 _samtools_image = tc_container("samtools", "docker://euformatics/samtools:1.19.2")
 
 if _bam_qc.get("flagstat", {}).get("enable", False):
     rule flagstat:
-        input: get_bam_by_subj
+        input:
+            bam=get_bam_by_subj,
+            ref=lambda w: [genome] if str(get_bam_by_subj(w)).lower().endswith(".cram") else []
         output:
             flagstat=output_dir + "/flagstat/{subj}.flagstat",
             idxstat=output_dir + "/flagstat/{subj}.idxstat"
         threads: config.get("threads", {}).get("flagstat", 2)
-        params: workers=lambda w, threads: max(0, threads - 1)
+        params:
+            workers=lambda w, threads: max(0, threads - 1),
+            ref_option=lambda w, input: ["--input-fmt-option", "reference=" + input.ref[0]] if input.ref else []
         singularity: _samtools_image
         shell:
-            "samtools flagstat -@ {params.workers} {input:q} > {output.flagstat:q}; "
-            "samtools idxstats {input:q} > {output.idxstat:q}"
+            "samtools flagstat -@ {params.workers} {params.ref_option:q} {input.bam:q} > {output.flagstat:q}; "
+            "samtools idxstats {params.ref_option:q} {input.bam:q} > {output.idxstat:q}"
     optional_output.extend([expand(output_dir + "/flagstat/{subj}.flagstat", subj=subjs), expand(output_dir + "/flagstat/{subj}.idxstat", subj=subjs)])
     qc_output.append(expand(output_dir + "/flagstat/{subj}.idxstat", subj=subjs))
 
 if _bam_qc.get("collectwgsmetrics", {}).get("enable", False):
     rule collectwgsmetrics:
-        input: bam=get_bam_by_subj, ref=genome
+        input:
+            bam=get_bam_by_subj, ref=genome,
+            intervals=_bam_qc["collectwgsmetrics"].get("intervals", [])
         output: output_dir + "/collectwgsmetrics/{subj}.collect_wgs_metrics.txt"
         threads: config.get("threads", {}).get("collectwgsmetrics", 1)
         resources:
             mem_mb=_bam_qc["collectwgsmetrics"].get("mem_mb", 64000),
             runtime=_bam_qc["collectwgsmetrics"].get("runtime_minutes", 1440)
-        params: heap_mb=lambda w, resources: max(1, int(resources.mem_mb * 0.8))
+        params:
+            heap_mb=lambda w, resources: max(1, int(resources.mem_mb * 0.8)),
+            interval_arg=lambda w, input: ["INTERVALS=" + str(input.intervals)] if input.intervals else []
         benchmark: output_dir + "/benchmark/collectwgsmetrics/{subj}.tsv"
         singularity: tc_container("picard", "docker://quay.io/biocontainers/picard:2.27.3--hdfd78af_0")
         shell:
             """
             unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS
             picard -Xms1m -Xmx{params.heap_mb}m -XX:+UseSerialGC \
-                CollectWgsMetrics I={input.bam:q} O={output:q} R={input.ref:q}
+                CollectWgsMetrics I={input.bam:q} O={output:q} R={input.ref:q} {params.interval_arg:q}
             """
     optional_output.append(expand(output_dir + "/collectwgsmetrics/{subj}.collect_wgs_metrics.txt", subj=subjs))
     qc_output.append(expand(output_dir + "/collectwgsmetrics/{subj}.collect_wgs_metrics.txt", subj=subjs))
@@ -42,7 +52,7 @@ if _bam_qc.get("collectmultiplemetrics", {}).get("enable", False):
     if _metrics_mode not in ("seq_artifact", "all"):
         raise ValueError("bam_qc.collectmultiplemetrics.mode must be seq_artifact or all")
     rule collectmultiplemetrics:
-        input: bam=get_bam_by_subj, ref=genome
+        input: unpack(legacy_sample_inputs), ref=genome
         output: output_dir + "/collectmultiplemetrics/{subj}/sequencingArtifact.pre_adapter_summary_metrics.txt"
         threads: config.get("threads", {}).get("collectmultiplemetrics", 8)
         resources: gpu=1
@@ -60,7 +70,7 @@ if _bam_qc.get("collectmultiplemetrics", {}).get("enable", False):
 if _bam_qc.get("telomerecat", {}).get("enable", False):
     _telomerecat = _bam_qc["telomerecat"]
     rule telomerecat:
-        input: bam=get_bam_by_subj
+        input: unpack(legacy_sample_inputs)
         output: csv=output_dir + "/telomerecat/{subj}.csv"
         threads: _telomerecat.get("threads", config.get("threads", {}).get("telomerecat", 2))
         resources:
@@ -91,7 +101,7 @@ if _bam_qc.get("telomerecat", {}).get("enable", False):
 if _bam_qc.get("bam2bam", {}).get("enable", False):
     _bam2bam = _bam_qc["bam2bam"]
     rule bam2bam:
-        input: bam=get_bam_by_subj
+        input: bam=get_bam_by_subj, ref=genome
         output:
             redup_bam=output_dir + "/bam2bam/{subj}.triocompass.addRG.redup.bam",
             redup_idx=output_dir + "/bam2bam/{subj}.triocompass.addRG.redup.bam.bai",
@@ -114,7 +124,7 @@ if _bam_qc.get("bam2bam", {}).get("enable", False):
             mkdir -p {params.work:q}
             work=$(mktemp -d {params.work:q}/attempt.XXXXXX)
             echo "Work directory: $work" >&2
-            samtools view -@ {params.workers} -b -F 0x400 -o "$work/redup.bam" {input.bam:q}
+            samtools view -@ {params.workers} -T {input.ref:q} -b -F 0x400 -o "$work/redup.bam" {input.bam:q}
             samtools index -@ {params.workers} "$work/redup.bam"
             samtools view -@ {params.workers} -b -f 0x2 -q 60 -F 0x500 -e 'cigar !~ "[SHPN]" && cigar =~ "M"' -o "$work/selected.bam" "$work/redup.bam"
             samtools sort -m {params.sort_mem}M -@ {params.workers} -T "$work/sort" -o "$work/hmq.bam" "$work/selected.bam"

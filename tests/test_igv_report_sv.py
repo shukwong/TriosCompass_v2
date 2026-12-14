@@ -36,6 +36,15 @@ def decode(uri):
 
 
 class VariantTests(unittest.TestCase):
+    def test_cram_slice_supplies_reference_for_uppercase_extension(self):
+        from unittest.mock import Mock, patch
+        pysam = Mock()
+        with patch.dict(sys.modules, {"pysam": pysam}):
+            sv.slice_alignment({"bam": "child.CRAM"}, [{"chr": "chr1", "start": 1, "end": 2}],
+                               SimpleNamespace(exclude_flags=0, reference="reference.fa"))
+        pysam.view.assert_called_once_with("-b", "-h", "-M", "-F", "0", "-T", "reference.fa",
+                                           "child.CRAM", "chr1:1-2", catch_stdout=True)
+
     def test_source_coordinates_are_not_rewritten(self):
         r = sv.parse_record(vcf_line(info="SVTYPE=DEL;END=400;SVLEN=-199"), 1, [], 50)
         self.assertEqual((r["source_end"], r["source_svlen"]), ("400", "-199"))

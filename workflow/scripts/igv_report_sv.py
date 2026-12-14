@@ -257,7 +257,7 @@ def slice_alignment(member, regions, args):
     """
     import pysam
     options = ["-b", "-h", "-M", "-F", str(args.exclude_flags)]
-    if member["bam"].endswith(".cram"):
+    if member["bam"].lower().endswith(".cram"):
         options += ["-T", args.reference]
     options.append(member["bam"])
     options += ["{}:{}-{}".format(region["chr"], region["start"], region["end"]) for region in regions]

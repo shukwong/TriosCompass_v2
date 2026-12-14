@@ -1,4 +1,5 @@
 import glob
+import re
 from os import path
 
 from snakemake.utils import validate
@@ -8,6 +9,16 @@ from snakemake.utils import validate
 
 # location of genome fasta file with .fa or .fasta ext
 genome = config["ref"]["sequence"]
+calling_contigs = config["ref"].get("calling_contigs", [])
+if (not isinstance(calling_contigs, list)
+        or any(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name)
+               for name in calling_contigs)
+        or len(set(calling_contigs)) != len(calling_contigs)):
+    raise ValueError("ref.calling_contigs must be a list of distinct chromosome names")
+
+
+def contig_options(flag):
+    return [arg for contig in calling_contigs for arg in (flag, contig)]
 
 refFile = os.path.basename(genome)
 refDir = os.path.dirname(genome)

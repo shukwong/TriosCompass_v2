@@ -1,5 +1,12 @@
 TriosCompass expects to use the parent folder of TriosCompass_v2 (the repo clone folder) as the working space, so as to separate the Snakemake workflow from the working space.  
 
+For chromosome-specific runs, set `ref.calling_contigs` to an ordered list such as
+`[chr14]`. DeepVariant, HaplotypeCaller, and both Manta modes use those regions.
+SVimmer and GraphTyper use the same list for merging and genotyping. Without
+the setting, the primary callers use genome-wide defaults and SVimmer and
+GraphTyper use chr1 through chr22. Configure the STR panel and the
+`call_dnm.interval` BED for the same region when enabling those analyses.
+
 Three configure files are required:
 1. *Profile yaml file*: workflow/profiles/<PROFILE_NAME>/config.yaml
 2. *Config yaml file* 
@@ -152,6 +159,21 @@ The shared SV exclusion BED is now `dnSV.exclude_bed`. A nonempty legacy
 is absent or null. Global `dnSV.enable` gates the existing Manta/GraphTyper2/smoove
 branches. Rufus and IGV have independent enable flags. `all` is the default target
 and works with MultiQC disabled.
+
+### CRAM inputs for QC and structural variants
+
+For CRAM samples, Telomerecat, Parabricks CollectMultipleMetrics, and smoove
+share a temporary indexed BAM per sample. Snakemake removes the BAM and BAI
+after their last consumer finishes. The default location is
+`{output_dir}/cram_compatibility`. Set `bam_input.compatibility_dir` to use a
+different directory with room for a decoded BAM per active sample. In a
+multi-node workflow, this directory must be visible to every producing and
+consuming job. Callers that support CRAM continue to receive the primary
+alignment.
+
+For a regional run, `bam_qc.collectwgsmetrics.intervals` accepts the path to
+one Picard interval list with the same sequence dictionary as `ref.sequence`.
+Omitting it preserves the default whole-genome metrics.
 
 ### RUFUS
 

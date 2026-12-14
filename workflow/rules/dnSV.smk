@@ -3,6 +3,7 @@ EXCLUDE_BED = config["dnSV"].get("exclude_bed") or config["dnSV"].get("GraphType
 if not EXCLUDE_BED:
     raise ValueError("Set dnSV.exclude_bed (or the legacy GraphTyper2+smoove.exclude_bed)")
 SV_CALLERS=["smoove", "gt2"]
+sv_contigs = calling_contigs or [f"chr{i}" for i in range(1, 23)]
 
 rule manta_create_run_script:
     input:
@@ -12,11 +13,12 @@ rule manta_create_run_script:
         output_dir + '/manta/{subj}/runWorkflow.py',
         output_dir + '/manta/{subj}/runWorkflow.py.config.pickle'
     params:
+        regions = contig_options("--region"),
         prefix = output_dir + '/manta/{subj}'
     singularity: tc_container("manta", "docker://szarate/manta:v1.6.0")
     shell:
         'configManta.py \
-            --bam {input.bam} \
+            --bam {input.bam} {params.regions:q} \
             --referenceFasta {input.ref} \
             --runDir {params.prefix}'
 
@@ -73,11 +75,10 @@ rule svimmer:
     threads: config["threads"]["svimmer"]
     benchmark:
         "benchmarks/svimmer/{fam}.tsv"
-    # params: 
-    #     cmd = workflow.basedir + "/scripts/svimmer"
+    params: contigs = sv_contigs
     container: tc_container("svimmer", "docker://bioinformatics/svimmer:latest")
     shell: """
-        svimmer {input} chr{{1..22}} --ids --max_distance 50 --max_size_difference 100  --output {output.vcf}
+        svimmer {input} {params.contigs:q} --ids --max_distance 50 --max_size_difference 100  --output {output.vcf}
     """
 
 rule vcfgz:
@@ -108,6 +109,9 @@ rule graphtyper:
     conda: "../envs/graphtyper.yaml"
     container: tc_container("graphtyper")
     params: 
+        contigs = sv_contigs,
+        cram_reference = lambda w, input: ["--force_use_input_ref_for_cram_reading"]
+            if any(str(bam).lower().endswith(".cram") for bam in input.bams) else [],
         prefix = output_dir + "/graphtyper/{fam}",
         workers=lambda w, threads: max(1, threads // 2),
         worker_threads=lambda w, threads: min(2, threads)
@@ -116,9 +120,9 @@ rule graphtyper:
         # To keep the sample in the order:father, mother, child
         echo {input.bams} | tr ' ' '\\n' > {output.bam_lst}
 
-        seq 1 22 | sed -e "s/^/chr/" | parallel --jobs {params.workers} 'graphtyper genotype_sv {input.ref} {input.vcf} --sams={output.bam_lst} --threads={params.worker_threads} --region={{}} --output={params.prefix}'
+        parallel --jobs {params.workers} 'graphtyper genotype_sv {input.ref} {input.vcf} --sams={output.bam_lst} {params.cram_reference:q} --threads={params.worker_threads} --region={{}} --output={params.prefix}' ::: {params.contigs:q}
 
-        echo chr{{1..22}} | tr ' ' '\\n' | while read chrom; do if [[ ! -d {params.prefix}/${{chrom}} ]]; then continue; fi; find {params.prefix}/${{chrom}} -name "*.vcf.gz" | sort; done > {output.vcf_lst}
+        for chrom in {params.contigs:q}; do if [[ ! -d {params.prefix}/${{chrom}} ]]; then continue; fi; find {params.prefix}/${{chrom}} -name "*.vcf.gz" | sort; done > {output.vcf_lst}
 
         bcftools concat --naive --file-list {output.vcf_lst} -Oz -o {output.vcf}
         tabix -p vcf {output.vcf}
@@ -148,8 +152,7 @@ rule graphtyper_filter:
 # using bam as input files
 rule smoove:
     input: 
-        # bams = lambda w: expand(output_dir + "/cram/{id}.cram", id= [person.id for person in families[w.fam]]),
-        bams = get_bams_by_family,
+        unpack(legacy_trio_inputs),
         exclude_bed = EXCLUDE_BED,
         ref = genome
     output:

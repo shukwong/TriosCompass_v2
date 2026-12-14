@@ -21,6 +21,7 @@ rule gatkhc_pb:
         gpu=1
     conda: "../envs/tabix.yaml"
     params: 
+        intervals = contig_options("-L"),
         singularity_cmd = tc_parabricks(),
         bgzip_cmd = tc_exec("tabix", "bgzip"),
         tabix_cmd = tc_exec("tabix", "tabix")
@@ -31,7 +32,7 @@ rule gatkhc_pb:
         pbrun haplotypecaller \
             --gvcf \
             --ref {input.ref} \
-            --in-bam {input.bam} \
+            --in-bam {input.bam} {params.intervals:q} \
             --out-variants {output.gvcf}   
         {params.bgzip_cmd} -c {output.gvcf} > {output.gz}
         {params.tabix_cmd} {output.gz}

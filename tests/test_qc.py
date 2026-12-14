@@ -62,7 +62,7 @@ os.execv(os.environ["SAMTOOLS_REAL"], [os.environ["SAMTOOLS_REAL"], *sys.argv[1:
         subprocess.run([SAMTOOLS, "view", "-b", "-o", str(self.bam), "-"], input=header + "".join(lines), text=True, check=True, capture_output=True)
         subprocess.run([SAMTOOLS, "index", str(self.bam)], check=True, capture_output=True)
 
-    def run_rules(self, qc, threads=None, check=True):
+    def run_rules(self, qc, threads=None, check=True, alignment=None):
         config = {"bam_qc": qc, "threads": threads or {}, "parabricks": {"singularity_cmd": ""}}
         snakefile = self.work / "Snakefile"
         snakefile.write_text(
@@ -71,7 +71,7 @@ os.execv(os.environ["SAMTOOLS_REAL"], [os.environ["SAMTOOLS_REAL"], *sys.argv[1:
             + "output_dir = 'QC output with spaces'\n"
             + "genome = " + repr(str(self.ref)) + "\n"
             + "subjs = ['sample']\noptional_output = []\nqc_output = []\n"
-            + "def get_bam_by_subj(wildcards):\n    return " + repr(str(self.bam)) + "\n"
+            + "def get_bam_by_subj(wildcards):\n    return " + repr(str(alignment or self.bam)) + "\n"
             + "include: " + repr(str(RULE.with_name("runtime.smk"))) + "\n"
             + "include: " + repr(str(RULE)) + "\n"
             + "rule all:\n    default_target: True\n    input: optional_output\n"
@@ -154,6 +154,7 @@ import sys
 args = sys.argv[1:]
 with open(os.environ["TOOL_TRACE"], "a") as trace:
     trace.write(json.dumps({"tool": "telomerecat", "args": args, "cwd": os.getcwd(), "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS")}) + "\\n")
+assert Path(args[-1] + ".bai").is_file()
 output = Path(args[args.index("--output") + 1])
 output.write_text("" if os.environ.get("MOCK_MODE") == "empty" else "Sample,Length\\nsample,1234\\n")
 print("telomerecat diagnostic")
@@ -175,6 +176,60 @@ if os.environ.get("MOCK_MODE") == "fail":
         self.assertIn("attempt.", Path(call["cwd"]).name)
         self.assertEqual(self.output("telomerecat/sample.csv").read_text(), "Sample,Length\nsample,1234\n")
         self.assertIn("telomerecat diagnostic", self.output("logs/telomerecat/sample.log").read_text())
+
+    def test_cram_stages_one_indexed_bam_for_legacy_tools_and_keeps_primary_cram(self):
+        self.make_bam([("read", 99, 60, "10M")])
+        subprocess.run([SAMTOOLS, "faidx", str(self.ref)], check=True)
+        cram = self.bam.with_suffix(".cram")
+        subprocess.run([SAMTOOLS, "view", "-T", str(self.ref), "-C", "-o", str(cram),
+                        str(self.bam)], check=True)
+        subprocess.run([SAMTOOLS, "index", str(cram)], check=True)
+        original = cram.read_bytes()
+        self.install_picard()
+        telomerecat = self.install_telomerecat()
+        self.install("pbrun", '''import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+args = sys.argv[1:]
+assert args[0] == "collectmultiplemetrics"
+bam = Path(args[args.index("--bam") + 1]).resolve()
+assert bam.suffix == ".bam" and Path(str(bam) + ".bai").is_file()
+records = subprocess.check_output([os.environ["SAMTOOLS_REAL"], "view", str(bam), "chr1:20-20"], text=True)
+with open(os.environ["TOOL_TRACE"], "a") as out:
+    out.write(json.dumps({"tool": "pbrun", "bam": str(bam), "records": records}) + "\\n")
+prefix = Path(args[args.index("--out-qc-metrics-dir") + 1])
+(prefix / "sequencingArtifact.pre_adapter_summary_metrics.txt").write_text("metrics\\n")
+''')
+        intervals = self.work / "selected intervals.interval_list"
+        intervals.write_text("@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:1000\nchr1\t1\t1000\t+\ttarget\n")
+        self.run_rules({"telomerecat": {"enable": True, "executable": str(telomerecat)},
+                        "collectmultiplemetrics": {"enable": True}, "flagstat": {"enable": True},
+                        "collectwgsmetrics": {"enable": True, "intervals": str(intervals)}},
+                       alignment=cram)
+        expected_records = subprocess.check_output(
+            [SAMTOOLS, "view", "-T", str(self.ref), str(cram), "chr1:20-20"], text=True)
+        pbrun, = self.traces("pbrun")
+        self.assertEqual(pbrun["records"], expected_records)
+        telomere, = self.traces("telomerecat")
+        self.assertEqual(telomere["args"][-1], pbrun["bam"])
+        samtools_calls = self.traces("samtools")
+        for tool in ("flagstat", "idxstats"):
+            args, = [row["args"] for row in samtools_calls if row["args"][0] == tool]
+            self.assertEqual(args[-1], str(cram))
+            self.assertIn("reference=" + str(self.ref), args)
+        conversions = [row["args"] for row in samtools_calls
+                       if row["args"][0] == "view" and "-b" in row["args"]]
+        self.assertEqual(len(conversions), 1)
+        self.assertEqual(conversions[0][-1], str(cram))
+        picard, = self.traces("picard")
+        self.assertIn("I=" + str(cram), picard["program_args"])
+        self.assertIn("INTERVALS=" + str(intervals), picard["program_args"])
+        self.assertTrue(self.output("flagstat/sample.idxstat").is_file())
+        self.assertEqual(cram.read_bytes(), original)
+        self.assertFalse(Path(pbrun["bam"]).exists())
+        self.assertFalse(Path(pbrun["bam"] + ".bai").exists())
 
     def test_telomerecat_failure_does_not_publish_final_csv(self):
         self.make_bam()

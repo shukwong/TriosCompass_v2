@@ -9,10 +9,12 @@ rule deepvariant_pb:
         gz=output_dir +"/deepvariant_pb/{subj}.deepvariant.g.vcf.gz",
         tbi=output_dir +"/deepvariant_pb/{subj}.deepvariant.g.vcf.gz.tbi"
     threads: config["threads"]["deepvariant_pb"]
+    resources: gpu=1
     benchmark:
         output_dir +"/benchmark/deepvariant_pb/{subj}.tsv"
     conda: "../envs/tabix.yaml"
     params:
+        intervals = contig_options("-L"),
         singularity_cmd = tc_parabricks(),
         bgzip_cmd = tc_exec("tabix", "bgzip"),
         tabix_cmd = tc_exec("tabix", "tabix")
@@ -21,7 +23,7 @@ rule deepvariant_pb:
         pbrun deepvariant \
         --gvcf  \
         --ref {input.ref} \
-        --in-bam {input.bam} \
+        --in-bam {input.bam} {params.intervals:q} \
         --out-variants {output.gvcf} 
         {params.bgzip_cmd} -c {output.gvcf} > {output.gz}
         {params.tabix_cmd} {output.gz}
