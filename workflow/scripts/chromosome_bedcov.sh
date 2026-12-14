@@ -69,14 +69,14 @@ awk '
     BEGIN {
         FS = OFS = "\t"
         window = 1
-        print "reference_contig", "start0", "end0", "length_bp", "sum_depth", "covered_bases", "median_depth", "mode_depth"
+        print "reference_contig", "start0", "end0", "length_bp", "sum_depth", "covered_bases", "median_depth", "mode_depth", "depth_histogram"
     }
     NR == FNR {
         ++n
         bed[n] = $0; contig[n] = $1; start[n] = $2; end[n] = $3
         next
     }
-    function emit(    width, lower, upper, lo, hi, mode, d, cumulative) {
+    function emit(    width, lower, upper, lo, hi, mode, d, cumulative, histogram) {
         width = end[window] - start[window]
         # depth can omit uncovered positions, including entire windows.
         count[0] = width - covered
@@ -90,8 +90,10 @@ awk '
             if (cumulative < lower) lo = d
             if (cumulative < upper) hi = d
             cumulative += count[d]
+            if (count[d] > 0)
+                histogram = histogram (histogram ? "," : "") sprintf("%d:%d", d, count[d])
         }
-        printf "%s\t%.0f\t%d\t%.1f\t%d\n", bed[window], total, covered, (lo + hi) / 2, mode
+        printf "%s\t%.0f\t%d\t%.1f\t%d\t%s\n", bed[window], total, covered, (lo + hi) / 2, mode, histogram
         for (d in count) delete count[d]
         total = covered = max_depth = 0
         ++window

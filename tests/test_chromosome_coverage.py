@@ -8,12 +8,42 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
+from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
 from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workflow/scripts"))
 import chromosome_coverage as qc
+
+
+def read_depth_table(html):
+    class TableParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.table = None
+            self.builder = None
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "table" and dict(attrs).get("id") == "depth-table":
+                self.builder = ElementTree.TreeBuilder()
+            if self.builder is not None:
+                self.builder.start(tag, dict(attrs))
+
+        def handle_endtag(self, tag):
+            if self.builder is not None:
+                self.builder.end(tag)
+                if tag == "table":
+                    self.table = self.builder.close()
+                    self.builder = None
+
+        def handle_data(self, data):
+            if self.builder is not None:
+                self.builder.data(data)
+
+    parser = TableParser()
+    parser.feed(html)
+    return parser.table
 
 
 def profile(x=30, y=0, auto=30):
@@ -175,35 +205,58 @@ class ChromosomeCoverageTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("Alignment/reference", result.stderr)
 
-    def test_window_report_places_absolute_depths_at_genomic_positions(self):
+    def test_report_pools_sampled_bases_into_chromosome_by_sample_matrix(self):
         with tempfile.TemporaryDirectory() as work:
             base = Path(work)
             exact, legacy = base / "exact.tsv", base / "legacy.tsv"
-            qc.write_tsv(exact, qc.WINDOW_DEPTH_FIELDS, [
-                ("chr1", 0, 4, 100, 2, 2, 0.5, 0),
-                ("chr1", 90, 94, 100, 8, 4, 2, 2),
-                ("chr2", 0, 4, 50, 4, 4, 1, 1),
+            # chr1 pooled depths: 0,0,1,2,2,2,3,3,3,3. Neither window has mode 3.
+            qc.write_tsv(exact, qc.WINDOW_HIST_FIELDS, [
+                ("chr1", 0, 4, 100, 4, 2, 0.5, 0, "0:2,1:1,3:1"),
+                ("chr1", 90, 96, 100, 15, 6, 2.5, 2, "2:3,3:3"),
+                ("chrX", 0, 4, 50, 0, 0, 0, 0, "0:4"),
             ])
             qc.write_tsv(legacy, qc.WINDOW_FIELDS, [("chr1", 0, 4, 100, 2, 2)])
+            data = {"new <sample>": qc.read_coverage(exact), "legacy": qc.read_coverage(legacy)}
             args = SimpleNamespace(plot=base / "report.html", heatmap=base / "depth.svg",
                                    chromosomes=base / "chrom.tsv", sex_checks=base / "sex.tsv")
-            qc.write_plot(args, {"current": qc.read_coverage(exact), "legacy": qc.read_coverage(legacy)}, [])
+            qc.write_plot(args, data, [])
             report = args.plot.read_text()
-            for control in ("depth-sample", "depth-statistic", "depth-min", "depth-count"):
+            for control in ("depth-statistic", "depth-min"):
                 self.assertIn(f'id="{control}"', report)
-            for metric in ("median", "mean"):
-                self.assertIn(f'data-default="{metric}"', report)
-            dots = ElementTree.parse(args.heatmap).findall('.//{*}circle[@class="window"]')
-            self.assertEqual(len(dots), 4)
-            first, last, other_chromosome, old = dots
-            self.assertEqual([(float(d.get("data-median")), int(d.get("data-mode"))) for d in dots[:3]],
-                             [(0.5, 0), (2, 2), (1, 1)])
-            self.assertEqual(float(old.get("data-mean")), 0.5)
-            self.assertIsNone(old.get("data-median"))
-            self.assertEqual(first.get("cy"), last.get("cy"))
-            self.assertLess(float(first.get("cx")), float(last.get("cx")))
-            self.assertEqual(first.get("cx"), other_chromosome.get("cx"))
-            self.assertLess(float(first.get("cy")), float(other_chromosome.get("cy")))
+            table = read_depth_table(report)
+            self.assertIsNotNone(table)
+            self.assertEqual([h.text for h in table.findall("./thead/tr/th")],
+                             ["Chromosome", "new <sample>", "legacy"])
+            rows = table.findall("./tbody/tr")
+            self.assertEqual([r.find("th").text for r in rows], list(qc.NUCLEAR))
+            cells = {r.find("th").text: r.findall("td") for r in rows}
+            self.assertTrue(all(len(row) == len(data) for row in cells.values()))
+            chr1, legacy_chr1 = cells["1"]
+            self.assertEqual((float(chr1.get("data-median")), int(chr1.get("data-mode"))), (2, 3))
+            self.assertIsNone(legacy_chr1.get("data-median"))
+            self.assertIsNone(legacy_chr1.get("data-mode"))
+            self.assertIn("NA", "".join(legacy_chr1.itertext()))
+            chr_x, _ = cells["X"]
+            self.assertEqual((float(chr_x.get("data-median")), int(chr_x.get("data-mode"))), (0, 0))
+            for missing in cells["Y"]:
+                self.assertIsNone(missing.get("data-median"))
+                self.assertIn("NA", "".join(missing.itertext()))
+
+            qc.write_plot(args, {"legacy": data["legacy"]}, [])
+            legacy_cell = read_depth_table(args.plot.read_text()).find("./tbody/tr/td")
+            self.assertEqual(float(legacy_cell.get("data-mean")), 0.5)
+            self.assertIsNone(legacy_cell.get("data-median"))
+
+    def test_histogramless_window_stats_require_a_single_window_for_exact_pooling(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "windows.tsv"
+            qc.write_tsv(path, qc.WINDOW_DEPTH_FIELDS, [
+                ("chr1", 0, 4, 100, 2, 2, 0.5, 0), ("chr1", 90, 94, 100, 8, 4, 2, 2),
+                ("chr2", 0, 4, 50, 4, 4, 1, 1),
+            ])
+            data = qc.read_coverage(path)
+            self.assertEqual((data["1"].median_depth, data["1"].mode_depth), (None, None))
+            self.assertEqual((data["2"].median_depth, data["2"].mode_depth), (1, 1))
 
     def test_invalid_bedcov_windows_fail(self):
         with tempfile.TemporaryDirectory() as work:

@@ -786,13 +786,13 @@ TriosCompass produces these outputs.
 
 For human WGS FASTQs, ONYX checks X/Y markers in 50,000 raw read pairs per sample. A mismatch or indeterminate result in either parent stops the workflow before alignment and variant calling. With existing BAMs, supply the optional raw-read manifest to run ONYX on their source FASTQs.
 
-After alignment, the workflow samples 32 evenly spaced 1 kb windows per nuclear chromosome and checks the parental X/Y depth patterns. A parental discrepancy blocks the callers. Open `chromosome_coverage/coverage.html` to explore absolute read depth by genomic position, with one row per chromosome. Choose a sample, switch between per-window median and mode, and enter a minimum depth in × to hide lower-depth windows. The companion `coverage_heatmap.svg` shows the median for all samples. Both stages write per-member decisions to `sex_checks.tsv` in their respective output directories.
+After alignment, the workflow samples 32 evenly spaced 1 kb windows per nuclear chromosome and checks the parental X/Y depth patterns. A parental discrepancy blocks the callers. Open `chromosome_coverage/coverage.html` for a coverage table with chromosomes in rows and samples in columns. Switch between the median and mode of per-base read depth pooled across each chromosome’s sampled windows. Enter a minimum depth in × to hide cells below it. The companion `coverage_heatmap.svg` shows the median table. Both stages write per-member decisions to `sex_checks.tsv` in their respective output directories.
 
 Run the Snakemake target `parental_sex_gate` to generate QC and enforce the checks without running variant callers. [Configuration, outputs and QC targets](config/README.md#chromosome-coverage-and-parental-sex-checks)
 
-Try median and mode on 32 measured windows per sample in the repository’s [interactive GIAB chromosome 22 example](data/giab80x_chromosome_qc/chr22_window_depth.html). At an 80× minimum, HG002 retains 21 windows by median and 16 by mode. Open the downloaded HTML in a browser to use the controls.
+In the GIAB chromosome 22 example, HG002 has a median of 84× and a mode of 75× across 32,000 sampled bases. At an 80× minimum, its median cell is visible and its mode cell is blank. Open the downloaded HTML in a browser to use the controls. [Interactive median and mode table](data/giab80x_chromosome_qc/chr22_window_depth.html)
 
-The archived genome-wide GIAB 80× measurements contain mean depth for 769 windows per sample. The example includes the [interactive genome-wide report](data/giab80x_chromosome_qc/coverage.html), [static window-depth figure](data/giab80x_chromosome_qc/coverage_heatmap.svg), and [sex check summary](data/giab80x_chromosome_qc/trio_qc.tsv).
+The archived genome-wide GIAB 80× window totals provide chromosome means. [Genome-wide coverage table](data/giab80x_chromosome_qc/coverage.html) · [Static table](data/giab80x_chromosome_qc/coverage_heatmap.svg) · [Sex check summary](data/giab80x_chromosome_qc/trio_qc.tsv)
 
 #### MultiQC report
 The MultiQC report is a colletion of QC metrics of NGS data.

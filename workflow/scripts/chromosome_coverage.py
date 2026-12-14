@@ -5,6 +5,7 @@ import csv
 import math
 import os
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
@@ -32,7 +33,8 @@ XY_Y = (0.08, 0.80)
 
 CHROM_FIELDS = ("sample", "chromosome", "reference_contig", "length_bp",
                 "selected_reads", "covered_bases", "covered_percent", "mean_depth",
-                "autosomal_median_depth", "relative_depth", "measurement", "measured_bases", "windows")
+                "autosomal_median_depth", "relative_depth", "measurement", "measured_bases", "windows",
+                "median_depth", "mode_depth")
 CHECK_FIELDS = ("family", "sample", "role", "ped_sex", "expected_pattern", "expectation_source",
                 "autosomal_median_depth", "x_to_autosomes", "y_to_autosomes",
                 "coverage_pattern", "status", "reason")
@@ -59,6 +61,8 @@ class Coverage:
     measured_bases: Optional[int] = None
     windows: Optional[int] = None
     window_depths: Tuple[WindowDepth, ...] = ()
+    median_depth: Optional[float] = None
+    mode_depth: Optional[int] = None
 
     @property
     def breadth(self):
@@ -80,6 +84,33 @@ def canonical(reference):
 
 WINDOW_FIELDS = ("reference_contig", "start0", "end0", "length_bp", "sum_depth", "covered_bases")
 WINDOW_DEPTH_FIELDS = (*WINDOW_FIELDS, "median_depth", "mode_depth")
+WINDOW_HIST_FIELDS = (*WINDOW_DEPTH_FIELDS, "depth_histogram")
+
+
+def parse_histogram(text):
+    counts = Counter()
+    for pair in text.split(","):
+        depth, bases = map(int, pair.split(":"))
+        if depth < 0 or bases <= 0 or depth in counts:
+            raise ValueError("Invalid depth histogram entry")
+        counts[depth] = bases
+    return counts
+
+
+def depth_statistics(counts):
+    """Median and lowest tied mode over individual bases in a depth histogram."""
+    n = sum(counts.values())
+    lower_rank = (n + 1) // 2
+    upper_rank = n // 2 + 1
+    mode = min(counts, key=lambda d: (-counts[d], d))
+    lower = None
+    cumulative = 0
+    for depth in sorted(counts):
+        cumulative += counts[depth]
+        if lower is None and cumulative >= lower_rank:
+            lower = depth
+        if cumulative >= upper_rank:
+            return (lower + depth) / 2, mode
 
 
 @dataclass
@@ -91,10 +122,22 @@ class WindowTotal:
     measured: int = 0
     depth_sum: int = 0
     covered: int = 0
+    counts: Counter = field(default_factory=Counter)
+
+    def coverage(self):
+        median_depth = mode_depth = None
+        if self.counts:
+            median_depth, mode_depth = depth_statistics(self.counts)
+        elif len(self.window_depths) == 1:
+            window = self.window_depths[0]
+            median_depth, mode_depth = window.median_depth, window.mode_depth
+        return Coverage(self.reference, self.length, None, self.covered, self.depth_sum / self.measured,
+                        self.measured, len(self.window_depths), tuple(self.window_depths), median_depth, mode_depth)
 
 
 def read_windows(path, reader):
-    has_depth_stats = tuple(reader.fieldnames) == WINDOW_DEPTH_FIELDS
+    has_histogram = tuple(reader.fieldnames) == WINDOW_HIST_FIELDS
+    has_depth_stats = has_histogram or tuple(reader.fieldnames) == WINDOW_DEPTH_FIELDS
     totals = {}
     for row in reader:
         name = row["reference_contig"]
@@ -120,21 +163,30 @@ def read_windows(path, reader):
             if (not 0 <= median_depth <= depth_sum or not (median_depth * 2).is_integer()
                     or not 0 <= mode_depth <= depth_sum):
                 raise ValueError(f"{path}: invalid window depth for {name} at {start}-{end}")
+        if has_histogram:
+            try:
+                counts = parse_histogram(row["depth_histogram"] or "")
+            except ValueError:
+                raise ValueError(f"{path}: invalid depth histogram for {name} at {start}-{end}") from None
+            if (sum(counts.values()) != end - start or counts[0] != end - start - covered
+                    or sum(depth * n for depth, n in counts.items()) != depth_sum
+                    or depth_statistics(counts) != (median_depth, mode_depth)):
+                raise ValueError(f"{path}: inconsistent depth histogram for {name} at {start}-{end}")
+            entry.counts.update(counts)
         entry.window_depths.append(WindowDepth(start, end, depth_sum / (end - start), median_depth, mode_depth))
         entry.measured += end - start
         entry.depth_sum += depth_sum
         entry.covered += covered
     if not totals:
         raise ValueError(f"{path}: no sampled chromosome windows")
-    return {chrom: Coverage(t.reference, t.length, None, t.covered, t.depth_sum / t.measured,
-                            t.measured, len(t.window_depths), tuple(t.window_depths)) for chrom, t in totals.items()}
+    return {chrom: entry.coverage() for chrom, entry in totals.items()}
 
 
 def read_coverage(path):
     result = {}
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
-        if tuple(reader.fieldnames or ()) in (WINDOW_FIELDS, WINDOW_DEPTH_FIELDS):
+        if tuple(reader.fieldnames or ()) in (WINDOW_FIELDS, WINDOW_DEPTH_FIELDS, WINDOW_HIST_FIELDS):
             return read_windows(path, reader)
         required = {"#rname", "startpos", "endpos", "numreads", "covbases", "meandepth"}
         if not required.issubset(reader.fieldnames or ()):
@@ -227,7 +279,8 @@ def chromosome_rows(all_data):
             yield (sample, chrom, *fields, fmt(auto_depth), fmt(ratio(value, auto_depth)),
                    NA if value is None else value.measurement,
                    NA if value is None else value.measured_length,
-                   NA if value is None or value.windows is None else value.windows)
+                   NA if value is None or value.windows is None else value.windows,
+                   fmt(value.median_depth if value else None), fmt(value.mode_depth if value else None))
 
 
 def write_tsv(path, fields, rows):
@@ -298,10 +351,10 @@ def write_plot(args, all_data, checks):
     whole_samples = {s: d for s, d in all_data.items() if s not in window_samples}
     whole_svg = heatmap_svg(whole_samples) if whole_samples else None
     if window_samples:
-        from window_depth_plot import window_figure
+        from window_depth_plot import coverage_table
 
         chromosomes = [c for c in CHROMOSOMES if c != "MT" or any(c in d for d in window_samples.values())]
-        svg, window_html = window_figure(window_samples, chromosomes)
+        svg, window_html = coverage_table(window_samples, chromosomes)
     else:
         svg, window_html = whole_svg, ""
     heatmap = getattr(args, "heatmap", None)
@@ -316,8 +369,12 @@ th{text-align:left;background:#f3f5f7}
 .depth-controls label{display:grid;gap:.3rem;font-weight:600}.depth-controls select,.depth-controls input{
 font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-height:2.1rem;box-sizing:border-box}
 #depth-min{width:8rem}#depth-count{padding-bottom:.4rem;font-variant-numeric:tabular-nums}
-.depth-panel{overflow-x:auto}.depth-panel svg{display:block;max-width:100%;min-width:680px;height:auto}
-.window:hover{stroke-width:2}
+#depth-table{font-variant-numeric:tabular-nums;color:#142536}
+#depth-table caption{text-align:left;font-weight:600;padding:.6rem 0}
+#depth-table td{padding:0;text-align:center;min-width:5rem}
+#depth-table td span:not([hidden]){display:block;padding:.4rem .75rem}
+#depth-table th[scope=row]{position:sticky;left:0}
+#depth-table th[scope=col]{white-space:nowrap}
 .block{background:#fdd8d6}.review{background:#ffefc6}p{max-width:85ch}</style>
 <h1>Chromosome coverage QC</h1>""")
         blockers = [row for row in checks if row["status"] in BLOCKING]
@@ -330,7 +387,7 @@ font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-
         f.write("<p>")
         links = [(args.chromosomes, "Chromosome coverage TSV"), (args.sex_checks, "Sex checks TSV")]
         if heatmap:
-            links.append((heatmap, "Download window depth (SVG)" if window_samples else "Download heatmap (SVG)"))
+            links.append((heatmap, "Download coverage table (SVG)" if window_samples else "Download heatmap (SVG)"))
         for path, label in links:
             relative_path = quote(os.path.relpath(path, Path(args.plot).parent))
             f.write(f'<a href="{relative_path}">{label}</a> &nbsp; ')
