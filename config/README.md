@@ -170,8 +170,13 @@ rufus:
   runtime_minutes: 5760
 ```
 
-RUFUS receives the workflow reference and PED-derived child/father/mother BAMs.
-The helper checks BAM sample names, stages distinct filenames plus indexes,
+For prealigned inputs, put the child and parent BAM or CRAM paths in the sample
+sheet's existing `BAM` column and set `bam_input.reset_RG: false` to pass them
+directly to RUFUS. Each member can use either format. BAM requires a BAI or CSI
+index and CRAM requires a CRAI. For CRAM, `ref.sequence` must match the encoding
+reference. The wrapper passes it as both `-r` and `-cr` to a CRAM-capable RUFUS
+build. Samtools must be available in the RUFUS environment for header validation.
+The helper checks read-group sample names, stages distinct filenames and indexes,
 and retains each attempt under `{output_dir}/rufus/work/{family}/attempt-*`.
 The reference needs `.fai` and BWA `.amb/.ann/.bwt/.pac/.sa` indexes; the workflow
 provides indexing dependencies. Use the correctness-fixed RUFUS installation

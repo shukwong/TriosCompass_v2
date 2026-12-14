@@ -1,7 +1,8 @@
-"""RUFUS integration contract tests: synthetic BAM headers and a fake caller."""
+"""RUFUS integration contract tests: synthetic headers and a fake caller."""
 import gzip
 import importlib.util
 import json
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -22,6 +23,8 @@ RECORDS = (
     "chr1\t30\tsv\tN\t<DEL>\t30\tPASS\tSVTYPE=DEL;END=130\tGT\t0/1\t0/0\t0/0\n"
     "chr1\t40\tbnd\tN\tN]chr2:20]\t.\tPASS\tSVTYPE=BND\tGT\t0/1\t0/0\t0/0\n"
 )
+
+RUFUS_VCF_SUFFIX = ".generator.V2.overlap.hashcount.fastq.bam.FINAL.vcf.gz"
 
 
 class RufusTests(unittest.TestCase):
@@ -44,11 +47,16 @@ class RufusTests(unittest.TestCase):
             "#!/usr/bin/env python3\n"
             "import gzip, json, pathlib, sys\n"
             "pathlib.Path('argv.json').write_text(json.dumps(sys.argv[1:]))\n"
+            "reads = [sys.argv[i+1] for i, arg in enumerate(sys.argv) if arg in ('-s', '-c')]\n"
+            "for path in reads:\n"
+            "    assert pathlib.Path(path).is_file()\n"
+            "    index = '.crai' if path.endswith('.cram') else '.bai'\n"
+            "    assert pathlib.Path(path + index).is_file()\n"
             "assert all(pathlib.Path(p).is_file() for p in "
-            "['child.bam', 'father.bam', 'mother.bam', 'child.bam.bai', 'father.bam.bai', "
-            "'mother.bam.bai', 'reference.fa', 'reference.fa.fai', 'reference.fa.bwt'])\n"
-            "with gzip.open(" + repr(rufus.FINAL_NAME + ".gz") + ", 'wt') as f:\n"
-            "    f.write(" + repr(HEADER + RECORDS) + ")\n"
+            "['reference.fa', 'reference.fa.fai', 'reference.fa.bwt'])\n"
+            "header = " + repr(HEADER) + ".replace('child.bam\\tfather.bam\\tmother.bam', '\\t'.join(reads))\n"
+            "with gzip.open(reads[0] + " + repr(RUFUS_VCF_SUFFIX) + ", 'wt') as f:\n"
+            "    f.write(header + " + repr(RECORDS) + ")\n"
         )
         self.fake.chmod(0o700)
 
@@ -70,6 +78,30 @@ class RufusTests(unittest.TestCase):
                                settings_json=json.dumps(config), work_dir=str(self.root / "work"),
                                output=str(self.output))
 
+    def cram(self, sample):
+        path = self.root / (sample + " input") / "identical.cram"
+        path.write_bytes(b"CRAM" + ("@RG\tID:reads\tSM:" + sample + "\n").encode())
+        Path(str(path) + ".crai").write_bytes(b"index")
+        return str(path)
+
+    def enable_fake_samtools(self):
+        # Exercise the adapter's header check independently of the installed HTSlib.
+        tool = self.root / "samtools"
+        tool.write_text(
+            "#!/usr/bin/env python3\n"
+            "from pathlib import Path\n"
+            "import sys\n"
+            "assert sys.argv[1] == 'view' and '-H' in sys.argv\n"
+            "path, = [Path(arg) for arg in sys.argv if arg.endswith('.cram')]\n"
+            "data = path.read_bytes()\n"
+            "assert data.startswith(b'CRAM')\n"
+            "sys.stdout.buffer.write(data[4:])\n"
+        )
+        tool.chmod(0o700)
+        env = mock.patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"])
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_fake_caller_orders_trio_preserves_records_and_keeps_attempts(self):
         self.assertEqual(rufus.run(self.args()), 0)
         self.assertEqual(rufus.run(self.args()), 0)
@@ -82,10 +114,51 @@ class RufusTests(unittest.TestCase):
             argv = json.loads((attempt / "argv.json").read_text())
             self.assertEqual(argv, ["-s", "child.bam", "-c", "father.bam", "-c", "mother.bam",
                                     "-r", "reference.fa", "-t", "3", "-k", "25"])
-            self.assertTrue((attempt / (rufus.FINAL_NAME + ".gz")).is_file())
+            self.assertTrue((attempt / ("child.bam" + RUFUS_VCF_SUFFIX)).is_file())
             self.assertEqual((attempt / "mother.bam").resolve(), Path(self.bams[0]).resolve())
         expected_header = HEADER.replace("./child.bam\tfather.bam\tmother.bam", "child\tfather\tmother")
         self.assertEqual(self.output.read_text(), expected_header + RECORDS)
+
+    def test_native_cram_and_mixed_trios_preserve_sample_order_and_publish_vcf(self):
+        self.enable_fake_samtools()
+        for cram_samples in (self.samples, ["father"]):
+            with self.subTest(cram_samples=cram_samples):
+                args = self.args()
+                args.work_dir = str(self.root / ("work-" + "-".join(cram_samples)))
+                args.bams = [self.cram(sample) if sample in cram_samples else bam
+                             for sample, bam in zip(self.samples, self.bams)]
+                # Also exercise indexes with the format extension replaced.
+                father = Path(args.bams[self.samples.index("father")])
+                Path(str(father) + ".crai").rename(father.with_suffix(".crai"))
+                self.assertEqual(rufus.run(args), 0)
+                attempt, = (Path(args.work_dir) / "F").iterdir()
+                names = [sample + (".cram" if sample in cram_samples else ".bam")
+                         for sample in ("child", "father", "mother")]
+                argv = json.loads((attempt / "argv.json").read_text())
+                self.assertEqual(argv, ["-s", names[0], "-c", names[1], "-c", names[2],
+                                        "-r", "reference.fa", "-cr", "reference.fa",
+                                        "-t", "3", "-k", "25"])
+                self.assertTrue((attempt / (names[0] + RUFUS_VCF_SUFFIX)).is_file())
+                header = HEADER.replace("./child.bam\tfather.bam\tmother.bam", "child\tfather\tmother")
+                self.assertEqual(self.output.read_text(), header + RECORDS)
+
+    def test_cram_sample_mismatch_fails_before_caller(self):
+        self.enable_fake_samtools()
+        args = self.args()
+        args.bams[1] = self.cram("mother")
+        with self.assertRaisesRegex(ValueError, "CRAM sample mismatch"):
+            rufus.run(args)
+        self.assertFalse(list((self.root / "work/F").glob("*/argv.json")))
+        self.assertFalse(self.output.exists())
+
+    def test_missing_crai_rejects_bam_index(self):
+        self.enable_fake_samtools()
+        args = self.args()
+        args.bams[1] = self.cram("child")
+        Path(args.bams[1] + ".crai").rename(args.bams[1] + ".bai")
+        with self.assertRaisesRegex(ValueError, "CRAM index"):
+            rufus.run(args)
+        self.assertFalse(self.output.exists())
 
     def test_summary_counts_records_and_classes_without_claiming_all_are_svs(self):
         source = self.root / "mixed.vcf"
@@ -183,10 +256,11 @@ class RufusTests(unittest.TestCase):
         container.touch()
         work = self.root / "work dir"
         work.mkdir()
-        command = rufus.caller_command(
-            {"container": str(container), "runtime": str(runtime), "runtime_args": ["--cleanenv"],
-             "executable": "/opt/rufus/runRufus.sh", "extra_args": ["-m", "5"]},
-            3, work, [self.reference])
+        settings = {"container": str(container), "runtime": str(runtime), "runtime_args": ["--cleanenv"],
+                    "executable": "/opt/rufus/runRufus.sh", "extra_args": ["-m", "5"]}
+        prefix = rufus.execution_prefix(settings, work, [self.reference])
+        trio = [{"staged_bam": role + ".bam"} for role in ("child", "father", "mother")]
+        command = rufus.caller_command(settings, 3, prefix, trio)
         self.assertEqual(command[:3], [str(runtime), "exec", "--cleanenv"])
         self.assertIn(str(work) + ":" + str(work) + ":rw", command)
         self.assertIn(str(self.root) + ":" + str(self.root) + ":ro", command)
@@ -194,13 +268,13 @@ class RufusTests(unittest.TestCase):
         self.assertEqual(command[-2:], ["-m", "5"])
 
     def test_core_arguments_and_minimum_threads_cannot_be_silently_overridden(self):
-        for extra in (["--subject=other.bam"], ["-CLEAN"], ["--threads", "100"]):
+        for extra in (["--subject=other.bam"], ["-CLEAN"], ["--threads", "100"], ["--cramref=other.fa"]):
             with self.assertRaisesRegex(ValueError, "cannot override"):
-                rufus.caller_command({"extra_args": extra}, 3, self.root, [])
+                rufus.caller_command({"extra_args": extra}, 3, [], [])
         with self.assertRaisesRegex(ValueError, ">= 3"):
-            rufus.caller_command({}, 2, self.root, [])
+            rufus.caller_command({}, 2, [], [])
         with self.assertRaisesRegex(ValueError, "list of strings"):
-            rufus.caller_command({"extra_args": "-m 5"}, 3, self.root, [])
+            rufus.caller_command({"extra_args": "-m 5"}, 3, [], [])
 
 
 if __name__ == "__main__":

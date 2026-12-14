@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Run one pedigree-defined RUFUS trio and validate/publish its final VCF.
 
-Only the Python standard library is required. Caller intermediates and the raw
-VCF are retained in a new work directory on every invocation.
+CRAM header checks use samtools in the caller environment. Caller intermediates
+and the raw VCF are retained in a new work directory on every invocation.
 """
+# See AGENTS.md for Biowulf execution and data-handling requirements.
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
@@ -22,14 +23,14 @@ import tempfile
 
 CLASSES = ("SNV", "MNV", "INDEL", "SYMBOLIC", "BND", "MIXED", "OTHER")
 BWA_SUFFIXES = (".amb", ".ann", ".bwt", ".pac", ".sa")
-FINAL_NAME = "child.bam.generator.V2.overlap.hashcount.fastq.bam.FINAL.vcf"
+FINAL_SUFFIX = ".generator.V2.overlap.hashcount.fastq.bam.FINAL.vcf"
 VCF_COLUMNS = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
 
 
 def trio_from_ped(ped, family, samples, bams):
     """Return child/father/mother using PED identifiers, never iteration order."""
     if len(samples) != len(bams) or len(set(samples)) != len(samples):
-        raise ValueError("Sample/BAM lists must have equal lengths and unique sample IDs")
+        raise ValueError("Sample/alignment lists must have equal lengths and unique sample IDs")
     mapping = dict(zip(samples, bams))
     members = {}
     with open(ped) as handle:
@@ -49,20 +50,20 @@ def trio_from_ped(ped, family, samples, bams):
     child = children[0]
     ids = (child[1], child[2], child[3])
     if len(set(ids)) != 3 or any(sample not in members or sample not in mapping for sample in ids):
-        raise ValueError("The child and both distinct parents must be present in PED and BAM mapping")
+        raise ValueError("The child and both distinct parents must be present in PED and alignment mapping")
     trio = []
     for role, sample in zip(("child", "father", "mother"), ids):
         bam = Path(mapping[sample]).expanduser().absolute()
-        if bam.suffix.lower() != ".bam" or not bam.is_file():
-            raise ValueError("RUFUS integration requires a BAM file for " + sample)
+        if bam.suffix.lower() not in (".bam", ".cram") or not bam.is_file():
+            raise ValueError("RUFUS integration requires a BAM or CRAM file for " + sample)
         trio.append({"role": role, "sample": sample, "bam": str(bam)})
     if len({Path(member["bam"]).resolve() for member in trio}) != 3:
-        raise ValueError("The three trio members must use distinct BAM files")
+        raise ValueError("The three trio members must use distinct BAM or CRAM files")
     return trio
 
 
-def validate_bam_sample(path, expected):
-    """Read only the BGZF/gzip BAM text header to check its read-group SM IDs."""
+def bam_header(path):
+    """Read only the BGZF/gzip BAM text header."""
     with gzip.open(path, "rb") as handle:
         if handle.read(4) != b"BAM\x01":
             raise ValueError("Not a BAM file: " + str(path))
@@ -75,22 +76,38 @@ def validate_bam_sample(path, expected):
         raw = handle.read(length)
         if len(raw) != length:
             raise ValueError("Truncated BAM text header: " + str(path))
-    header = raw.decode("utf-8")
+    return raw.decode("utf-8")
+
+
+def validate_alignment_sample(member, prefix, work):
+    path = work / member["staged_bam"]
+    if path.suffix == ".cram":
+        with path.open("rb") as handle:
+            if handle.read(4) != b"CRAM":
+                raise ValueError("Not a CRAM file: " + str(path))
+        header = subprocess.run(
+            prefix + ["samtools", "view", "-H", "-T", "reference.fa", path.name],
+            cwd=work, check=True, stdout=subprocess.PIPE, encoding="utf-8",
+        ).stdout
+    else:
+        header = bam_header(path)
+    expected = member["sample"]
     sample_ids = {field[3:] for line in header.splitlines() if line.startswith("@RG\t")
                   for field in line.split("\t")[1:] if field.startswith("SM:")}
     if sample_ids != {expected}:
-        raise ValueError("BAM sample mismatch for {}: expected {!r}, found {}".format(
-            path, expected, sorted(sample_ids)))
+        raise ValueError("{} sample mismatch for {}: expected {!r}, found {}".format(
+            path.suffix[1:].upper(), member["bam"], expected, sorted(sample_ids)))
 
 
-def find_bam_index(bam):
+def find_alignment_index(bam):
+    extensions = (".crai",) if bam.suffix.lower() == ".cram" else (".bai", ".csi")
     for location in (bam, bam.resolve()):
-        candidates = (Path(str(location) + ".bai"), location.with_suffix(".bai"),
-                      Path(str(location) + ".csi"), location.with_suffix(".csi"))
-        for path in candidates:
-            if path.is_file():
-                return path.absolute()
-    raise ValueError("BAM index (.bai or .csi) is missing for " + str(bam))
+        for extension in extensions:
+            for path in (Path(str(location) + extension), location.with_suffix(extension)):
+                if path.is_file():
+                    return path.absolute()
+    raise ValueError("{} index ({}) is missing for {}".format(
+        bam.suffix[1:].upper(), " or ".join(extensions), bam))
 
 
 def stage_inputs(trio, reference, work):
@@ -98,9 +115,8 @@ def stage_inputs(trio, reference, work):
     sources = []
     for member in trio:
         bam = Path(member["bam"])
-        validate_bam_sample(bam, member["sample"])
-        index = find_bam_index(bam)
-        staged = work / (member["role"] + ".bam")
+        index = find_alignment_index(bam)
+        staged = work / (member["role"] + bam.suffix.lower())
         staged.symlink_to(bam.resolve(strict=True))
         Path(str(staged) + index.suffix).symlink_to(index.resolve())
         member["staged_bam"] = staged.name
@@ -144,39 +160,46 @@ def executable_path(executable):
     return str(Path(resolved).resolve())
 
 
-def caller_command(settings, threads, work, sources):
+def execution_prefix(settings, work, sources):
+    container = settings.get("container")
+    if not container:
+        return []
+    if not isinstance(container, str):
+        raise ValueError("rufus.container must be a path or container URI")
+    runtime = executable_path(settings.get("runtime", "apptainer"))
+    if "://" not in container:
+        container = str(Path(container).expanduser().resolve(strict=True))
+    command = [runtime, "exec"] + string_list(settings, "runtime_args")
+    for parent in sorted({source.parent for source in sources}):
+        if any(character in str(parent) for character in ",:\n"):
+            raise ValueError("Container bind paths cannot contain comma, colon or newline: " + str(parent))
+        command.extend(("--bind", str(parent) + ":" + str(parent) + ":ro"))
+    if any(character in str(work) for character in ",:\n"):
+        raise ValueError("Container work path cannot contain comma, colon or newline")
+    command.extend(("--bind", str(work) + ":" + str(work) + ":rw",
+                    "--pwd", str(work), container))
+    return command
+
+
+def caller_command(settings, threads, prefix, trio):
     threads = positive_integer(threads, "threads", minimum=3)
     kmer = positive_integer(settings.get("kmer_size", 25), "rufus.kmer_size")
     extra = string_list(settings, "extra_args")
     # Core arguments define the biological comparison; do not allow duplicates
     # in the escape hatch to silently replace them or trigger upstream cleanup.
-    reserved = {"-s", "--subject", "-c", "--controls", "-r", "--ref", "-t",
+    reserved = {"-s", "--subject", "-c", "--controls", "-r", "--ref", "-cr", "--cramref", "-t",
                 "--threads", "-k", "--kmersize", "-CLEAN"}
     if any(arg.split("=", 1)[0] in reserved for arg in extra):
         raise ValueError("rufus.extra_args cannot override subject, controls, reference, threads, kmer size or cleanup")
     executable = settings.get("executable", "runRufus.sh")
     if not isinstance(executable, str) or not executable:
         raise ValueError("rufus.executable must be a nonempty string")
-    container = settings.get("container")
-    if container:
-        if not isinstance(container, str):
-            raise ValueError("rufus.container must be a path or container URI")
-        runtime = executable_path(settings.get("runtime", "apptainer"))
-        if "://" not in container:
-            container = str(Path(container).expanduser().resolve(strict=True))
-        command = [runtime, "exec"] + string_list(settings, "runtime_args")
-        for parent in sorted({source.parent for source in sources}):
-            if any(character in str(parent) for character in ",:\n"):
-                raise ValueError("Container bind paths cannot contain comma, colon or newline: " + str(parent))
-            command.extend(("--bind", str(parent) + ":" + str(parent) + ":ro"))
-        if any(character in str(work) for character in ",:\n"):
-            raise ValueError("Container work path cannot contain comma, colon or newline")
-        command.extend(("--bind", str(work) + ":" + str(work) + ":rw",
-                        "--pwd", str(work), container, executable))
-    else:
-        command = [executable_path(executable)]
-    return command + ["-s", "child.bam", "-c", "father.bam", "-c", "mother.bam",
-                      "-r", "reference.fa", "-t", str(threads), "-k", str(kmer)] + extra
+    command = prefix + [executable if prefix else executable_path(executable)]
+    child, father, mother = (member["staged_bam"] for member in trio)
+    command.extend(["-s", child, "-c", father, "-c", mother, "-r", "reference.fa"])
+    if any(name.endswith(".cram") for name in (child, father, mother)):
+        command.extend(["-cr", "reference.fa"])
+    return command + ["-t", str(threads), "-k", str(kmer)] + extra
 
 
 def allele_class(ref, alt):
@@ -220,7 +243,7 @@ def validate_vcf(path, output_handle=None, trio=None):
                 header = fields
                 if trio is not None:
                     expected = [member["staged_bam"] for member in trio]
-                    # RUFUS emits './child.bam' but unprefixed control names.
+                    # RUFUS may prefix the staged subject filename with './'.
                     observed = [name[2:] if name.startswith("./") else name for name in fields[9:]]
                     if observed != expected:
                         raise ValueError("Unexpected RUFUS VCF sample order: expected {}, found {}".format(expected, observed))
@@ -292,7 +315,10 @@ def run(args):
     print("RUFUS work directory: " + str(work), flush=True)
     try:
         sources = stage_inputs(trio, args.reference, work)
-        command = caller_command(settings, args.threads, work, sources)
+        prefix = execution_prefix(settings, work, sources)
+        for member in trio:
+            validate_alignment_sample(member, prefix, work)
+        command = caller_command(settings, args.threads, prefix, trio)
         manifest["command"] = command
         manifest["caller_log"] = str(work / "caller.log")
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
@@ -302,11 +328,12 @@ def run(args):
         with (work / "caller.log").open("w") as handle:
             subprocess.run(command, cwd=work, stdout=handle, stderr=subprocess.STDOUT,
                            env=environment, check=True)
-        final = work / (FINAL_NAME + ".gz")
+        final_name = trio[0]["staged_bam"] + FINAL_SUFFIX
+        final = work / (final_name + ".gz")
         if not final.is_file():
-            final = work / FINAL_NAME
+            final = work / final_name
         if not final.is_file():
-            raise ValueError("RUFUS exited successfully but did not create " + FINAL_NAME + "[.gz]")
+            raise ValueError("RUFUS exited successfully but did not create " + final_name + "[.gz]")
         manifest["counts"] = publish_vcf(final, args.output, trio)
         manifest["raw_final_vcf"] = str(final)
         manifest["status"] = "complete"
