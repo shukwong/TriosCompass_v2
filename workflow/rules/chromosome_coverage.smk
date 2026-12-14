@@ -11,6 +11,12 @@ if _coverage_settings.get("enable", True):
     _coverage_reference_bases = _coverage_settings.get("reference_bases", "all")
     if _coverage_reference_bases not in ("all", "acgt"):
         raise ValueError("bam_qc.chromosome_coverage.reference_bases must be all or acgt")
+    _coverage_mosdepth = _coverage_settings.get("mosdepth_table")
+    if _coverage_mosdepth is not None:
+        if not isinstance(_coverage_mosdepth, str) or not _coverage_mosdepth.strip():
+            raise ValueError("bam_qc.chromosome_coverage.mosdepth_table must be a TSV path")
+        if _coverage_method != "whole" or _coverage_reference_bases != "acgt":
+            raise ValueError("mosdepth_table requires method: whole and reference_bases: acgt")
     _acgt_mode = {"whole": "whole_acgt", "bedcov": "bedcov_windows_acgt"}[_coverage_method]
     _collector_args = [_acgt_mode] if _coverage_reference_bases == "acgt" else []
     _coverage_mem = _coverage_settings.get("mem_mb", 1024 if _coverage_method == "bedcov" else 4096)
@@ -83,18 +89,22 @@ if _coverage_settings.get("enable", True):
             window_plot=workflow.source_path("../scripts/window_depth_plot.py"),
             coverage=expand(rules.chromosome_coverage.output[0], subj=_coverage_samples),
             peds=ped_files,
+            mosdepth=[] if _coverage_mosdepth is None else [_coverage_mosdepth],
             reader=workflow.source_path("../scripts/trio_pedigree.py")
         output:
             chromosomes=_coverage_dir + "/chromosomes.tsv",
             sex_checks=_coverage_dir + "/sex_checks.tsv",
             plot=report(_coverage_dir + "/coverage.html", category="Quality control"),
             heatmap=_coverage_dir + "/coverage_heatmap.svg"
-        params: samples=_coverage_samples
+        params:
+            samples=_coverage_samples,
+            mosdepth_flag="--mosdepth-table" if _coverage_mosdepth is not None else ""
         container: _coverage_python
         shell:
             "python3 {input.script:q} report --coverage {input.coverage:q} --samples {params.samples:q} "
             "--ped {input.peds:q} --chromosomes {output.chromosomes:q} "
-            "--sex-checks {output.sex_checks:q} --plot {output.plot:q} --heatmap {output.heatmap:q}"
+            "--sex-checks {output.sex_checks:q} --plot {output.plot:q} --heatmap {output.heatmap:q} "
+            "{params.mosdepth_flag} {input.mosdepth:q}"
 
     rule parental_sex_gate:
         input:

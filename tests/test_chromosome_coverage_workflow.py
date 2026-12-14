@@ -195,6 +195,30 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         self.assertIn("percent uncovered", (output / "coverage.html").read_text())
         self.assertEqual(self.checks()["mom"]["status"], "MATCH")
 
+    def test_optional_mosdepth_table_only_enters_whole_acgt_report(self):
+        settings = {"method": "whole", "reference_bases": "acgt"}
+        self.config["bam_qc"]["chromosome_coverage"] = settings
+        target = ("chromosome_coverage_qc",)
+        _, output = self.dryrun(targets=target)
+        self.assertNotIn("--mosdepth-table", output)
+
+        table = self.work / "mosdepth comparison.tsv"
+        table.touch()
+        settings["mosdepth_table"] = str(table)
+        _, output = self.dryrun(targets=target)
+        report_input = re.search(r"(?m)^rule chromosome_coverage_report:\n\s+input: ([^\n]+)", output)
+        self.assertIsNotNone(report_input)
+        self.assertIn(str(table), report_input.group(1))
+        self.assertIn(f"--mosdepth-table '{table}'", output)
+        collector_inputs = re.findall(r"(?m)^rule chromosome_coverage:\n\s+input: ([^\n]+)", output)
+        self.assertEqual(len(collector_inputs), 3)
+        self.assertTrue(all(str(table) not in paths for paths in collector_inputs))
+
+        settings["method"] = "bedcov"
+        result, output = self.dryrun(targets=target, expect_success=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mosdepth_table requires method: whole and reference_bases: acgt", output)
+
     def test_existing_index_prefers_latest_populated_sidecar(self):
         older = self.work / "dad.bam.csi"
         older.write_bytes(b"old index")

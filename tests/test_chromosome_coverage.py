@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workflow/scripts")
 import chromosome_coverage as qc
 
 
-def read_depth_table(html):
+def read_depth_table(html, table_id="depth-table"):
     class TableParser(HTMLParser):
         def __init__(self):
             super().__init__()
@@ -25,7 +25,7 @@ def read_depth_table(html):
             self.builder = None
 
         def handle_starttag(self, tag, attrs):
-            if tag == "table" and dict(attrs).get("id") == "depth-table":
+            if tag == "table" and dict(attrs).get("id") == table_id:
                 self.builder = ElementTree.TreeBuilder()
             if self.builder is not None:
                 self.builder.start(tag, dict(attrs))
@@ -284,6 +284,40 @@ class ChromosomeCoverageTests(unittest.TestCase):
             self.assertEqual(float(legacy_cell.get("data-mean")), 0.5)
             self.assertIsNone(legacy_cell.get("data-median"))
             self.assertEqual(float(legacy_cell.get("data-uncovered-percent")), 50)
+
+    def test_mosdepth_report_uses_positive_only_mode_and_retains_zero_median(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            raw = root / "read-depth.tsv"
+            qc.write_tsv(raw, qc.ACGT_FIELDS, [
+                ("chrY", 0, 5, 5, "whole_chromosome_acgt", 5, "0:3,2:2"),
+                ("chr1", 0, 8, 8, "whole_chromosome_acgt", 6, "0:6"),
+            ])
+            data = {"sample": qc.read_coverage(raw)}
+            fields = ("sample", "chromosome", "eligible_acgt_bases", "acgt_mean_x", "acgt_median_x",
+                      "acgt_positive_mode_x", "acgt_uncovered_bases", "acgt_pct_uncovered")
+            records = [("sample", "chrY", 5, 0.4, 0, 1, 3, 60),
+                       ("sample", "chr1", 6, 0, 0, "NA", 6, 100)]
+            tsv = root / "mosdepth.tsv"
+            qc.write_tsv(tsv, fields, records)
+            rows = qc.read_mosdepth_table(tsv, data)
+            args = SimpleNamespace(plot=root / "coverage.html", chromosomes=root / "chromosomes.tsv",
+                                   sex_checks=root / "sex.tsv", mosdepth_table=tsv)
+            qc.write_plot(args, data, [], rows)
+            table = read_depth_table(args.plot.read_text(), "mosdepth-table")
+            cells = {r.find("th").text: r.findall("td") for r in table.findall("./tbody/tr")}
+            self.assertEqual([td.get("data-depth") for td in cells["Y"][:3]], ["0.4", "0", "1"])
+            self.assertEqual(cells["Y"][3].get("data-percent"), "60")
+            self.assertEqual(cells["1"][2].text, "NA")
+            self.assertEqual(cells["1"][3].get("data-percent"), "100")
+            self.assertIn('href="mosdepth.tsv"', args.plot.read_text())
+
+            qc.write_tsv(tsv, fields, [records[0]])
+            with self.assertRaisesRegex(ValueError, "missing mosdepth"):
+                qc.read_mosdepth_table(tsv, data)
+            qc.write_tsv(tsv, fields, [("sample", "chrY", 5, 0.4, 0, 0, 3, 60), records[1]])
+            with self.assertRaisesRegex(ValueError, "positive-depth mode"):
+                qc.read_mosdepth_table(tsv, data)
 
     def test_histogramless_window_stats_require_a_single_window_for_exact_pooling(self):
         with tempfile.TemporaryDirectory() as work:

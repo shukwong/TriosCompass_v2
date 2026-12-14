@@ -217,6 +217,16 @@ The first ONYX run downloads the published `human_hg38_k33_v1` database and chec
 
 Set `reference_bases: acgt` to use only positions with A, C, G or T in the reference FASTA (case-insensitive). Pair it with `method: whole` for every eligible position on each chromosome, or `method: bedcov` for eligible positions in the sampled intervals. Genuine zero-depth eligible positions enter the median and mode. Percent uncovered is 100 × eligible bases at zero depth / all eligible bases. A contig with no eligible bases has undefined depth statistics and percent uncovered (`NA`).
 
+For a whole-chromosome A/C/G/T run, set `bam_qc.chromosome_coverage.mosdepth_table` to a precomputed TSV to show mosdepth mean, median, positive-depth mode and percent uncovered side by side in the HTML. Use the same alignments, reference territory and sample names as the coverage run. Supply one row per sample and chromosome with columns `sample`, `chromosome`, `eligible_acgt_bases`, `acgt_mean_x`, `acgt_median_x`, `acgt_positive_mode_x`, `acgt_uncovered_bases`, and `acgt_pct_uncovered`. The positive mode is the most frequent depth among covered eligible bases. The report reads the supplied TSV directly.
+
+```yaml
+bam_qc:
+  chromosome_coverage:
+    method: whole
+    reference_bases: acgt
+    mosdepth_table: results/mosdepth_acgt.tsv
+```
+
 Both methods use MAPQ ≥20 and exclude unmapped, duplicate, failed-QC, secondary and supplementary records. The autosomal baseline is the median of the mean depths on chromosomes 1–22. X/A and Y/A use the same measurement territory as that baseline. The mean and breadth used for these checks also respect the reference-base setting. A coverage call requires all 24 nuclear contigs, median autosomal depth ≥5×, median autosomal breadth ≥50% and X breadth ≥25%. A missing nuclear chromosome is reported as `NA`. A measured chromosome with no aligned bases has zero depth.
 
 | Coverage pattern | X/A | Y/A | Additional condition |
@@ -234,7 +244,7 @@ Both checks use PED column 5, or the parent ID in the child’s PED record when 
 | `chromosome_coverage/chromosomes.tsv` | Chromosome length and measurement span, eligible bases for A/C/G/T runs, covered and uncovered counts and percentages, mean depth, median, mode, autosomal baseline and relative depth. |
 | `chromosome_coverage/sex_checks.tsv` | Post-alignment parental and child checks, including X/A, Y/A, status and reason. |
 | `chromosome_coverage/coverage_heatmap.svg` | Printable chromosome-by-sample table showing median depth in × and percent uncovered for exact histograms. Whole-contig runs with `reference_bases: all` show the relative chromosome-depth heatmap. |
-| `chromosome_coverage/coverage.html` | Offline pedigree report and coverage table. Chromosomes run down the rows and samples across the columns. Select median or mode to update all depth values together. Each sample cell shows its percent uncovered alongside the depth. |
+| `chromosome_coverage/coverage.html` | Offline pedigree report and coverage table. Chromosomes run down the rows and samples across the columns. The default table switches between median and mode and also shows percent uncovered. With `mosdepth_table` configured, all four mosdepth statistics are visible together. |
 
 The minimum-depth control hides depth values strictly below the cutoff, keeps percent uncovered visible, and preserves every row and column. Zero is a measured depth. `NA` indicates an absent contig, no eligible denominator, or an unavailable statistic. Older files with only window totals support a mean-depth table. Prior files with per-window median and mode also supply exact chromosome values for single-window contigs. Rerun sampled coverage to populate the full median and mode table from older data.
 

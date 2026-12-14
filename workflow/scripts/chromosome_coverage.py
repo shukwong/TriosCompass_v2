@@ -423,7 +423,50 @@ def heatmap_svg(all_data):
     return "\n".join(svg)
 
 
-def write_plot(args, all_data, checks):
+def read_mosdepth_table(path, all_data):
+    """Match a per-chromosome mosdepth summary to the report's A/C/G/T territory."""
+    expected = {(sample, chrom): c for sample, data in all_data.items() for chrom, c in data.items()}
+    if any(c.measurement != "whole_chromosome_acgt" for c in expected.values()):
+        raise ValueError("A mosdepth table requires whole-chromosome A/C/G/T coverage")
+    fields = {"sample", "chromosome", "eligible_acgt_bases", "acgt_uncovered_bases",
+              "acgt_mean_x", "acgt_median_x", "acgt_positive_mode_x", "acgt_pct_uncovered"}
+    rows = {}
+    with open(path, newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        if not fields.issubset(reader.fieldnames or ()):
+            raise ValueError(f"{path}: missing required mosdepth columns")
+        for row in reader:
+            if any(row[k] is None for k in fields):
+                raise ValueError(f"{path}:{reader.line_num}: incomplete mosdepth row")
+            key = row["sample"], canonical(row["chromosome"])
+            if key not in expected or key in rows:
+                raise ValueError(f"{path}:{reader.line_num}: unexpected or duplicate mosdepth row {key}")
+            eligible = int(row["eligible_acgt_bases"])
+            uncovered = int(row["acgt_uncovered_bases"])
+            if eligible != expected[key].eligible_bases or not 0 <= uncovered <= eligible:
+                raise ValueError(f"{path}:{reader.line_num}: incompatible A/C/G/T base counts for {key}")
+            covered = eligible - uncovered
+            mode = row["acgt_positive_mode_x"]
+            if (covered and int(mode) <= 0) or (not covered and mode != NA):
+                raise ValueError(f"{path}:{reader.line_num}: expected a positive-depth mode, or NA if all bases are uncovered")
+            stats = [row[k] for k in ("acgt_mean_x", "acgt_median_x", "acgt_pct_uncovered")]
+            if eligible:
+                mean, med, pct = map(float, stats)
+                if (not all(math.isfinite(v) and v >= 0 for v in (mean, med, pct))
+                        or not 0 <= pct <= 100
+                        or not math.isclose(pct, 100 * uncovered / eligible, abs_tol=0.005)
+                        or (not covered and (mean != 0 or med != 0))):
+                    raise ValueError(f"{path}:{reader.line_num}: invalid mosdepth statistics for {key}")
+            elif stats != [NA, NA, NA]:
+                raise ValueError(f"{path}:{reader.line_num}: expected NA for an empty A/C/G/T territory")
+            rows[key] = row
+    if rows.keys() != expected.keys():
+        missing = sorted(expected.keys() - rows.keys())
+        raise ValueError(f"{path}: missing mosdepth sample/chromosome rows: {missing}")
+    return rows
+
+
+def write_plot(args, all_data, checks, mosdepth_rows=None):
     matrix_samples = {s: d for s, d in all_data.items()
                       if any(v.windows is not None or v.eligible_bases is not None for v in d.values())}
     whole_samples = {s: d for s, d in all_data.items() if s not in matrix_samples}
@@ -433,6 +476,10 @@ def write_plot(args, all_data, checks):
 
         chromosomes = [c for c in CHROMOSOMES if c != "MT" or any(c in d for d in matrix_samples.values())]
         svg, window_html = coverage_table(matrix_samples, chromosomes)
+        if mosdepth_rows is not None:
+            from window_depth_plot import mosdepth_table
+
+            window_html = mosdepth_table(mosdepth_rows, matrix_samples, chromosomes)
     else:
         svg, window_html = whole_svg, ""
     heatmap = getattr(args, "heatmap", None)
@@ -464,9 +511,15 @@ font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-
             reviews = sum(row["status"] != "MATCH" for row in checks)
             f.write(f"<p><strong>No blocking post-alignment parental discrepancies.</strong> {reviews} record(s) flagged for review.</p>")
         f.write("<p>")
-        links = [(args.chromosomes, "Chromosome coverage TSV"), (args.sex_checks, "Sex checks TSV")]
-        if heatmap:
-            links.append((heatmap, "Download coverage table (SVG)" if matrix_samples else "Download heatmap (SVG)"))
+        if mosdepth_rows is not None:
+            links = [(args.mosdepth_table, "Mosdepth chromosome table (TSV)"),
+                     (args.chromosomes, "Read-depth QC (TSV)"), (args.sex_checks, "Sex checks TSV")]
+            if heatmap:
+                links.append((heatmap, "Read-depth QC median (SVG)"))
+        else:
+            links = [(args.chromosomes, "Chromosome coverage TSV"), (args.sex_checks, "Sex checks TSV")]
+            if heatmap:
+                links.append((heatmap, "Download coverage table (SVG)" if matrix_samples else "Download heatmap (SVG)"))
         for path, label in links:
             relative_path = quote(os.path.relpath(path, Path(args.plot).parent))
             f.write(f'<a href="{relative_path}">{label}</a> &nbsp; ')
@@ -500,6 +553,8 @@ def report(args):
     if len(args.samples) != len(args.coverage) or len(set(args.samples)) != len(args.samples):
         raise ValueError("Supply exactly one coverage file per unique sample")
     all_data = {s: read_coverage(p) for s, p in zip(args.samples, args.coverage)}
+    mosdepth_path = getattr(args, "mosdepth_table", None)
+    mosdepth_rows = read_mosdepth_table(mosdepth_path, all_data) if mosdepth_path else None
     members = read_members(args.ped)
     member_ids = {m[1] for m in members}
     missing = sorted(member_ids - all_data.keys())
@@ -509,7 +564,7 @@ def report(args):
     checks = [check_member(m, all_data[m[1]]) for m in members]
     write_tsv(args.chromosomes, CHROM_FIELDS, chromosome_rows(all_data))
     write_tsv(args.sex_checks, CHECK_FIELDS, ([r[k] for k in CHECK_FIELDS] for r in checks))
-    write_plot(args, all_data, checks)
+    write_plot(args, all_data, checks, mosdepth_rows)
 
 
 def gate(args):
@@ -547,6 +602,7 @@ def main():
     for arg in ("chromosomes", "sex-checks", "plot"):
         rep.add_argument("--" + arg, required=True)
     rep.add_argument("--heatmap", help="Write a standalone SVG heatmap")
+    rep.add_argument("--mosdepth-table", help="Display precomputed whole-chromosome A/C/G/T mosdepth statistics")
     check = sub.add_parser("gate")
     check.add_argument("--sex-checks", required=True)
     check.add_argument("--output", required=True)

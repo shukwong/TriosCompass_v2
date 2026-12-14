@@ -168,3 +168,91 @@ INTERACTION = """
 })();
 </script>
 """
+
+
+def mosdepth_table(rows, samples, chromosomes):
+    """Render the optional whole-chromosome mosdepth measurements, grouped by sample."""
+    samples = tuple(samples)
+    metrics = (
+        ("acgt_mean_x", "Mean (×)"),
+        ("acgt_median_x", "Median (×)"),
+        ("acgt_positive_mode_x", "Positive-only mode (×)"),
+        ("acgt_pct_uncovered", "Uncovered (%)"),
+    )
+    parts = ["""<section id="mosdepth-coverage" aria-labelledby="mosdepth-heading">
+<style>
+#mosdepth-table{border-collapse:collapse;font-variant-numeric:tabular-nums}
+#mosdepth-table caption{text-align:left;font-weight:600;padding:.55rem 0}
+#mosdepth-table th,#mosdepth-table td{padding:.4rem .55rem;border:1px solid #ccd5da}
+#mosdepth-table thead th{background:#edf2f5;text-align:center}
+#mosdepth-table tbody th{position:sticky;left:0;background:#f6f8fa;text-align:left}
+#mosdepth-table td{text-align:right;white-space:nowrap}
+#mosdepth-table [scope=colgroup],#mosdepth-table td:nth-child(4n+2){border-left:2px solid #91a3ad}
+#mosdepth-table .below-cutoff{color:#4c5a62;font-size:.85em}
+#mosdepth-scroll{overflow-x:auto}
+#mosdepth-min{width:7em}
+</style>
+<h2 id="mosdepth-heading">Whole-chromosome coverage (mosdepth)</h2>
+<p id="mosdepth-method">Mean and median include all reference A/C/G/T bases, counting uncovered positions
+at 0×. Uncovered is the percentage of those bases at 0×. The positive-only mode uses covered bases
+and takes the lowest depth in a tie. NA indicates missing data, no A/C/G/T bases, or no covered
+bases for the positive-only mode.</p>
+<div id="mosdepth-controls" hidden>
+<label>Minimum depth (×) <input id="mosdepth-min" type="number" min="0" step="any" value="0"></label>
+<output id="mosdepth-count" aria-live="polite"></output>
+</div>
+<div id="mosdepth-scroll"><table id="mosdepth-table" aria-describedby="mosdepth-method">
+<caption>Depth and percent uncovered by sample</caption>
+<colgroup span="1"></colgroup>"""]
+    parts.extend('<colgroup span="4"></colgroup>' for sample in samples)
+    parts.append('<thead><tr><th scope="col" rowspan="2">Chromosome</th>')
+    for sample in samples:
+        parts.append(f'<th scope="colgroup" colspan="4">{escape(sample)}</th>')
+    parts.append("</tr><tr>")
+    for sample in samples:
+        parts.extend(f'<th scope="col">{heading}</th>' for field, heading in metrics)
+    parts.append("</tr></thead><tbody>")
+    for chrom in chromosomes:
+        parts.append(f'<tr><th scope="row">{escape(chrom)}</th>')
+        for sample in samples:
+            values = rows.get((sample, chrom), {})
+            for field, heading in metrics:
+                raw = values.get(field, "NA")
+                if raw == "NA":
+                    parts.append("<td>NA</td>")
+                elif field == "acgt_pct_uncovered":
+                    parts.append(f'<td data-percent="{escape(raw)}" title="{escape(raw)}%">'
+                                 f'{escape(percent_label(float(raw)))}</td>')
+                else:
+                    value = float(raw)
+                    shown = f"{value:,.2f}" if field == "acgt_mean_x" else format(value, ",.1f").rstrip("0").rstrip(".")
+                    parts.append(f'<td data-depth="{escape(raw)}"><span title="{escape(raw)}×">'
+                                 f'{shown}</span><span class="below-cutoff" hidden>Below cutoff</span></td>')
+        parts.append("</tr>")
+    parts.append("""</tbody></table></div>
+<script>
+(() => {
+  const minimum = document.getElementById("mosdepth-min");
+  const count = document.getElementById("mosdepth-count");
+  const depths = document.querySelectorAll("#mosdepth-table td[data-depth]");
+  function update() {
+    if (!minimum.validity.valid) {
+      count.textContent = "Enter a minimum depth of 0 or greater.";
+      return;
+    }
+    const cutoff = minimum.valueAsNumber || 0;
+    let shown = 0;
+    for (const cell of depths) {
+      const below = Number(cell.dataset.depth) < cutoff;
+      cell.firstElementChild.hidden = below;
+      cell.lastElementChild.hidden = !below;
+      if (!below) shown++;
+    }
+    count.textContent = shown + " of " + depths.length + " depth values shown";
+  }
+  document.getElementById("mosdepth-controls").hidden = false;
+  minimum.addEventListener("input", update);
+  update();
+})();
+</script></section>""")
+    return "".join(parts)
