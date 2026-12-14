@@ -61,14 +61,52 @@ if [[ ! -s "$tmp/windows.bed" ]]; then
     echo "No canonical human chromosome in the alignment header of $bam" >&2
     exit 1
 fi
-# 0x704 are excluded by bedcov by default. Also exclude supplementary
-# alignments (0x800), use MAPQ >=20, and skip deleted/skipped reference bases.
-samtools bedcov -j -d 1 -Q 20 -G 0x800 -X --reference "$reference" \
-    "$tmp/windows.bed" "$bam" "$index" > "$tmp/counts"
-cut -f1-4 "$tmp/counts" > "$tmp/observed.bed"
-cmp "$tmp/windows.bed" "$tmp/observed.bed"
-{
-    printf 'reference_contig\tstart0\tend0\tlength_bp\tsum_depth\tcovered_bases\n'
-    cat "$tmp/counts"
-} > "$tmp/report"
+# Fetch overlapping reads once with the supplied index. Clip their depth to
+# the sampled intervals; depth omits deletions/skips and counts both mates.
+samtools view -u -M -L "$tmp/windows.bed" -q 20 -F 0xF04 -T "$reference" -X "$bam" "$index" |
+samtools depth -q 0 -b "$tmp/windows.bed" - |
+awk '
+    BEGIN {
+        FS = OFS = "\t"
+        window = 1
+        print "reference_contig", "start0", "end0", "length_bp", "sum_depth", "covered_bases", "median_depth", "mode_depth"
+    }
+    NR == FNR {
+        ++n
+        bed[n] = $0; contig[n] = $1; start[n] = $2; end[n] = $3
+        next
+    }
+    function emit(    width, lower, upper, lo, hi, mode, d, cumulative) {
+        width = end[window] - start[window]
+        # depth can omit uncovered positions, including entire windows.
+        count[0] = width - covered
+        lower = int((width + 1) / 2)
+        upper = int(width / 2) + 1
+        # Ascending depths choose the smaller mode when frequencies tie.
+        mode = 0
+        for (d = 0; d <= max_depth; ++d) {
+            if (!(d in count)) continue
+            if (count[d] > count[mode]) mode = d
+            if (cumulative < lower) lo = d
+            if (cumulative < upper) hi = d
+            cumulative += count[d]
+        }
+        printf "%s\t%.0f\t%d\t%.1f\t%d\n", bed[window], total, covered, (lo + hi) / 2, mode
+        for (d in count) delete count[d]
+        total = covered = max_depth = 0
+        ++window
+    }
+    {
+        while (window <= n && ($1 != contig[window] || $2 > end[window])) emit()
+        if (window > n || $2 <= start[window]) {
+            print "Unexpected depth position " $1 ":" $2 > "/dev/stderr"
+            exit 1
+        }
+        if ($3 > 0) {
+            ++count[$3]; ++covered; total += $3
+            if ($3 > max_depth) max_depth = $3
+        }
+    }
+    END { while (window <= n) emit() }
+' "$tmp/windows.bed" - > "$tmp/report"
 mv "$tmp/report" "$output"

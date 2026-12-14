@@ -194,7 +194,7 @@ bound read-write. Additional installation binds go in `runtime_args`.
 
 ### Chromosome coverage and parental sex checks
 
-The two checks run by default for human WGS FASTQ input. ONYX reads the original R1/R2 pairs from the alignment PEP and compares each pedigree member with the expected X/Y pattern. Both parents in every family must pass before `fq2bam` or any variant caller starts. After alignment, the workflow measures chromosome depth on the effective BAM or CRAM and generates the heatmap. Callers also depend on that coverage check. Child discrepancies are reported for review.
+The two checks run by default for human WGS FASTQ input. ONYX reads the original R1/R2 pairs from the alignment PEP and compares each pedigree member with the expected X/Y pattern. Both parents in every family must pass before `fq2bam` or any variant caller starts. After alignment, the workflow measures chromosome depth on the effective BAM or CRAM and generates the coverage report. Callers also depend on that coverage check. Child discrepancies are reported for review.
 
 ```yaml
 fastq_input:
@@ -213,7 +213,7 @@ bam_qc:
 
 The first ONYX run downloads the published `human_hg38_k33_v1` database and checks its SHA-256. For offline runs or shared installations, set `fastq_input.onyx.database` to the extracted preset directory containing `build_info.json` and `kmc/k33/`. The workflow supplies a pinned Conda environment and BioContainers image. Set `containers.onyx` to use a local image. For BAM input, supply `fastq_input.onyx.manifest` to apply the same raw-read gate. It is a tab-separated table with `SAMPLE_ID`, `R1` and `R2` columns, one row per pair of files, with paths absolute or relative to that table. BAM-only runs without such a table use the post-alignment gate.
 
-**Post-alignment check.** The default `bedcov` method reads 32 evenly spaced, non-overlapping 1 kb windows per nuclear chromosome. It measures nuclear contigs of 32 kb or less in full. For MT, it uses one centered 1 kb window (or the entire contig if shorter), which bounds work on high-depth mitochondrial reads. Depth and breadth include uncovered positions in the measured intervals. The workflow uses a matching adjacent BAI, CSI or CRAI when available and builds a missing index in the output directory. BAM/CRAM contig names and lengths must agree with the supplied FASTA. To measure whole contigs and obtain selected read counts, set `method: whole`. Resource settings `mem_mb` and `runtime_minutes` can be overridden for either method. [Samtools bedcov](https://www.htslib.org/doc/1.19/samtools-bedcov.html)
+**Post-alignment check.** The default `bedcov` method reads 32 evenly spaced, non-overlapping 1 kb windows per nuclear chromosome. It measures nuclear contigs of 32 kb or less in full. For MT, it uses one centered 1 kb window (or the entire contig if shorter), which bounds work on high-depth mitochondrial reads. Depth and breadth include uncovered positions in the measured intervals. The collector calculates the median and mode of per-base read depth separately for each window. For an even number of bases it averages the two middle depths for the median. A tie for mode uses the smallest tied depth. The workflow uses a matching adjacent BAI, CSI or CRAI when available and builds a missing index in the output directory. BAM/CRAM contig names and lengths must agree with the supplied FASTA. To measure whole contigs and obtain selected read counts, set `method: whole`. Resource settings `mem_mb` and `runtime_minutes` can be overridden for either method.
 
 Both methods use MAPQ ≥20 and exclude unmapped, duplicate, failed-QC, secondary and supplementary records. The autosomal baseline is the median of the mean depths on chromosomes 1–22. X/A and Y/A use the same measurement territory as that baseline. A coverage call requires all 24 nuclear contigs, median autosomal depth ≥5×, median autosomal breadth ≥50% and X breadth ≥25%. A missing nuclear chromosome is reported as `NA`. A measured chromosome with no aligned bases has zero depth.
 
@@ -227,10 +227,13 @@ Both checks use PED column 5, or the parent ID in the child’s PED record when 
 | File under the output directory | Contents |
 | --- | --- |
 | `onyx/sex_checks.tsv` | FASTQ sample size, distinct X and Y markers, ONYX scores, expected and observed patterns, and status for each pedigree member. |
+| `chromosome_coverage/samples/bedcov/{subj}.tsv` | One row per sampled interval with zero-based, half-open coordinates, contig length, summed depth, covered bases, median depth and mode depth. |
 | `chromosome_coverage/chromosomes.tsv` | Chromosome length, measured bases, windows, mean depth, breadth, autosomal baseline and relative depth. Selected read counts are available in whole-contig mode. |
 | `chromosome_coverage/sex_checks.tsv` | Post-alignment parental and child checks, including X/A, Y/A, status and reason. |
-| `chromosome_coverage/coverage_heatmap.svg` | Standalone heatmap of chromosome depth relative to the sample’s autosomal median. |
-| `chromosome_coverage/coverage.html` | Offline heatmap and pedigree report with absolute depth and breadth tooltips. |
+| `chromosome_coverage/coverage_heatmap.svg` | Static window-depth figure for all samples, colored by median depth in ×. Whole-contig runs show the relative chromosome-depth heatmap. |
+| `chromosome_coverage/coverage.html` | Offline pedigree report and interactive window-depth figure. Select a sample and median or mode. Enter a minimum depth in × to hide windows below it. Hover for exact intervals and depths. |
+
+The minimum depth applies to the displayed window statistic. Windows at the cutoff stay visible, and filtering preserves genomic positions. Reports built from older six-column window tables can display each window’s mean. Rerun the sampled coverage measurement to obtain median and mode.
 
 Target `onyx_sex_report` to inspect raw-read results, or `onyx_parental_sex_gate` to enforce them. Target `chromosome_coverage_qc` for the post-alignment report, or `parental_sex_gate` to enforce all enabled parental checks. These targets do not start variant callers. Each stage has its own `enable` switch. After correcting sample assignments or pedigree metadata, rerun the original target.
 

@@ -5,11 +5,11 @@ import csv
 import math
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
 from statistics import median
-from typing import Optional
+from typing import Optional, Tuple
 from urllib.parse import quote
 
 from trio_pedigree import read_members
@@ -41,6 +41,15 @@ NONBLOCKING = {"MATCH", "REVIEW", "CHILD_MISMATCH", "NO_EXPECTATION"}
 
 
 @dataclass(frozen=True)
+class WindowDepth:
+    start: int
+    end: int
+    mean_depth: float
+    median_depth: Optional[float]
+    mode_depth: Optional[int]
+
+
+@dataclass(frozen=True)
 class Coverage:
     reference: str
     length: int
@@ -49,6 +58,7 @@ class Coverage:
     depth: float
     measured_bases: Optional[int] = None
     windows: Optional[int] = None
+    window_depths: Tuple[WindowDepth, ...] = ()
 
     @property
     def breadth(self):
@@ -69,6 +79,7 @@ def canonical(reference):
 
 
 WINDOW_FIELDS = ("reference_contig", "start0", "end0", "length_bp", "sum_depth", "covered_bases")
+WINDOW_DEPTH_FIELDS = (*WINDOW_FIELDS, "median_depth", "mode_depth")
 
 
 @dataclass
@@ -76,14 +87,14 @@ class WindowTotal:
     reference: str
     length: int
     last_end: int = 0
-    windows: int = 0
+    window_depths: list = field(default_factory=list)
     measured: int = 0
     depth_sum: int = 0
     covered: int = 0
 
 
 def read_windows(path, reader):
-    # Each BED row has already been checked against the generated windows by the collector.
+    has_depth_stats = tuple(reader.fieldnames) == WINDOW_DEPTH_FIELDS
     totals = {}
     for row in reader:
         name = row["reference_contig"]
@@ -99,21 +110,31 @@ def read_windows(path, reader):
         if entry.reference != name or entry.length != length or entry.last_end > start:
             raise ValueError(f"{path}: inconsistent or overlapping windows for {chrom}")
         entry.last_end = end
-        entry.windows += 1
+        median_depth = mode_depth = None
+        if has_depth_stats:
+            try:
+                median_depth = float(row["median_depth"])
+                mode_depth = int(row["mode_depth"])
+            except (TypeError, ValueError):
+                raise ValueError(f"{path}: invalid window depth for {name} at {start}-{end}") from None
+            if (not 0 <= median_depth <= depth_sum or not (median_depth * 2).is_integer()
+                    or not 0 <= mode_depth <= depth_sum):
+                raise ValueError(f"{path}: invalid window depth for {name} at {start}-{end}")
+        entry.window_depths.append(WindowDepth(start, end, depth_sum / (end - start), median_depth, mode_depth))
         entry.measured += end - start
         entry.depth_sum += depth_sum
         entry.covered += covered
     if not totals:
         raise ValueError(f"{path}: no sampled chromosome windows")
     return {chrom: Coverage(t.reference, t.length, None, t.covered, t.depth_sum / t.measured,
-                            t.measured, t.windows) for chrom, t in totals.items()}
+                            t.measured, len(t.window_depths), tuple(t.window_depths)) for chrom, t in totals.items()}
 
 
 def read_coverage(path):
     result = {}
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
-        if tuple(reader.fieldnames or ()) == WINDOW_FIELDS:
+        if tuple(reader.fieldnames or ()) in (WINDOW_FIELDS, WINDOW_DEPTH_FIELDS):
             return read_windows(path, reader)
         required = {"#rname", "startpos", "endpos", "numreads", "covbases", "meandepth"}
         if not required.issubset(reader.fieldnames or ()):
@@ -273,15 +294,30 @@ def heatmap_svg(all_data):
 
 
 def write_plot(args, all_data, checks):
-    svg = heatmap_svg(all_data)
+    window_samples = {s: d for s, d in all_data.items() if any(v.window_depths for v in d.values())}
+    whole_samples = {s: d for s, d in all_data.items() if s not in window_samples}
+    whole_svg = heatmap_svg(whole_samples) if whole_samples else None
+    if window_samples:
+        from window_depth_plot import window_figure
+
+        chromosomes = [c for c in CHROMOSOMES if c != "MT" or any(c in d for d in window_samples.values())]
+        svg, window_html = window_figure(window_samples, chromosomes)
+    else:
+        svg, window_html = whole_svg, ""
     heatmap = getattr(args, "heatmap", None)
     if heatmap:
         Path(heatmap).write_text(svg + "\n", encoding="utf-8")
-    with open(args.plot, "w") as f:
-        f.write("""<!doctype html><html lang="en"><meta charset="utf-8"><title>Chromosome coverage QC</title>
+    with open(args.plot, "w", encoding="utf-8") as f:
+        f.write("""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chromosome coverage QC</title>
 <style>body{font:16px system-ui,sans-serif;color:#142536;margin:2rem}section{overflow-x:auto}
 table{border-collapse:collapse;margin-bottom:1.5rem;font-size:.87rem}th,td{padding:.4rem .45rem;border:1px solid #ccc}
 th{text-align:left;background:#f3f5f7}
+.depth-controls{display:flex;flex-wrap:wrap;align-items:end;gap:1rem;margin:1rem 0}
+.depth-controls label{display:grid;gap:.3rem;font-weight:600}.depth-controls select,.depth-controls input{
+font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-height:2.1rem;box-sizing:border-box}
+#depth-min{width:8rem}#depth-count{padding-bottom:.4rem;font-variant-numeric:tabular-nums}
+.depth-panel{overflow-x:auto}.depth-panel svg{display:block;max-width:100%;min-width:680px;height:auto}
+.window:hover{stroke-width:2}
 .block{background:#fdd8d6}.review{background:#ffefc6}p{max-width:85ch}</style>
 <h1>Chromosome coverage QC</h1>""")
         blockers = [row for row in checks if row["status"] in BLOCKING]
@@ -294,11 +330,13 @@ th{text-align:left;background:#f3f5f7}
         f.write("<p>")
         links = [(args.chromosomes, "Chromosome coverage TSV"), (args.sex_checks, "Sex checks TSV")]
         if heatmap:
-            links.append((heatmap, "Download heatmap (SVG)"))
+            links.append((heatmap, "Download window depth (SVG)" if window_samples else "Download heatmap (SVG)"))
         for path, label in links:
             relative_path = quote(os.path.relpath(path, Path(args.plot).parent))
             f.write(f'<a href="{relative_path}">{label}</a> &nbsp; ')
-        f.write("</p><h2>Sex matches PED</h2><p>Observed X/Y coverage is compared with the sex recorded "
+        f.write("</p>")
+        f.write(window_html)
+        f.write("<h2>Sex matches PED</h2><p>Observed X/Y coverage is compared with the sex recorded "
                 "in the PED file. When a parent's sex code is missing, the parental role supplies the "
                 "expected sex.</p><section><table><thead><tr>")
         display = {"family": "Family", "sample": "Sample", "role": "Role", "expected_pattern": "Expected",
@@ -317,13 +355,9 @@ th{text-align:left;background:#f3f5f7}
                 f"XX-like requires X/A {XX_X[0]:g}–{XX_X[1]:g} and Y/A ≤{XX_Y_MAX:g}. "
                 f"XY-like requires X/A {XY_X[0]:g}–{XY_X[1]:g}, Y/A {XY_Y[0]:g}–{XY_Y[1]:g} "
                 f"and Y breadth ≥{MIN_XY_Y_BREADTH:.0%}.</p>")
-        f.write("<h2>Depth by chromosome</h2>")
-        if any(value.windows is not None for data in all_data.values() for value in data.values()):
-            f.write("<p>Indexed bedcov measurements use 32 evenly spaced 1 kb windows per nuclear chromosome. "
-                    "Nuclear chromosomes of 32 kb or less are measured in full. MT uses one centered "
-                    "1 kb window, or its full length when shorter. Depth and breadth include "
-                    "uncovered bases in the measured intervals.</p>")
-        f.write(f"<section>{svg}</section></html>\n")
+        if whole_svg:
+            f.write(f"<h2>Whole-chromosome depth</h2><section>{whole_svg}</section>")
+        f.write("</html>\n")
 
 
 def report(args):

@@ -73,6 +73,7 @@ if _coverage_settings.get("enable", True):
     rule chromosome_coverage_report:
         input:
             script=_coverage_script,
+            window_plot=workflow.source_path("../scripts/window_depth_plot.py"),
             coverage=expand(rules.chromosome_coverage.output[0], subj=_coverage_samples),
             peds=ped_files,
             reader=workflow.source_path("../scripts/trio_pedigree.py")

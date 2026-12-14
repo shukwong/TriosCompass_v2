@@ -118,13 +118,22 @@ class ChromosomeCoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             base = Path(work)
             ref = base / "ref.fa"
-            ref.write_text(">chr1\n" + "A" * 64000 + "\n>chrM\n" + mt_length * "A" + "\n")
+            ref.write_text(">chr1\n" + "A" * 64000 + "\n>chr2\nAAAA\n>chr3\nAAAAA\n>chrM\n"
+                           + mt_length * "A" + "\n")
             subprocess.run(["samtools", "faidx", ref], check=True)
-            header = f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:64000\n@SQ\tSN:chrM\tLN:{mt_length}\n"
+            header = ("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:64000\n"
+                      f"@SQ\tSN:chr2\tLN:4\n@SQ\tSN:chr3\tLN:5\n@SQ\tSN:chrM\tLN:{mt_length}\n")
             sam = [header]
             for read, flag, mq in (("kept", 0, 20), ("low", 0, 19), ("sec", 256, 60),
                                     ("dup", 1024, 60), ("supp", 2048, 60), ("qc", 512, 60)):
                 sam.append(f"{read}\t{flag}\tchr1\t501\t{mq}\t3M2D2M2N1M\t*\t0\t0\tAAAAAA\tIIIIII\n")
+            # Per-base depths [1, 1, 4, 4] tie at a nonzero mode; [0, 2, 2, 2, 0]
+            # includes both uncovered ends of an odd-length window.
+            sam.append("base\t0\tchr2\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\n")
+            for i in range(3):
+                sam.append(f"end{i}\t0\tchr2\t3\t60\t2M\t*\t0\t0\tAA\tII\n")
+            for i in range(2):
+                sam.append(f"mid{i}\t0\tchr3\t2\t60\t3M\t*\t0\t0\tAAA\tIII\n")
             bam = base / "reads.bam"
             subprocess.run(["samtools", "view", "-b", "-o", bam, "-"], input="".join(sam),
                            text=True, check=True)
@@ -150,6 +159,11 @@ class ChromosomeCoverageTests(unittest.TestCase):
                     start = max(0, (mt_length - 1000) // 2)
                     self.assertEqual([(int(r["start0"]), int(r["end0"])) for r in mt_rows],
                                      [(start, start + min(1000, mt_length))])
+                    self.assertEqual(chrom.window_depths[0], qc.WindowDepth(500, 1500, 0.006, 0, 0))
+                    self.assertEqual(values["2"].window_depths, (qc.WindowDepth(0, 4, 2.5, 2.5, 1),))
+                    self.assertEqual(values["3"].window_depths, (qc.WindowDepth(0, 5, 1.2, 2, 2),))
+                    self.assertEqual(values["MT"].window_depths[0].median_depth, 0)
+                    self.assertEqual(values["MT"].window_depths[0].mode_depth, 0)
                     self.assertIsNone(chrom.reads)
                     row = next(qc.chromosome_rows({"sample": values}))
                     self.assertEqual((row[4], row[10], row[11]), ("NA", "bedcov_windows", 32000))
@@ -160,6 +174,36 @@ class ChromosomeCoverageTests(unittest.TestCase):
                                             text=True, stderr=subprocess.PIPE)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("Alignment/reference", result.stderr)
+
+    def test_window_report_places_absolute_depths_at_genomic_positions(self):
+        with tempfile.TemporaryDirectory() as work:
+            base = Path(work)
+            exact, legacy = base / "exact.tsv", base / "legacy.tsv"
+            qc.write_tsv(exact, qc.WINDOW_DEPTH_FIELDS, [
+                ("chr1", 0, 4, 100, 2, 2, 0.5, 0),
+                ("chr1", 90, 94, 100, 8, 4, 2, 2),
+                ("chr2", 0, 4, 50, 4, 4, 1, 1),
+            ])
+            qc.write_tsv(legacy, qc.WINDOW_FIELDS, [("chr1", 0, 4, 100, 2, 2)])
+            args = SimpleNamespace(plot=base / "report.html", heatmap=base / "depth.svg",
+                                   chromosomes=base / "chrom.tsv", sex_checks=base / "sex.tsv")
+            qc.write_plot(args, {"current": qc.read_coverage(exact), "legacy": qc.read_coverage(legacy)}, [])
+            report = args.plot.read_text()
+            for control in ("depth-sample", "depth-statistic", "depth-min", "depth-count"):
+                self.assertIn(f'id="{control}"', report)
+            for metric in ("median", "mean"):
+                self.assertIn(f'data-default="{metric}"', report)
+            dots = ElementTree.parse(args.heatmap).findall('.//{*}circle[@class="window"]')
+            self.assertEqual(len(dots), 4)
+            first, last, other_chromosome, old = dots
+            self.assertEqual([(float(d.get("data-median")), int(d.get("data-mode"))) for d in dots[:3]],
+                             [(0.5, 0), (2, 2), (1, 1)])
+            self.assertEqual(float(old.get("data-mean")), 0.5)
+            self.assertIsNone(old.get("data-median"))
+            self.assertEqual(first.get("cy"), last.get("cy"))
+            self.assertLess(float(first.get("cx")), float(last.get("cx")))
+            self.assertEqual(first.get("cx"), other_chromosome.get("cx"))
+            self.assertLess(float(first.get("cy")), float(other_chromosome.get("cy")))
 
     def test_invalid_bedcov_windows_fail(self):
         with tempfile.TemporaryDirectory() as work:

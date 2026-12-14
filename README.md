@@ -786,11 +786,13 @@ TriosCompass produces these outputs.
 
 For human WGS FASTQs, ONYX checks X/Y markers in 50,000 raw read pairs per sample. A mismatch or indeterminate result in either parent stops the workflow before alignment and variant calling. With existing BAMs, supply the optional raw-read manifest to run ONYX on their source FASTQs.
 
-After alignment, `samtools bedcov` samples 32 evenly spaced 1 kb windows per nuclear chromosome and checks the parental X/Y depth patterns. A parental discrepancy blocks the callers. Open `chromosome_coverage/coverage.html` for depth and breadth, or use `coverage_heatmap.svg` from the same directory. Both stages write per-member decisions to `sex_checks.tsv` in their respective output directories.
+After alignment, the workflow samples 32 evenly spaced 1 kb windows per nuclear chromosome and checks the parental X/Y depth patterns. A parental discrepancy blocks the callers. Open `chromosome_coverage/coverage.html` to explore absolute read depth by genomic position, with one row per chromosome. Choose a sample, switch between per-window median and mode, and enter a minimum depth in × to hide lower-depth windows. The companion `coverage_heatmap.svg` shows the median for all samples. Both stages write per-member decisions to `sex_checks.tsv` in their respective output directories.
 
 Run the Snakemake target `parental_sex_gate` to generate QC and enforce the checks without running variant callers. [Configuration, outputs and QC targets](config/README.md#chromosome-coverage-and-parental-sex-checks)
 
-The GIAB 80× example includes the [sex check summary](data/giab80x_chromosome_qc/trio_qc.tsv), [chromosome heatmap](data/giab80x_chromosome_qc/coverage_heatmap.svg), and [offline QC report](data/giab80x_chromosome_qc/coverage.html).
+Try median and mode on 32 measured windows per sample in the repository’s [interactive GIAB chromosome 22 example](data/giab80x_chromosome_qc/chr22_window_depth.html). At an 80× minimum, HG002 retains 21 windows by median and 16 by mode. Open the downloaded HTML in a browser to use the controls.
+
+The archived genome-wide GIAB 80× measurements contain mean depth for 769 windows per sample. The example includes the [interactive genome-wide report](data/giab80x_chromosome_qc/coverage.html), [static window-depth figure](data/giab80x_chromosome_qc/coverage_heatmap.svg), and [sex check summary](data/giab80x_chromosome_qc/trio_qc.tsv).
 
 #### MultiQC report
 The MultiQC report is a colletion of QC metrics of NGS data.

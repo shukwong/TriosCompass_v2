@@ -1,0 +1,249 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GIAB trio · chromosome 22 window depth</title><style>body{font:16px system-ui,sans-serif;color:#142536;margin:2rem}section{overflow-x:auto}
+table{border-collapse:collapse;margin-bottom:1.5rem;font-size:.87rem}th,td{padding:.4rem .45rem;border:1px solid #ccc}
+th{text-align:left;background:#f3f5f7}
+.depth-controls{display:flex;flex-wrap:wrap;align-items:end;gap:1rem;margin:1rem 0}
+.depth-controls label{display:grid;gap:.3rem;font-weight:600}.depth-controls select,.depth-controls input{
+font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-height:2.1rem;box-sizing:border-box}
+#depth-min{width:8rem}#depth-count{padding-bottom:.4rem;font-variant-numeric:tabular-nums}
+.depth-panel{overflow-x:auto}.depth-panel svg{display:block;max-width:100%;min-width:680px;height:auto}
+.window:hover{stroke-width:2}
+.block{background:#fdd8d6}.review{background:#ffefc6}p{max-width:85ch}</style><h1>GIAB trio · chromosome 22</h1><p>Read depth from 32 evenly spaced 1 kb windows in GRCh38 chr22:34,000,001–35,000,000. Each sample comes from the regional GIAB BAM included with TriosCompass. Depth includes reads with mapping quality ≥20 after excluding unmapped, secondary, supplementary, duplicate and QC-failed alignments.</p>
+<h2>Sampled window depth</h2>
+<p>Each dot marks the midpoint of one measured window. Hover over a dot for its interval and depth.
+The line marks the reference span shown. Uncovered bases count as 0×. When modes tie, the lowest depth is shown.</p>
+<div class="depth-controls">
+<label>Sample <select id="depth-sample"><option value="0">HG002_NA24385_son</option><option value="1">HG003_NA24149_father</option><option value="2">HG004_NA24143_mother</option></select></label>
+<label>Window statistic <select id="depth-statistic">
+<option value="median">Median</option><option value="mode">Mode</option>
+<option value="mean">Mean</option></select></label>
+<label>Minimum depth (×) <input id="depth-min" type="number" min="0" step="any" value="0"></label>
+<output id="depth-count" aria-live="polite"></output>
+</div>
+<noscript><p>Enable JavaScript to switch samples or filter windows.</p></noscript>
+<div class="depth-panel" data-default="median"><svg xmlns="http://www.w3.org/2000/svg" width="1040" height="160" viewBox="0 0 1040 160" role="img" aria-label="HG002_NA24385_son sampled window depth">
+<title>HG002_NA24385_son — absolute depth by chromosome and genomic position</title>
+<rect width="100%" height="100%" fill="white"/>
+<g font-family="system-ui,sans-serif" font-size="12" fill="#193342">
+<text x="12" y="25" font-size="19" font-weight="bold">HG002_NA24385_son · <tspan class="depth-metric">Median</tspan> window depth</text>
+<text x="12" y="53" font-weight="bold">Depth (×)</text>
+<defs><linearGradient id="depth-scale-0">
+<stop offset="0.0000" stop-color="#dce7ec"/>
+<stop offset="0.0833" stop-color="#acdfe0"/>
+<stop offset="0.2500" stop-color="#68bdc2"/>
+<stop offset="0.5000" stop-color="#258d9c"/>
+<stop offset="0.7500" stop-color="#235983"/>
+<stop offset="1.0000" stop-color="#50245f"/>
+</linearGradient></defs><rect x="90" y="41" width="360" height="10" fill="url(#depth-scale-0)"/>
+<text x="90" y="66" text-anchor="middle">0</text>
+<text x="120" y="66" text-anchor="middle">10</text>
+<text x="180" y="66" text-anchor="middle">30</text>
+<text x="270" y="66" text-anchor="middle">60</text>
+<text x="360" y="66" text-anchor="middle">90</text>
+<text x="450" y="66" text-anchor="middle">≥120</text>
+<path d="M64.00,72 V106" stroke="#e2e9ed"/><text x="64.00" y="126" text-anchor="middle">34</text>
+<path d="M254.40,72 V106" stroke="#e2e9ed"/><text x="254.40" y="126" text-anchor="middle">34.2</text>
+<path d="M444.80,72 V106" stroke="#e2e9ed"/><text x="444.80" y="126" text-anchor="middle">34.4</text>
+<path d="M635.20,72 V106" stroke="#e2e9ed"/><text x="635.20" y="126" text-anchor="middle">34.6</text>
+<path d="M825.60,72 V106" stroke="#e2e9ed"/><text x="825.60" y="126" text-anchor="middle">34.8</text>
+<path d="M1016.00,72 V106" stroke="#e2e9ed"/><text x="1016.00" y="126" text-anchor="middle">35</text>
+<text x="540" y="151" text-anchor="middle">Position on chromosome (Mb)</text>
+<text x="52" y="100" text-anchor="end" font-weight="bold">22</text>
+<path d="M64,96 H1016.00" stroke="#bbc9cf"/>
+<circle class="window" cx="78.88" cy="96" r="4" fill="#247d94" stroke="#294654" stroke-width=".45" data-median="69.0" data-mode="58" data-mode-color="#29909f"><title>chr22:34,015,126–34,016,125 · median 69×, mode 58×</title></circle>
+<circle class="window" cx="108.62" cy="96" r="4" fill="#236287" stroke="#294654" stroke-width=".45" data-median="85.0" data-mode="83" data-mode-color="#236589"><title>chr22:34,046,376–34,047,375 · median 85×, mode 83×</title></circle>
+<circle class="window" cx="138.38" cy="96" r="4" fill="#235c84" stroke="#294654" stroke-width=".45" data-median="88.5" data-mode="88" data-mode-color="#235c85"><title>chr22:34,077,626–34,078,625 · median 88.5×, mode 88×</title></circle>
+<circle class="window" cx="168.12" cy="96" r="4" fill="#258196" stroke="#294654" stroke-width=".45" data-median="67.0" data-mode="51" data-mode-color="#399ba7"><title>chr22:34,108,876–34,109,875 · median 67×, mode 51×</title></circle>
+<circle class="window" cx="197.88" cy="96" r="4" fill="#2a507d" stroke="#294654" stroke-width=".45" data-median="95.0" data-mode="74" data-mode-color="#247590"><title>chr22:34,140,126–34,141,125 · median 95×, mode 74×</title></circle>
+<circle class="window" cx="227.62" cy="96" r="4" fill="#2e4d7b" stroke="#294654" stroke-width=".45" data-median="97.0" data-mode="101" data-mode-color="#344676"><title>chr22:34,171,376–34,172,375 · median 97×, mode 101×</title></circle>
+<circle class="window" cx="257.38" cy="96" r="4" fill="#344676" stroke="#294654" stroke-width=".45" data-median="101.0" data-mode="104" data-mode-color="#384072"><title>chr22:34,202,626–34,203,625 · median 101×, mode 104×</title></circle>
+<circle class="window" cx="287.12" cy="96" r="4" fill="#3b3d70" stroke="#294654" stroke-width=".45" data-median="106.0" data-mode="109" data-mode-color="#40376c"><title>chr22:34,233,876–34,234,875 · median 106×, mode 109×</title></circle>
+<circle class="window" cx="316.88" cy="96" r="4" fill="#235c85" stroke="#294654" stroke-width=".45" data-median="88.0" data-mode="100" data-mode-color="#324777"><title>chr22:34,265,126–34,266,125 · median 88×, mode 100×</title></circle>
+<circle class="window" cx="346.62" cy="96" r="4" fill="#247691" stroke="#294654" stroke-width=".45" data-median="73.0" data-mode="73" data-mode-color="#247691"><title>chr22:34,296,376–34,297,375 · median 73×, mode 73×</title></circle>
+<circle class="window" cx="376.38" cy="96" r="4" fill="#2a507d" stroke="#294654" stroke-width=".45" data-median="95.0" data-mode="72" data-mode-color="#247892"><title>chr22:34,327,626–34,328,625 · median 95×, mode 72×</title></circle>
+<circle class="window" cx="406.12" cy="96" r="4" fill="#2e4d7b" stroke="#294654" stroke-width=".45" data-median="97.0" data-mode="98" data-mode-color="#2f4b79"><title>chr22:34,358,876–34,359,875 · median 97×, mode 98×</title></circle>
+<circle class="window" cx="435.88" cy="96" r="4" fill="#258397" stroke="#294654" stroke-width=".45" data-median="66.0" data-mode="65" data-mode-color="#258498"><title>chr22:34,390,126–34,391,125 · median 66×, mode 65×</title></circle>
+<circle class="window" cx="465.62" cy="96" r="4" fill="#50245f" stroke="#294654" stroke-width=".45" data-median="120.5" data-mode="121" data-mode-color="#50245f"><title>chr22:34,421,376–34,422,375 · median 120.5×, mode 121×</title></circle>
+<circle class="window" cx="495.38" cy="96" r="4" fill="#247c94" stroke="#294654" stroke-width=".45" data-median="70.0" data-mode="60" data-mode-color="#258d9c"><title>chr22:34,452,626–34,453,625 · median 70×, mode 60×</title></circle>
+<circle class="window" cx="525.12" cy="96" r="4" fill="#235e86" stroke="#294654" stroke-width=".45" data-median="87.0" data-mode="88" data-mode-color="#235c85"><title>chr22:34,483,876–34,484,875 · median 87×, mode 88×</title></circle>
+<circle class="window" cx="554.88" cy="96" r="4" fill="#24698a" stroke="#294654" stroke-width=".45" data-median="81.0" data-mode="81" data-mode-color="#24698a"><title>chr22:34,515,126–34,516,125 · median 81×, mode 81×</title></circle>
+<circle class="window" cx="584.62" cy="96" r="4" fill="#344676" stroke="#294654" stroke-width=".45" data-median="101.0" data-mode="108" data-mode-color="#3e396d"><title>chr22:34,546,376–34,547,375 · median 101×, mode 108×</title></circle>
+<circle class="window" cx="614.38" cy="96" r="4" fill="#2f4b79" stroke="#294654" stroke-width=".45" data-median="98.0" data-mode="97" data-mode-color="#2e4d7b"><title>chr22:34,577,626–34,578,625 · median 98×, mode 97×</title></circle>
+<circle class="window" cx="644.12" cy="96" r="4" fill="#235b84" stroke="#294654" stroke-width=".45" data-median="89.0" data-mode="89" data-mode-color="#235b84"><title>chr22:34,608,876–34,609,875 · median 89×, mode 89×</title></circle>
+<circle class="window" cx="673.88" cy="96" r="4" fill="#247390" stroke="#294654" stroke-width=".45" data-median="75.0" data-mode="75" data-mode-color="#247390"><title>chr22:34,640,126–34,641,125 · median 75×, mode 75×</title></circle>
+<circle class="window" cx="703.62" cy="96" r="4" fill="#265581" stroke="#294654" stroke-width=".45" data-median="92.0" data-mode="84" data-mode-color="#236388"><title>chr22:34,671,376–34,672,375 · median 92×, mode 84×</title></circle>
+<circle class="window" cx="733.38" cy="96" r="4" fill="#24678a" stroke="#294654" stroke-width=".45" data-median="82.0" data-mode="79" data-mode-color="#246c8c"><title>chr22:34,702,626–34,703,625 · median 82×, mode 79×</title></circle>
+<circle class="window" cx="763.12" cy="96" r="4" fill="#2c4e7c" stroke="#294654" stroke-width=".45" data-median="96.0" data-mode="75" data-mode-color="#247390"><title>chr22:34,733,876–34,734,875 · median 96×, mode 75×</title></circle>
+<circle class="window" cx="792.88" cy="96" r="4" fill="#236287" stroke="#294654" stroke-width=".45" data-median="85.0" data-mode="83" data-mode-color="#236589"><title>chr22:34,765,126–34,766,125 · median 85×, mode 83×</title></circle>
+<circle class="window" cx="822.62" cy="96" r="4" fill="#246a8b" stroke="#294654" stroke-width=".45" data-median="80.0" data-mode="81" data-mode-color="#24698a"><title>chr22:34,796,376–34,797,375 · median 80×, mode 81×</title></circle>
+<circle class="window" cx="852.38" cy="96" r="4" fill="#235b84" stroke="#294654" stroke-width=".45" data-median="89.0" data-mode="76" data-mode-color="#24718f"><title>chr22:34,827,626–34,828,625 · median 89×, mode 76×</title></circle>
+<circle class="window" cx="882.12" cy="96" r="4" fill="#247c94" stroke="#294654" stroke-width=".45" data-median="70.0" data-mode="72" data-mode-color="#247892"><title>chr22:34,858,876–34,859,875 · median 70×, mode 72×</title></circle>
+<circle class="window" cx="911.88" cy="96" r="4" fill="#247892" stroke="#294654" stroke-width=".45" data-median="72.0" data-mode="75" data-mode-color="#247390"><title>chr22:34,890,126–34,891,125 · median 72×, mode 75×</title></circle>
+<circle class="window" cx="941.62" cy="96" r="4" fill="#247691" stroke="#294654" stroke-width=".45" data-median="73.0" data-mode="66" data-mode-color="#258397"><title>chr22:34,921,376–34,922,375 · median 73×, mode 66×</title></circle>
+<circle class="window" cx="971.38" cy="96" r="4" fill="#247a93" stroke="#294654" stroke-width=".45" data-median="71.0" data-mode="69" data-mode-color="#247d94"><title>chr22:34,952,626–34,953,625 · median 71×, mode 69×</title></circle>
+<circle class="window" cx="1001.12" cy="96" r="4" fill="#246e8d" stroke="#294654" stroke-width=".45" data-median="78.0" data-mode="78" data-mode-color="#246e8d"><title>chr22:34,983,876–34,984,875 · median 78×, mode 78×</title></circle>
+</g></svg></div><div class="depth-panel" data-default="median" hidden><svg xmlns="http://www.w3.org/2000/svg" width="1040" height="160" viewBox="0 0 1040 160" role="img" aria-label="HG003_NA24149_father sampled window depth">
+<title>HG003_NA24149_father — absolute depth by chromosome and genomic position</title>
+<rect width="100%" height="100%" fill="white"/>
+<g font-family="system-ui,sans-serif" font-size="12" fill="#193342">
+<text x="12" y="25" font-size="19" font-weight="bold">HG003_NA24149_father · <tspan class="depth-metric">Median</tspan> window depth</text>
+<text x="12" y="53" font-weight="bold">Depth (×)</text>
+<defs><linearGradient id="depth-scale-1">
+<stop offset="0.0000" stop-color="#dce7ec"/>
+<stop offset="0.0833" stop-color="#acdfe0"/>
+<stop offset="0.2500" stop-color="#68bdc2"/>
+<stop offset="0.5000" stop-color="#258d9c"/>
+<stop offset="0.7500" stop-color="#235983"/>
+<stop offset="1.0000" stop-color="#50245f"/>
+</linearGradient></defs><rect x="90" y="41" width="360" height="10" fill="url(#depth-scale-1)"/>
+<text x="90" y="66" text-anchor="middle">0</text>
+<text x="120" y="66" text-anchor="middle">10</text>
+<text x="180" y="66" text-anchor="middle">30</text>
+<text x="270" y="66" text-anchor="middle">60</text>
+<text x="360" y="66" text-anchor="middle">90</text>
+<text x="450" y="66" text-anchor="middle">≥120</text>
+<path d="M64.00,72 V106" stroke="#e2e9ed"/><text x="64.00" y="126" text-anchor="middle">34</text>
+<path d="M254.40,72 V106" stroke="#e2e9ed"/><text x="254.40" y="126" text-anchor="middle">34.2</text>
+<path d="M444.80,72 V106" stroke="#e2e9ed"/><text x="444.80" y="126" text-anchor="middle">34.4</text>
+<path d="M635.20,72 V106" stroke="#e2e9ed"/><text x="635.20" y="126" text-anchor="middle">34.6</text>
+<path d="M825.60,72 V106" stroke="#e2e9ed"/><text x="825.60" y="126" text-anchor="middle">34.8</text>
+<path d="M1016.00,72 V106" stroke="#e2e9ed"/><text x="1016.00" y="126" text-anchor="middle">35</text>
+<text x="540" y="151" text-anchor="middle">Position on chromosome (Mb)</text>
+<text x="52" y="100" text-anchor="end" font-weight="bold">22</text>
+<path d="M64,96 H1016.00" stroke="#bbc9cf"/>
+<circle class="window" cx="78.88" cy="96" r="4" fill="#258699" stroke="#294654" stroke-width=".45" data-median="64.0" data-mode="61" data-mode-color="#258b9b"><title>chr22:34,015,126–34,016,125 · median 64×, mode 61×</title></circle>
+<circle class="window" cx="108.62" cy="96" r="4" fill="#236287" stroke="#294654" stroke-width=".45" data-median="85.0" data-mode="69" data-mode-color="#247d94"><title>chr22:34,046,376–34,047,375 · median 85×, mode 69×</title></circle>
+<circle class="window" cx="138.38" cy="96" r="4" fill="#235b84" stroke="#294654" stroke-width=".45" data-median="89.0" data-mode="87" data-mode-color="#235e86"><title>chr22:34,077,626–34,078,625 · median 89×, mode 87×</title></circle>
+<circle class="window" cx="168.12" cy="96" r="4" fill="#258699" stroke="#294654" stroke-width=".45" data-median="64.0" data-mode="68" data-mode-color="#247f95"><title>chr22:34,108,876–34,109,875 · median 64×, mode 68×</title></circle>
+<circle class="window" cx="197.88" cy="96" r="4" fill="#304978" stroke="#294654" stroke-width=".45" data-median="99.0" data-mode="98" data-mode-color="#2f4b79"><title>chr22:34,140,126–34,141,125 · median 99×, mode 98×</title></circle>
+<circle class="window" cx="227.62" cy="96" r="4" fill="#245782" stroke="#294654" stroke-width=".45" data-median="91.0" data-mode="87" data-mode-color="#235e86"><title>chr22:34,171,376–34,172,375 · median 91×, mode 87×</title></circle>
+<circle class="window" cx="257.38" cy="96" r="4" fill="#235b84" stroke="#294654" stroke-width=".45" data-median="89.0" data-mode="87" data-mode-color="#235e86"><title>chr22:34,202,626–34,203,625 · median 89×, mode 87×</title></circle>
+<circle class="window" cx="287.12" cy="96" r="4" fill="#245782" stroke="#294654" stroke-width=".45" data-median="91.0" data-mode="86" data-mode-color="#236086"><title>chr22:34,233,876–34,234,875 · median 91×, mode 86×</title></circle>
+<circle class="window" cx="316.88" cy="96" r="4" fill="#2e4d7b" stroke="#294654" stroke-width=".45" data-median="97.0" data-mode="99" data-mode-color="#304978"><title>chr22:34,265,126–34,266,125 · median 97×, mode 99×</title></circle>
+<circle class="window" cx="346.62" cy="96" r="4" fill="#247590" stroke="#294654" stroke-width=".45" data-median="74.0" data-mode="69" data-mode-color="#247d94"><title>chr22:34,296,376–34,297,375 · median 74×, mode 69×</title></circle>
+<circle class="window" cx="376.38" cy="96" r="4" fill="#245782" stroke="#294654" stroke-width=".45" data-median="91.0" data-mode="88" data-mode-color="#235c85"><title>chr22:34,327,626–34,328,625 · median 91×, mode 88×</title></circle>
+<circle class="window" cx="406.12" cy="96" r="4" fill="#304978" stroke="#294654" stroke-width=".45" data-median="99.0" data-mode="106" data-mode-color="#3b3d70"><title>chr22:34,358,876–34,359,875 · median 99×, mode 106×</title></circle>
+<circle class="window" cx="435.88" cy="96" r="4" fill="#258196" stroke="#294654" stroke-width=".45" data-median="67.0" data-mode="65" data-mode-color="#258498"><title>chr22:34,390,126–34,391,125 · median 67×, mode 65×</title></circle>
+<circle class="window" cx="465.62" cy="96" r="4" fill="#40376c" stroke="#294654" stroke-width=".45" data-median="109.0" data-mode="106" data-mode-color="#3b3d70"><title>chr22:34,421,376–34,422,375 · median 109×, mode 106×</title></circle>
+<circle class="window" cx="495.38" cy="96" r="4" fill="#247590" stroke="#294654" stroke-width=".45" data-median="74.0" data-mode="77" data-mode-color="#24708e"><title>chr22:34,452,626–34,453,625 · median 74×, mode 77×</title></circle>
+<circle class="window" cx="525.12" cy="96" r="4" fill="#236388" stroke="#294654" stroke-width=".45" data-median="84.0" data-mode="85" data-mode-color="#236287"><title>chr22:34,483,876–34,484,875 · median 84×, mode 85×</title></circle>
+<circle class="window" cx="554.88" cy="96" r="4" fill="#246e8d" stroke="#294654" stroke-width=".45" data-median="78.0" data-mode="76" data-mode-color="#24718f"><title>chr22:34,515,126–34,516,125 · median 78×, mode 76×</title></circle>
+<circle class="window" cx="584.62" cy="96" r="4" fill="#3e396d" stroke="#294654" stroke-width=".45" data-median="108.0" data-mode="113" data-mode-color="#463067"><title>chr22:34,546,376–34,547,375 · median 108×, mode 113×</title></circle>
+<circle class="window" cx="614.38" cy="96" r="4" fill="#2a507d" stroke="#294654" stroke-width=".45" data-median="95.0" data-mode="104" data-mode-color="#384072"><title>chr22:34,577,626–34,578,625 · median 95×, mode 104×</title></circle>
+<circle class="window" cx="644.12" cy="96" r="4" fill="#245782" stroke="#294654" stroke-width=".45" data-median="91.0" data-mode="80" data-mode-color="#246a8b"><title>chr22:34,608,876–34,609,875 · median 91×, mode 80×</title></circle>
+<circle class="window" cx="673.88" cy="96" r="4" fill="#247a93" stroke="#294654" stroke-width=".45" data-median="71.0" data-mode="62" data-mode-color="#258a9a"><title>chr22:34,640,126–34,641,125 · median 71×, mode 62×</title></circle>
+<circle class="window" cx="703.62" cy="96" r="4" fill="#236287" stroke="#294654" stroke-width=".45" data-median="85.0" data-mode="80" data-mode-color="#246a8b"><title>chr22:34,671,376–34,672,375 · median 85×, mode 80×</title></circle>
+<circle class="window" cx="733.38" cy="96" r="4" fill="#24698a" stroke="#294654" stroke-width=".45" data-median="81.0" data-mode="74" data-mode-color="#247590"><title>chr22:34,702,626–34,703,625 · median 81×, mode 74×</title></circle>
+<circle class="window" cx="763.12" cy="96" r="4" fill="#236086" stroke="#294654" stroke-width=".45" data-median="86.0" data-mode="93" data-mode-color="#28547f"><title>chr22:34,733,876–34,734,875 · median 86×, mode 93×</title></circle>
+<circle class="window" cx="792.88" cy="96" r="4" fill="#235c85" stroke="#294654" stroke-width=".45" data-median="88.0" data-mode="89" data-mode-color="#235b84"><title>chr22:34,765,126–34,766,125 · median 88×, mode 89×</title></circle>
+<circle class="window" cx="822.62" cy="96" r="4" fill="#235b84" stroke="#294654" stroke-width=".45" data-median="89.0" data-mode="84" data-mode-color="#236388"><title>chr22:34,796,376–34,797,375 · median 89×, mode 84×</title></circle>
+<circle class="window" cx="852.38" cy="96" r="4" fill="#24698a" stroke="#294654" stroke-width=".45" data-median="81.0" data-mode="69" data-mode-color="#247d94"><title>chr22:34,827,626–34,828,625 · median 81×, mode 69×</title></circle>
+<circle class="window" cx="882.12" cy="96" r="4" fill="#24708e" stroke="#294654" stroke-width=".45" data-median="77.0" data-mode="79" data-mode-color="#246c8c"><title>chr22:34,858,876–34,859,875 · median 77×, mode 79×</title></circle>
+<circle class="window" cx="911.88" cy="96" r="4" fill="#247691" stroke="#294654" stroke-width=".45" data-median="73.0" data-mode="71" data-mode-color="#247a93"><title>chr22:34,890,126–34,891,125 · median 73×, mode 71×</title></circle>
+<circle class="window" cx="941.62" cy="96" r="4" fill="#2e4d7b" stroke="#294654" stroke-width=".45" data-median="97.0" data-mode="101" data-mode-color="#344676"><title>chr22:34,921,376–34,922,375 · median 97×, mode 101×</title></circle>
+<circle class="window" cx="971.38" cy="96" r="4" fill="#258a9a" stroke="#294654" stroke-width=".45" data-median="62.0" data-mode="54" data-mode-color="#3297a4"><title>chr22:34,952,626–34,953,625 · median 62×, mode 54×</title></circle>
+<circle class="window" cx="1001.12" cy="96" r="4" fill="#247590" stroke="#294654" stroke-width=".45" data-median="74.0" data-mode="70" data-mode-color="#247c94"><title>chr22:34,983,876–34,984,875 · median 74×, mode 70×</title></circle>
+</g></svg></div><div class="depth-panel" data-default="median" hidden><svg xmlns="http://www.w3.org/2000/svg" width="1040" height="160" viewBox="0 0 1040 160" role="img" aria-label="HG004_NA24143_mother sampled window depth">
+<title>HG004_NA24143_mother — absolute depth by chromosome and genomic position</title>
+<rect width="100%" height="100%" fill="white"/>
+<g font-family="system-ui,sans-serif" font-size="12" fill="#193342">
+<text x="12" y="25" font-size="19" font-weight="bold">HG004_NA24143_mother · <tspan class="depth-metric">Median</tspan> window depth</text>
+<text x="12" y="53" font-weight="bold">Depth (×)</text>
+<defs><linearGradient id="depth-scale-2">
+<stop offset="0.0000" stop-color="#dce7ec"/>
+<stop offset="0.0833" stop-color="#acdfe0"/>
+<stop offset="0.2500" stop-color="#68bdc2"/>
+<stop offset="0.5000" stop-color="#258d9c"/>
+<stop offset="0.7500" stop-color="#235983"/>
+<stop offset="1.0000" stop-color="#50245f"/>
+</linearGradient></defs><rect x="90" y="41" width="360" height="10" fill="url(#depth-scale-2)"/>
+<text x="90" y="66" text-anchor="middle">0</text>
+<text x="120" y="66" text-anchor="middle">10</text>
+<text x="180" y="66" text-anchor="middle">30</text>
+<text x="270" y="66" text-anchor="middle">60</text>
+<text x="360" y="66" text-anchor="middle">90</text>
+<text x="450" y="66" text-anchor="middle">≥120</text>
+<path d="M64.00,72 V106" stroke="#e2e9ed"/><text x="64.00" y="126" text-anchor="middle">34</text>
+<path d="M254.40,72 V106" stroke="#e2e9ed"/><text x="254.40" y="126" text-anchor="middle">34.2</text>
+<path d="M444.80,72 V106" stroke="#e2e9ed"/><text x="444.80" y="126" text-anchor="middle">34.4</text>
+<path d="M635.20,72 V106" stroke="#e2e9ed"/><text x="635.20" y="126" text-anchor="middle">34.6</text>
+<path d="M825.60,72 V106" stroke="#e2e9ed"/><text x="825.60" y="126" text-anchor="middle">34.8</text>
+<path d="M1016.00,72 V106" stroke="#e2e9ed"/><text x="1016.00" y="126" text-anchor="middle">35</text>
+<text x="540" y="151" text-anchor="middle">Position on chromosome (Mb)</text>
+<text x="52" y="100" text-anchor="end" font-weight="bold">22</text>
+<path d="M64,96 H1016.00" stroke="#bbc9cf"/>
+<circle class="window" cx="78.88" cy="96" r="4" fill="#258498" stroke="#294654" stroke-width=".45" data-median="65.0" data-mode="66" data-mode-color="#258397"><title>chr22:34,015,126–34,016,125 · median 65×, mode 66×</title></circle>
+<circle class="window" cx="108.62" cy="96" r="4" fill="#235e86" stroke="#294654" stroke-width=".45" data-median="87.0" data-mode="82" data-mode-color="#24678a"><title>chr22:34,046,376–34,047,375 · median 87×, mode 82×</title></circle>
+<circle class="window" cx="138.38" cy="96" r="4" fill="#236287" stroke="#294654" stroke-width=".45" data-median="85.0" data-mode="74" data-mode-color="#247590"><title>chr22:34,077,626–34,078,625 · median 85×, mode 74×</title></circle>
+<circle class="window" cx="168.12" cy="96" r="4" fill="#258699" stroke="#294654" stroke-width=".45" data-median="64.0" data-mode="56" data-mode-color="#2e93a1"><title>chr22:34,108,876–34,109,875 · median 64×, mode 56×</title></circle>
+<circle class="window" cx="197.88" cy="96" r="4" fill="#2f4b79" stroke="#294654" stroke-width=".45" data-median="98.0" data-mode="100" data-mode-color="#324777"><title>chr22:34,140,126–34,141,125 · median 98×, mode 100×</title></circle>
+<circle class="window" cx="227.62" cy="96" r="4" fill="#235983" stroke="#294654" stroke-width=".45" data-median="90.0" data-mode="85" data-mode-color="#236287"><title>chr22:34,171,376–34,172,375 · median 90×, mode 85×</title></circle>
+<circle class="window" cx="257.38" cy="96" r="4" fill="#235b84" stroke="#294654" stroke-width=".45" data-median="89.0" data-mode="90" data-mode-color="#235983"><title>chr22:34,202,626–34,203,625 · median 89×, mode 90×</title></circle>
+<circle class="window" cx="287.12" cy="96" r="4" fill="#236086" stroke="#294654" stroke-width=".45" data-median="86.0" data-mode="85" data-mode-color="#236287"><title>chr22:34,233,876–34,234,875 · median 86×, mode 85×</title></circle>
+<circle class="window" cx="316.88" cy="96" r="4" fill="#235c85" stroke="#294654" stroke-width=".45" data-median="88.0" data-mode="84" data-mode-color="#236388"><title>chr22:34,265,126–34,266,125 · median 88×, mode 84×</title></circle>
+<circle class="window" cx="346.62" cy="96" r="4" fill="#236287" stroke="#294654" stroke-width=".45" data-median="85.0" data-mode="90" data-mode-color="#235983"><title>chr22:34,296,376–34,297,375 · median 85×, mode 90×</title></circle>
+<circle class="window" cx="376.38" cy="96" r="4" fill="#236086" stroke="#294654" stroke-width=".45" data-median="86.0" data-mode="110" data-mode-color="#41366b"><title>chr22:34,327,626–34,328,625 · median 86×, mode 110×</title></circle>
+<circle class="window" cx="406.12" cy="96" r="4" fill="#235c85" stroke="#294654" stroke-width=".45" data-median="88.0" data-mode="90" data-mode-color="#235983"><title>chr22:34,358,876–34,359,875 · median 88×, mode 90×</title></circle>
+<circle class="window" cx="435.88" cy="96" r="4" fill="#247d94" stroke="#294654" stroke-width=".45" data-median="69.0" data-mode="72" data-mode-color="#247892"><title>chr22:34,390,126–34,391,125 · median 69×, mode 72×</title></circle>
+<circle class="window" cx="465.62" cy="96" r="4" fill="#4a2b64" stroke="#294654" stroke-width=".45" data-median="116.0" data-mode="112" data-mode-color="#443269"><title>chr22:34,421,376–34,422,375 · median 116×, mode 112×</title></circle>
+<circle class="window" cx="495.38" cy="96" r="4" fill="#235e86" stroke="#294654" stroke-width=".45" data-median="87.0" data-mode="90" data-mode-color="#235983"><title>chr22:34,452,626–34,453,625 · median 87×, mode 90×</title></circle>
+<circle class="window" cx="525.12" cy="96" r="4" fill="#24708e" stroke="#294654" stroke-width=".45" data-median="77.0" data-mode="89" data-mode-color="#235b84"><title>chr22:34,483,876–34,484,875 · median 77×, mode 89×</title></circle>
+<circle class="window" cx="554.88" cy="96" r="4" fill="#247590" stroke="#294654" stroke-width=".45" data-median="74.0" data-mode="69" data-mode-color="#247d94"><title>chr22:34,515,126–34,516,125 · median 74×, mode 69×</title></circle>
+<circle class="window" cx="584.62" cy="96" r="4" fill="#2e4d7b" stroke="#294654" stroke-width=".45" data-median="97.0" data-mode="97" data-mode-color="#2e4d7b"><title>chr22:34,546,376–34,547,375 · median 97×, mode 97×</title></circle>
+<circle class="window" cx="614.38" cy="96" r="4" fill="#304978" stroke="#294654" stroke-width=".45" data-median="99.0" data-mode="77" data-mode-color="#24708e"><title>chr22:34,577,626–34,578,625 · median 99×, mode 77×</title></circle>
+<circle class="window" cx="644.12" cy="96" r="4" fill="#235e86" stroke="#294654" stroke-width=".45" data-median="87.0" data-mode="83" data-mode-color="#236589"><title>chr22:34,608,876–34,609,875 · median 87×, mode 83×</title></circle>
+<circle class="window" cx="673.88" cy="96" r="4" fill="#247d94" stroke="#294654" stroke-width=".45" data-median="69.0" data-mode="72" data-mode-color="#247892"><title>chr22:34,640,126–34,641,125 · median 69×, mode 72×</title></circle>
+<circle class="window" cx="703.62" cy="96" r="4" fill="#235e86" stroke="#294654" stroke-width=".45" data-median="87.0" data-mode="75" data-mode-color="#247390"><title>chr22:34,671,376–34,672,375 · median 87×, mode 75×</title></circle>
+<circle class="window" cx="733.38" cy="96" r="4" fill="#24678a" stroke="#294654" stroke-width=".45" data-median="82.0" data-mode="81" data-mode-color="#24698a"><title>chr22:34,702,626–34,703,625 · median 82×, mode 81×</title></circle>
+<circle class="window" cx="763.12" cy="96" r="4" fill="#245782" stroke="#294654" stroke-width=".45" data-median="91.0" data-mode="91" data-mode-color="#245782"><title>chr22:34,733,876–34,734,875 · median 91×, mode 91×</title></circle>
+<circle class="window" cx="792.88" cy="96" r="4" fill="#246c8c" stroke="#294654" stroke-width=".45" data-median="79.0" data-mode="79" data-mode-color="#246c8c"><title>chr22:34,765,126–34,766,125 · median 79×, mode 79×</title></circle>
+<circle class="window" cx="822.62" cy="96" r="4" fill="#24678a" stroke="#294654" stroke-width=".45" data-median="82.0" data-mode="87" data-mode-color="#235e86"><title>chr22:34,796,376–34,797,375 · median 82×, mode 87×</title></circle>
+<circle class="window" cx="852.38" cy="96" r="4" fill="#245782" stroke="#294654" stroke-width=".45" data-median="91.0" data-mode="95" data-mode-color="#2a507d"><title>chr22:34,827,626–34,828,625 · median 91×, mode 95×</title></circle>
+<circle class="window" cx="882.12" cy="96" r="4" fill="#258498" stroke="#294654" stroke-width=".45" data-median="65.0" data-mode="67" data-mode-color="#258196"><title>chr22:34,858,876–34,859,875 · median 65×, mode 67×</title></circle>
+<circle class="window" cx="911.88" cy="96" r="4" fill="#247892" stroke="#294654" stroke-width=".45" data-median="72.0" data-mode="74" data-mode-color="#247590"><title>chr22:34,890,126–34,891,125 · median 72×, mode 74×</title></circle>
+<circle class="window" cx="941.62" cy="96" r="4" fill="#235c85" stroke="#294654" stroke-width=".45" data-median="88.0" data-mode="60" data-mode-color="#258d9c"><title>chr22:34,921,376–34,922,375 · median 88×, mode 60×</title></circle>
+<circle class="window" cx="971.38" cy="96" r="4" fill="#258a9a" stroke="#294654" stroke-width=".45" data-median="62.0" data-mode="54" data-mode-color="#3297a4"><title>chr22:34,952,626–34,953,625 · median 62×, mode 54×</title></circle>
+<circle class="window" cx="1001.12" cy="96" r="4" fill="#247a93" stroke="#294654" stroke-width=".45" data-median="71.0" data-mode="74" data-mode-color="#247590"><title>chr22:34,983,876–34,984,875 · median 71×, mode 74×</title></circle>
+</g></svg></div>
+<script>
+(() => {
+  const sample = document.getElementById("depth-sample");
+  const statistic = document.getElementById("depth-statistic");
+  const minimum = document.getElementById("depth-min");
+  const count = document.getElementById("depth-count");
+  const panels = Array.from(document.querySelectorAll(".depth-panel"));
+
+  function updateDepth() {
+    const panel = panels[sample.selectedIndex];
+    const legacy = panel.dataset.default === "mean";
+    for (const option of statistic.options) {
+      option.disabled = option.hidden = (option.value === "mean") !== legacy;
+    }
+    if (statistic.selectedOptions[0].disabled) statistic.value = panel.dataset.default;
+    panels.forEach(other => { other.hidden = other !== panel; });
+
+    const metric = statistic.value;
+    const cutoff = minimum.valueAsNumber;
+    if (!minimum.validity.valid) {
+      count.textContent = "Enter a minimum depth of 0 or greater.";
+      return;
+    }
+    const windows = panel.querySelectorAll(".window");
+    let shown = 0;
+    for (const dot of windows) {
+      const depth = Number(dot.dataset[metric]);
+      const visible = depth >= (Number.isFinite(cutoff) ? cutoff : 0);
+      dot.style.display = visible ? "" : "none";
+      dot.style.fill = metric === "mode" ? dot.dataset.modeColor : "";
+      if (visible) shown++;
+    }
+    panel.querySelector(".depth-metric").textContent = statistic.selectedOptions[0].text;
+    count.textContent = shown.toLocaleString() + " of " + windows.length.toLocaleString() + " windows shown";
+  }
+
+  sample.addEventListener("change", updateDepth);
+  statistic.addEventListener("change", updateDepth);
+  minimum.addEventListener("input", updateDepth);
+  updateDepth();
+})();
+</script>
+<p><a href="coverage.html">Genome-wide GIAB window means</a></p></html>
