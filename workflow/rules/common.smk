@@ -28,11 +28,8 @@ def caller_backend(caller):
     return backend
 
 
-refFile = os.path.basename(genome)
-refDir = os.path.dirname(genome)
-genome_prefix = os.path.splitext(refFile)[0]
-genome_dict = refDir + '/' + genome_prefix + '.dict'
-genome_fai = refDir + '/' + refFile + '.fai'
+genome_dict = os.path.splitext(genome)[0] + ".dict"
+genome_fai = genome + ".fai"
 
 optional_output = list()
 qc_output = list()

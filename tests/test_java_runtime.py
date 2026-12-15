@@ -100,8 +100,9 @@ with open(os.environ["TOOL_TRACE"], "a") as handle:
         selector = eval(expression, {"workflow": SimpleNamespace(use_conda=use_conda)})
         command = ShellFormatter().format(
             shell_from(block, {"_gatk_setup": setup}),
-            params=SimpleNamespace(use_conda=selector, java_heap_mb=12800, variants=["-V", "input.g.vcf.gz"]),
-            input=SimpleNamespace(ref="ref.fa"), output=SimpleNamespace(gvcf=str(self.output)),
+            params=SimpleNamespace(use_conda=selector, java_heap_mb=12800, variants=["-V", "input.g.vcf.gz"],
+                                   intervals=[]),
+            input=SimpleNamespace(ref="ref.fa"), output=SimpleNamespace(gvcf=str(self.output)), threads=2,
         )
         return subprocess.run(["bash", "-euo", "pipefail", "-c", command], cwd=self.work,
                               env=self.env, text=True, capture_output=True, check=False)
@@ -115,7 +116,8 @@ with open(os.environ["TOOL_TRACE"], "a") as handle:
         self.assertEqual(calls[1]["executable"], str(java))
         self.assertEqual(calls[0]["JAVA_HOME"], str(java_home) if java_home else None)
         self.assertEqual(calls[0]["injected"], dict.fromkeys(JAVA_OPTIONS))
-        self.assertEqual(calls[0]["args"][:3], ["--java-options", "-Xmx12800m", "CombineGVCFs"])
+        self.assertEqual(calls[0]["args"][:3], ["--java-options", "-Xmx12800m -XX:ActiveProcessorCount=2",
+                                               "CombineGVCFs"])
         self.assertEqual(self.output.read_text(), "combined\n")
 
     def test_path_only_runtime_needs_no_conda_prefix_or_java_home(self):

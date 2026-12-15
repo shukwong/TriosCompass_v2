@@ -180,7 +180,7 @@ def load_cluster_config(path):
 def ensure_directory_exists(path):
     """Check if directory exists and create if not"""
     directory = os.path.dirname(path)
-    if not os.path.exists(directory):
+    if directory:
         os.makedirs(directory, exist_ok=True)
     return
 
@@ -264,8 +264,9 @@ else:
     qsub_settings["options"]["pe"] = qsub_settings["options"]["pe"] + " 1"
 
 # ensure qsub output dirs exist
-for o in ("o", "e"):
-    ensure_directory_exists(qsub_settings["options"][o]) if o in qsub_settings["options"] else None
+for option in ("o", "e"):
+    if option in qsub_settings["options"]:
+        ensure_directory_exists(format_job_properties(qsub_settings["options"][option]))
 
 # submit job and echo id back to Snakemake (must be the only stdout)
 print(submit_job(jobscript, qsub_settings))

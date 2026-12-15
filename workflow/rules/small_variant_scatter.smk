@@ -1,0 +1,105 @@
+from functools import lru_cache
+import sys
+
+sys.path.insert(0, os.path.dirname(workflow.source_path("../scripts/small_variant_intervals.py")))
+from small_variant_intervals import chromosome_groups
+
+
+_scatter_config = config.get("small_variants", {})
+if not isinstance(_scatter_config, dict):
+    raise ValueError("small_variants must be a configuration mapping")
+_scatter_enabled = _scatter_config.get("scatter_by_chromosome", False)
+if not isinstance(_scatter_enabled, bool):
+    raise ValueError("small_variants.scatter_by_chromosome must be true or false")
+
+
+def small_variant_scatter(caller):
+    return _scatter_enabled and caller_backend(caller) == "cpu"
+
+
+if _scatter_enabled and not any(small_variant_scatter(c) for c in ("gatk_hc", "deepvariant")):
+    raise ValueError("small_variants.scatter_by_chromosome requires at least one CPU caller")
+
+
+@lru_cache(maxsize=1)
+def _scatter_names(index, index_mtime_ns):
+    return tuple(chromosome_groups(index, calling_contigs))
+
+
+def ordered_shards(pattern):
+    def inputs(wildcards):
+        index = str(checkpoints.genome_faidx.get().output[0])
+        return [pattern.format(chrom=chrom, **dict(wildcards.items()))
+                for chrom in _scatter_names(index, os.stat(index).st_mtime_ns)]
+    return inputs
+
+
+scatter_bed = output_dir + "/small_variant_intervals/{chrom}.bed"
+if _scatter_enabled:
+    localrules: small_variant_scatter_interval
+
+    rule small_variant_scatter_interval:
+        input: fai=genome_fai
+        output: bed=scatter_bed
+        params: contigs=calling_contigs
+        container: tc_container("utility")
+        script: "../scripts/small_variant_intervals.py"
+
+
+# Each shard contains whole contigs and has the same sample columns. Concat
+# preserves gVCF reference blocks (END) and symbolic alleles without re-genotyping.
+_concat_chromosomes = """
+    bcftools concat -Oz -o {output.gz:q} {input.vcfs:q}
+    tabix -f -p vcf {output.gz:q}
+"""
+_uncompress_gather = "gzip -dc {output.gz:q} > {output.plain:q}"
+
+if small_variant_scatter("deepvariant"):
+    rule deepvariant_trio_gather:
+        input: vcfs=ordered_shards(output_dir + "/glnexus_dv_chrom/{fam}/{chrom}.vcf.gz")
+        output:
+            gz=output_dir + "/glnexus/{fam}.dv_combined.vcf.gz",
+            tbi=output_dir + "/glnexus/{fam}.dv_combined.vcf.gz.tbi"
+        conda: "../envs/bcftools.yaml"
+        container: tc_container("bcftools")
+        shell: _concat_chromosomes
+
+    rule deepvariant_cpu_gather:
+        input: vcfs=ordered_shards(output_dir + "/deepvariant_cpu_chrom/{chrom}/{subj}.g.vcf.gz")
+        output:
+            plain=output_dir + "/deepvariant_pb/{subj}.deepvariant.g.vcf",
+            gz=output_dir + "/deepvariant_pb/{subj}.deepvariant.g.vcf.gz",
+            tbi=output_dir + "/deepvariant_pb/{subj}.deepvariant.g.vcf.gz.tbi"
+        conda: "../envs/bcftools.yaml"
+        container: tc_container("bcftools")
+        shell: _concat_chromosomes + _uncompress_gather
+
+if small_variant_scatter("gatk_hc"):
+    rule gatk_trio_gather:
+        input: vcfs=ordered_shards(output_dir + "/gatk_genotype_gvcf_cpu_chrom/{fam}/{chrom}.vcf.gz")
+        output:
+            plain=output_dir + "/gatk_genotype_gvcf_pb/{fam}.genotype_gvcf.g.vcf",
+            gz=output_dir + "/gatk_genotype_gvcf_pb/{fam}.genotype_gvcf.g.vcf.gz",
+            tbi=output_dir + "/gatk_genotype_gvcf_pb/{fam}.genotype_gvcf.g.vcf.gz.tbi"
+        conda: "../envs/bcftools.yaml"
+        container: tc_container("bcftools")
+        shell: _concat_chromosomes + _uncompress_gather
+
+    rule gatk_combined_gvcf_gather:
+        input: vcfs=ordered_shards(output_dir + "/gatk_combine_gvcf_chrom/{fam}/{chrom}.g.vcf.gz")
+        output:
+            gz=output_dir + "/gatk_combine_gvcf/{fam}.combine_gvcf.g.vcf.gz",
+            tbi=output_dir + "/gatk_combine_gvcf/{fam}.combine_gvcf.g.vcf.gz.tbi"
+        conda: "../envs/bcftools.yaml"
+        container: tc_container("bcftools")
+        shell: _concat_chromosomes
+
+    rule gatkhc_cpu_gather:
+        input: vcfs=ordered_shards(output_dir + "/gatkhc_cpu_chrom/{chrom}/{subj}.g.vcf.gz")
+        output:
+            plain=output_dir + "/gatkhc_pb/{subj}.gatk.g.vcf",
+            gz=output_dir + "/gatkhc_pb/{subj}.gatk.g.vcf.gz",
+            tbi=output_dir + "/gatkhc_pb/{subj}.gatk.g.vcf.gz.tbi"
+        conda: "../envs/bcftools.yaml"
+        container: tc_container("bcftools")
+        shell: _concat_chromosomes + _uncompress_gather

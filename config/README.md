@@ -70,6 +70,78 @@ For an MQ60 comparison, keep both backends fixed, run once with each
 each run its own output directory. Starting from FASTQs also schedules the
 workflow's GPU alignment step. Targeting `all` can add GPU QC jobs.
 
+### Parallelize CPU calling by chromosome on SGE
+
+Set `small_variants.scatter_by_chromosome: true` to run an independent job for
+each sample, chromosome and CPU caller. For each chromosome, GLnexus jointly
+genotypes the family's three DeepVariant gVCFs. GATK combines the three
+HaplotypeCaller gVCFs with CombineGVCFs and then runs GenotypeGVCFs. Once
+the chromosomes finish, the workflow concatenates each caller's trio VCFs
+in FASTA index order, indexes the result, and runs the existing DNM filters.
+The scatter option defaults to `false` and applies to each selected CPU backend.
+
+For a whole-genome MQ60 run, add this overlay *after* your existing dataset
+and MQ60 pilot YAMLs. Set `output_dir` to a fresh directory and replace the
+BED path with the whole-genome callable BED used by your original run:
+
+```yaml
+output_dir: output_wgs_cpu_mq60
+small_variants:
+  scatter_by_chromosome: true
+ref:
+  calling_contigs: []
+call_dnm:
+  interval: /path/to/your/whole-genome.callable.bed
+deepvariant:
+  backend: cpu
+  mq60_only: true
+gatk_hc:
+  backend: cpu
+  mq60_only: true
+```
+
+An empty `calling_contigs` list covers the entire reference using its `.fai`.
+The workflow can build a missing index before expanding the jobs. For a human
+reference, the numbered chromosomes, X, Y and mitochondrial chromosome get
+one job group each. Each auxiliary sequence shares a group with the preceding
+chromosome in reference order (leading sequences share the first group). This
+keeps alternate loci and decoys in scope without submitting thousands of jobs.
+For an explicit list such as `[chr5, chr14]`, each named contig gets its own
+group and only those contigs are called. The BED under `call_dnm.interval`
+limits the final DNM candidates independently.
+
+Using the shell variables from your SGE pilot, save the overlay as
+`$PILOT/wgs.yaml` and run from the original analysis working directory:
+
+```bash
+target="output_wgs_cpu_mq60/dnm_vcf/${FAMILY}.dnm.vcf.gz"
+snakemake "$target" --snakefile "$REPO/workflow/Snakefile" \
+  --profile "$PROFILE" --configfile "$BASE" "$PILOT/mq60.yaml" "$PILOT/wgs.yaml" \
+  --conda-frontend conda --jobs 12 --dry-run --printshellcmds
+```
+
+Remove `--dry-run` to submit. Here `--jobs 12` is an example cap on concurrent
+SGE jobs. Set it to fit your queue and memory allowance. Use the new checkout's
+SGE profile or apply the new rule-specific settings to your site's profile copy.
+The calling jobs inherit `threads.deepvariant_cpu` and `threads.gatkhc_cpu`.
+In an SGE profile's `set-resources` list use `deepvariant_cpu_chrom` and
+`gatkhc_cpu_chrom` for per-job memory and `h_rt` overrides. The chromosome
+joint-calling rules are `glnexus_dv_chrom`, `gatk_combine_gvcf_chrom` and
+`gatk_genotype_gvcf_cpu_chrom`. Both callers share the same indexed MQ60 BAM
+per sample when enabled.
+
+The scattered DeepVariant job uses samtools to check the alignment's read-group
+sample ID against the pedigree. It then passes that ID explicitly so a
+chromosome with no calls keeps the correct sample column. The pinned CPU image
+includes samtools.
+
+Per-sample chromosome gVCFs and indexes remain available under
+`{output_dir}/deepvariant_cpu_chrom/{chromosome}/{sample}.g.vcf.gz` and
+`{output_dir}/gatkhc_cpu_chrom/{chromosome}/{sample}.g.vcf.gz`. GATK's combined family gVCFs
+are under `{output_dir}/gatk_combine_gvcf_chrom/{family}/`. To also materialize
+whole-genome sample gVCFs or a combined GATK family gVCF, request the existing
+`deepvariant_pb`, `gatkhc_pb` or `gatk_combine_gvcf` output paths as targets.
+
 Three configure files are required:
 1. *Profile yaml file*: workflow/profiles/<PROFILE_NAME>/config.yaml
 2. *Config yaml file* 

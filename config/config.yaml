@@ -38,6 +38,8 @@ bam_qc:
     threads: 4
     mem_mb: 16000
     runtime_minutes: 720
+small_variants:
+  scatter_by_chromosome: false
 deepvariant:
   backend: parabricks
   mq60_only: false

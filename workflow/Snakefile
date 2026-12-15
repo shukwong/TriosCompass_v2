@@ -30,6 +30,7 @@ else:
 
 include: "rules/bam_qc.smk"
 include: "rules/small_variant_mq60.smk"
+include: "rules/small_variant_scatter.smk"
 include: "rules/gatk_hc.smk"
 include: "rules/deepvariant.smk"
 include: "rules/call_dnm.smk"

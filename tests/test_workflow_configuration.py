@@ -159,6 +159,102 @@ class WorkflowConfigurationTests(unittest.TestCase):
                     self.assertEqual(f"rule {cpu_rule}:" in output, backend == "cpu")
                     self.assertEqual(f"rule {gpu_rule}:" in output, backend == "parabricks")
 
+    def configure_scatter_reference(self):
+        self.config["small_variants"] = {"scatter_by_chromosome": True}
+        chromosomes = ("chr2", "chr1", "chr3")
+        sequence = "A" * 1000 + "\n"
+        self.ref.write_text("".join(f">{chrom}\n{sequence}" for chrom in chromosomes))
+        Path(str(self.ref) + ".fai").write_text("".join(
+            f"{chrom}\t1000\t{6 + i * 1007}\t1000\t1001\n" for i, chrom in enumerate(chromosomes)))
+        self.ref.with_suffix(".dict").write_text("@HD\tVN:1.6\n" + "".join(
+            f"@SQ\tSN:{chrom}\tLN:1000\n" for chrom in chromosomes))
+
+    def test_cpu_chromosome_jobs_gather_selected_contigs_in_reference_order(self):
+        self.configure_scatter_reference()
+        self.config["ref"]["calling_contigs"] = ["chr1", "chr2"]
+        for caller in ("deepvariant", "gatk_hc"):
+            self.config[caller] = {"backend": "cpu", "mq60_only": True}
+        self.prepare_profile_runtime()
+        profile = REPO / "workflow" / "profiles" / "sge"
+        _, output = self.dryrun(("output/dnm_vcf/FAM1.dnm.vcf.gz",),
+                                extra_args=("--profile", str(profile), "--conda-frontend", "conda"))
+        for caller, region_option in (("deepvariant_cpu", "--regions"), ("gatkhc_cpu", "-L")):
+            shards = output.split(f"rule {caller}_chrom:\n")[1:]
+            self.assertEqual(len(shards), 6)
+            for block in shards:
+                sample = re.search(r"\bsubj=(\w+)", block).group(1)
+                chrom = re.search(r"\bchrom=(chr\d+)", block).group(1)
+                self.assertIn(chrom, ("chr2", "chr1"))
+                self.assertIn(f"output/mq60/{sample}.bam", block.splitlines()[0])
+                command = block.split("\n\n[", 1)[0]
+                self.assertRegex(command, rf"{region_option}[= ]\S*/{chrom}\.bed\b")
+                if caller == "deepvariant_cpu":
+                    self.assertIn(f"--sample_name {sample}", command)
+            self.assertNotIn(f"rule {caller}_gather:", output)
+            self.assertNotIn(f"rule {caller}:", output)
+        for joint_rule, sample_rule in (("glnexus_dv_chrom", "deepvariant_cpu_chrom"),
+                                        ("gatk_combine_gvcf_chrom", "gatkhc_cpu_chrom")):
+            jobs = re.findall(rf"^rule {joint_rule}:\n\s+input: (.+)$", output, re.MULTILINE)
+            self.assertEqual(len(jobs), 2)
+            for inputs in jobs:
+                if joint_rule == "glnexus_dv_chrom":
+                    gvcfs = [Path(p) for p in inputs.split(", ") if p.endswith(".g.vcf.gz")]
+                    self.assertEqual(len({p.name for p in gvcfs}), 3, "GLnexus identifies datasets by basename")
+                samples = re.findall(rf"{sample_rule}/(chr\d+)/([^/]+)\.g\.vcf\.gz(?=,|$)", inputs)
+                self.assertEqual(sorted(sample for chrom, sample in samples), ["dad", "kid", "mom"])
+                self.assertEqual(len({chrom for chrom, sample in samples}), 1)
+        self.assertEqual(output.count("rule gatk_genotype_gvcf_cpu_chrom:"), 2)
+        for rule in ("deepvariant_trio_gather", "gatk_trio_gather"):
+            inputs = re.search(rf"^rule {rule}:\n\s+input: (.+)$", output, re.MULTILINE).group(1)
+            chunks = [item for item in inputs.split(", ") if item.endswith(".vcf.gz")]
+            self.assertEqual(len(chunks), 2)
+            self.assertIn("chr2", chunks[0])
+            self.assertIn("chr1", chunks[1])
+        self.assertEqual(output.count("rule small_variant_mq60_bam:"), 3)
+        for rule in ("glnexus_dv", "gatk_combine_gvcf", "gatk_genotype_gvcf_cpu"):
+            self.assertNotIn(f"rule {rule}:", output)
+        self.assertIn("rule dnm_vcf:", output)
+        self.assertNotIn("gpu=1", output)
+
+        targets = ("output/deepvariant_pb/kid.deepvariant.g.vcf.gz.tbi",
+                   "output/gatkhc_pb/kid.gatk.g.vcf.gz.tbi")
+        _, sample_output = self.dryrun(targets)
+        for caller in ("deepvariant_cpu", "gatkhc_cpu"):
+            inputs = re.search(rf"^rule {caller}_gather:\n\s+input: (.+)$", sample_output, re.MULTILINE).group(1)
+            chroms = re.findall(rf"{caller}_chrom/(chr\d+)/kid\.g\.vcf\.gz(?=,|$)", inputs)
+            self.assertEqual(chroms, ["chr2", "chr1"])
+
+    def test_whole_reference_scatter_applies_only_to_cpu_caller(self):
+        self.configure_scatter_reference()
+        self.config["deepvariant"] = {"backend": "cpu"}
+        targets = ("output/deepvariant_pb/kid.deepvariant.g.vcf.gz.tbi",
+                   "output/gatkhc_pb/kid.gatk.g.vcf.gz.tbi")
+        _, output = self.dryrun(targets)
+        self.assertEqual(output.count("rule deepvariant_cpu_chrom:"), 3)
+        self.assertIn("rule deepvariant_cpu_gather:", output)
+        for chrom in ("chr2", "chr1", "chr3"):
+            self.assertRegex(output, rf"--regions[= ]\S*/{chrom}\.bed\b")
+        self.assertIn("rule gatkhc_pb:", output)
+        self.assertNotIn("rule gatkhc_cpu_chrom:", output)
+        self.assertNotIn("rule small_variant_mq60_bam:", output)
+
+    def test_scattered_child_strand_filter_gathers_only_the_child_hc_gvcf(self):
+        self.configure_scatter_reference()
+        self.config["gatk_hc"] = {"backend": "cpu"}
+        self.config["call_dnm"]["hc"] = {"child_strand_bias": {}}
+        _, output = self.dryrun(("output/dnm_vcf/FAM1.dnm.vcf.gz",))
+        self.assertEqual(output.count("rule gatkhc_cpu_gather:"), 1)
+        self.assertIn("--gvcf output/gatkhc_pb/kid.gatk.g.vcf.gz --child kid", output)
+        self.assertIn("rule gatk_trio_gather:", output)
+
+    def test_chromosome_scatter_rejects_unknown_contig(self):
+        self.configure_scatter_reference()
+        self.config["ref"]["calling_contigs"] = ["chr8"]
+        self.config["gatk_hc"] = {"backend": "cpu"}
+        result, output = self.dryrun(("output/gatkhc_pb/kid.gatk.g.vcf.gz",), expect_success=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(output, r"ref\.calling_contigs entries absent from .*: chr8")
+
     def test_chromosome_scoped_primary_and_structural_callers(self):
         self.config["ref"]["calling_contigs"] = ["chr1"]
         cram = self.work / "kid.cram"

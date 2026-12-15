@@ -22,7 +22,7 @@ rule genome_dict:
     container: tc_container("samtools", "docker://euformatics/samtools:1.19.2")
     shell: "samtools dict {input:q} > {output:q}"
 
-rule genome_faidx:
+checkpoint genome_faidx:
     input: genome
     output: genome_fai
     container: tc_container("samtools", "docker://euformatics/samtools:1.19.2")
