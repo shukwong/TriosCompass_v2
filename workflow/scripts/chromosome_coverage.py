@@ -552,6 +552,10 @@ font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-
         else:
             reviews = sum(row["status"] != "MATCH" for row in checks)
             f.write(f"<p><strong>No blocking post-alignment parental discrepancies.</strong> {reviews} record(s) flagged for review.</p>")
+        f.write("<p><strong>Variant calling stops</strong> if a father has XX-like coverage, a mother has "
+                "XY-like coverage, or a parent’s recorded sex in the PED conflicts with their parental role. "
+                "<strong>Review only</strong> applies to inconclusive X/Y coverage (for example, low depth), "
+                "a child’s coverage that disagrees with the PED, or a sample with no expected sex.</p>")
         f.write("<p>")
         if getattr(args, "mosdepth_table", None):
             links = [(args.mosdepth_table, "Mosdepth chromosome table (TSV)"),
@@ -583,8 +587,7 @@ font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-
             status = row["status"]
             style = "block" if status in BLOCKING else ("review" if status != "MATCH" else "")
             f.write(f'<tr class="{style}">' + "".join(f"<td>{escape(row[k])}</td>" for k in display) + "</tr>")
-        f.write("</tbody></table></section><p>Parental mismatches and conflicting parental PED records stop "
-                "variant calling. Indeterminate results and child discrepancies are reported for review.</p>")
+        f.write("</tbody></table></section>")
         f.write(f"<p>Screening requires all 22 autosomes, X and Y, median autosomal depth ≥{MIN_AUTOSOMAL_DEPTH:g}×, "
                 f"median autosomal breadth ≥{MIN_AUTOSOMAL_BREADTH:.0%} and X breadth ≥{MIN_X_BREADTH:.0%}. "
                 f"XX-like requires X/A {XX_X[0]:g}–{XX_X[1]:g} and Y/A ≤{XX_Y_MAX:g}. "
