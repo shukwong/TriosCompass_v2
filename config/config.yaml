@@ -39,8 +39,10 @@ bam_qc:
     mem_mb: 16000
     runtime_minutes: 720
 deepvariant:
+  mq60_only: false
   glnexus_config: DeepVariant_unfiltered
 gatk_hc:
+  mq60_only: false
   gatk_hard_filter:
     enable: true
     filter: QD>=2 & FS<=60 & SOR<4 & MQ>38 & MQRankSum>= -12.5 & ReadPosRankSum >=
@@ -112,6 +114,7 @@ threads:
   flagstat: 16
   collectwgsmetrics: 16
   collectmultiplemetrics: 8
+  small_variant_mq60_bam: 4
   gatkhc_pb: 16
   gatk_combine_gvcf: 16
   gatk_cgp: 16

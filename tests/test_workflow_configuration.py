@@ -87,8 +87,39 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.assertIn("rule deepvariant_pb:", output)
         self.assertIn("rule dnm_vcf_summary:", output)
         self.assertIn("bcftools filter -i 'QD", output)
-        for name in ("run_rufus", "telomerecat", "bam2bam", "igv_reports_dnsv", "calibrate_small_variants"):
+        for name in ("run_rufus", "telomerecat", "bam2bam", "igv_reports_dnsv", "calibrate_small_variants",
+                     "small_variant_mq60_bam"):
             self.assertNotIn("rule " + name + ":", output)
+
+    def test_mq60_routes_only_enabled_small_variant_callers(self):
+        targets = ("output/deepvariant_pb/kid.deepvariant.g.vcf.gz.tbi",
+                   "output/gatkhc_pb/kid.gatk.g.vcf.gz.tbi")
+        raw = str(self.work / "kid.bam")
+        filtered = "output/mq60/kid.bam"
+        for dv, hc in ((True, False), (False, True), (True, True)):
+            with self.subTest(deepvariant=dv, gatk_hc=hc):
+                self.config["deepvariant"] = {"mq60_only": dv}
+                self.config["gatk_hc"] = {"mq60_only": hc}
+                reset_rg = dv and hc
+                self.config["bam_input"] = {"reset_RG": reset_rg}
+                self.config["ref"]["calling_contigs"] = ["chr1"] if reset_rg else []
+                _, output = self.dryrun(targets)
+                self.assertEqual(output.count("rule small_variant_mq60_bam:"), 1)
+                self.assertIn("-e 'mapq == 60'", output)
+                producer_inputs = output.split("rule small_variant_mq60_bam:\n", 1)[1].splitlines()[0]
+                source = "output/fixed-rg/kid.bam" if reset_rg else raw
+                self.assertIn(source, producer_inputs)
+                if reset_rg:
+                    self.assertIn("rule replace_rg:", output)
+                    self.assertIn(source + " chr1", output)
+                for rule, program, enabled in (("deepvariant_pb", "deepvariant", dv),
+                                               ("gatkhc_pb", "haplotypecaller", hc)):
+                    caller_inputs = output.split(f"rule {rule}:\n", 1)[1].splitlines()[0]
+                    self.assertEqual(filtered + ".bai" in caller_inputs, enabled)
+                    args = output.split(f"pbrun {program} ", 1)[1].split("--out-variants", 1)[0].split()
+                    self.assertEqual(args[args.index("--in-bam") + 1], filtered if enabled else raw)
+                    if reset_rg:
+                        self.assertEqual(args[args.index("-L") + 1], "chr1")
 
     def test_chromosome_scoped_primary_and_structural_callers(self):
         self.config["ref"]["calling_contigs"] = ["chr1"]

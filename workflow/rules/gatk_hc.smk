@@ -9,7 +9,7 @@ def _gatk_java_heap_mb(wildcards, resources):
 
 rule gatkhc_pb:
     input:
-        bam=get_bam_by_subj,
+        **small_variant_alignment_inputs("gatk_hc"),
         ref=genome,
         ref_dict=genome_dict
     output:
@@ -31,11 +31,11 @@ rule gatkhc_pb:
         {params.singularity_cmd} \
         pbrun haplotypecaller \
             --gvcf \
-            --ref {input.ref} \
-            --in-bam {input.bam} {params.intervals:q} \
-            --out-variants {output.gvcf}   
-        {params.bgzip_cmd} -c {output.gvcf} > {output.gz}
-        {params.tabix_cmd} {output.gz}
+            --ref {input.ref:q} \
+            --in-bam {input.bam:q} {params.intervals:q} \
+            --out-variants {output.gvcf:q}
+        {params.bgzip_cmd} -c {output.gvcf:q} > {output.gz:q}
+        {params.tabix_cmd} {output.gz:q}
     """
 
 rule gatk_combine_gvcf:

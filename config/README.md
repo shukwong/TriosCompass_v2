@@ -7,6 +7,29 @@ the setting, the primary callers use genome-wide defaults and SVimmer and
 GraphTyper use chr1 through chr22. Configure the STR panel and the
 `call_dnm.interval` BED for the same region when enabling those analyses.
 
+### Use only MAPQ 60 reads for small-variant calling
+
+Merge these keys into your run YAML to use the filter for both callers on chr14.
+Choose a separate `output_dir` for each run when comparing against the baseline.
+
+```yaml
+ref:
+  calling_contigs: [chr14]
+deepvariant:
+  mq60_only: true
+gatk_hc:
+  mq60_only: true
+```
+
+Each switch defaults to `false` and can be enabled independently. The workflow
+selects alignments with MAPQ **exactly 60** from the sample's BAM or CRAM after
+any configured mapping or read-group replacement. This excludes MAPQ 255
+(unavailable) and applies no additional read-flag filters. Both enabled callers
+share one temporary indexed BAM per sample under `<output_dir>/mq60/`.
+Snakemake removes it after the callers finish. With `ref.calling_contigs` set,
+the filter reads only those contigs and requires an indexed source alignment.
+Omit the contig setting for whole-genome calling.
+
 Three configure files are required:
 1. *Profile yaml file*: workflow/profiles/<PROFILE_NAME>/config.yaml
 2. *Config yaml file* 
