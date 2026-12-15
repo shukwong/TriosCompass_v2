@@ -32,7 +32,7 @@ def resolve_profiles(baseline, overrides):
     missing = sorted(allowed - baseline.keys())
     if missing:
         raise ValueError("Provide the original run's complete call_dnm settings. Missing: " + ", ".join(missing))
-    if set(baseline) - allowed - {"interval"}:
+    if set(baseline) - allowed - {"interval", "cluster_reports", "cluster_distance_bp"}:
         raise ValueError("Unsupported baseline call_dnm keys")
     profiles = {}
     for name, change in [("baseline", {})] + list(overrides.items()):
