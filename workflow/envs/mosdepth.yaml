@@ -1,0 +1,6 @@
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - mosdepth =0.3.3
+  - python >=3.9

@@ -110,7 +110,7 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
                 self.assertEqual(checks["mom" if mismatch == "dad" else "dad"], "MATCH")
                 self.assertEqual(checks["kid"], "CHILD_MISMATCH")
 
-    @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
+    @unittest.skipUnless(shutil.which("samtools") and shutil.which("mosdepth"), "samtools and mosdepth are required")
     def test_gate_stops_child_caller_after_swap_and_preserves_diagnostics(self):
         self.write_trio()
         caller = self.work / "caller_probe"
@@ -146,11 +146,22 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
             chr_y = {r["sample"]: float(r["mean_depth"]) for r in csv.DictReader(handle, delimiter="\t")
                      if r["chromosome"] == "Y"}
         self.assertEqual(chr_y, {"dad": 0.0, "mom": 15.0, "kid": 0.0})
-        self.assertIn("<html", (qc / "coverage.html").read_text().lower())
+        report = (qc / "coverage.html").read_text()
+        self.assertIn('id="mosdepth-median-table"', report)
+        self.assertIn('id="mosdepth-table"', report)
+        with (qc / "chromosomes.tsv").open() as handle:
+            y = next(r for r in csv.DictReader(handle, delimiter="\t")
+                     if r["sample"] == "dad" and r["chromosome"] == "Y")
+        self.assertEqual((y["measurement"], y["median_depth"], y["mode_depth"], y["pct_ge20x"]),
+                         ("mosdepth_acgt", "0", "NA", "0"))
+        prefix = qc / "mosdepth/dad/dad"
+        for suffix in (".mosdepth.summary.txt", ".mosdepth.region.dist.txt", ".mosdepth.global.dist.txt",
+                       ".regions.bed.gz", ".regions.bed.gz.csi"):
+            self.assertGreater(os.path.getsize(str(prefix) + suffix), 0)
         self.assertEqual(ET.parse(qc / "coverage_heatmap.svg").getroot().tag,
                          "{http://www.w3.org/2000/svg}svg")
 
-    @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
+    @unittest.skipUnless(shutil.which("samtools") and shutil.which("mosdepth"), "samtools and mosdepth are required")
     def test_ped_parent_role_fallback_and_conflicting_metadata(self):
         self.write_trio()
         pedigree = self.ped / "FAM1.ped"
@@ -170,6 +181,30 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         result = self.run_target("chromosome_coverage_qc")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue((self.work / "output/chromosome_coverage/coverage.html").is_file())
+
+    @unittest.skipUnless(shutil.which("samtools") and shutil.which("mosdepth"), "samtools and mosdepth are required")
+    def test_default_report_uses_mate_overlap_correction_on_acgt(self):
+        self.write_trio()
+        self.ref.write_text(self.ref.read_text().replace("A" * 60, "A" * 20 + "N" * 10 + "a" * 30, 1))
+        subprocess.run(["samtools", "faidx", str(self.ref)], check=True)
+        header = "".join(f"@SQ\tSN:{contig}\tLN:60\n" for contig in CONTIGS)
+        reads = [("pair", 99, 1, 60, 35, "=", 21, 50),
+                 ("low_mapq", 0, 1, 19, 50, "*", 0, 0),
+                 ("supplementary", 2048, 1, 60, 50, "*", 0, 0),
+                 ("pair", 147, 21, 60, 30, "=", 1, -50)]
+        records = [f"{name}\t{flag}\tchr1\t{pos}\t{qual}\t{n}M\t{mate}\t{mpos}\t{tlen}\t"
+                   + "A" * n + "\t" + "I" * n for name, flag, pos, qual, n, mate, mpos, tlen in reads]
+        subprocess.run(["samtools", "view", "-bo", str(self.work / "dad.bam"), "-"],
+                       input="@HD\tVN:1.6\tSO:coordinate\n" + header + "\n".join(records) + "\n",
+                       text=True, check=True)
+        result = self.run_target("chromosome_coverage_qc")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        with (self.work / "output/chromosome_coverage/chromosomes.tsv").open() as stream:
+            row = next(r for r in csv.DictReader(stream, delimiter="\t") if r["sample"] == "dad" and r["chromosome"] == "1")
+        # The fragment covers 40 of 50 eligible bases, including five where the mates overlap.
+        self.assertEqual([row[k] for k in ("eligible_bases", "covered_bases", "mean_depth", "median_depth",
+                                           "mode_depth", "uncovered_percent", "pct_ge20x")],
+                         ["50", "40", "0.8", "1", "1", "20", "0"])
 
     @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
     def test_whole_acgt_report(self):
@@ -254,7 +289,8 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         # Inspect Snakemake's expanded job inputs, including the actual tools
         # launched from saved configuration scripts in the Manta branches.
         inputs = re.findall(r"(?m)^rule (\w+):\n\s+input: ([^\n]+)", output)
-        self.assertIn("chromosome_bedcov.sh", output)
+        self.assertNotIn("chromosome_bedcov.sh", output)
+        self.assertIn("chromosome_mosdepth", output)
         self.assertNotIn("samtools coverage --reference", output)
         alignment_inputs = [paths for rule, paths in inputs if rule == "fq2bam"]
         self.assertTrue(alignment_inputs)

@@ -27,8 +27,9 @@ bam_input:
 bam_qc:
   chromosome_coverage:
     enable: true
-    method: bedcov
-    reference_bases: all
+    method: mosdepth
+    # reference_bases defaults to acgt for mosdepth and all for bedcov or whole.
+    threads: 4
   flagstat:
     enable: true
   collectwgsmetrics:
@@ -144,6 +145,8 @@ igv_reports:
   exclude_flags: 1536
   max_variants: 0
 containers:
+  # This image includes mosdepth 0.3.3 and Python for native output reduction.
+  mosdepth: docker://quay.io/biocontainers/tmb:1.3.0--pyh5e36f6f_0
   samtools: docker://euformatics/samtools:1.19.2
   picard: docker://quay.io/biocontainers/picard:2.27.3--hdfd78af_0
   telomerecat: docker://quay.io/wtsicgp/telomerecat:4.0.0

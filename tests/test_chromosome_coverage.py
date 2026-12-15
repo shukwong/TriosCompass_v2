@@ -306,10 +306,15 @@ class ChromosomeCoverageTests(unittest.TestCase):
             qc.write_plot(args, data, [], rows)
             table = read_depth_table(args.plot.read_text(), "mosdepth-table")
             cells = {r.find("th").text: r.findall("td") for r in table.findall("./tbody/tr")}
-            self.assertEqual([td.get("data-depth") for td in cells["Y"][:3]], ["0.4", "0", "1"])
-            self.assertEqual(cells["Y"][3].get("data-percent"), "60")
-            self.assertEqual(cells["1"][2].text, "NA")
-            self.assertEqual(cells["1"][3].get("data-percent"), "100")
+            median_table = read_depth_table(args.plot.read_text(), "mosdepth-median-table")
+            medians = {r.find("th").text: r.find("td") for r in median_table.findall("./tbody/tr")}
+            self.assertEqual(medians["Y"].get("data-depth"), "0")
+            self.assertEqual([td.get("data-depth") for td in cells["Y"][:2]], ["0.4", "1"])
+            self.assertEqual(cells["Y"][2].get("data-percent"), "60")
+            self.assertEqual(cells["1"][1].text, "NA")
+            self.assertEqual(cells["1"][2].get("data-percent"), "100")
+            mode = table.find("./thead/tr/th[@aria-describedby='mosdepth-mode-note']")
+            self.assertEqual(mode.text, "Mode")
             self.assertIn('href="mosdepth.tsv"', args.plot.read_text())
 
             qc.write_tsv(tsv, fields, [records[0]])

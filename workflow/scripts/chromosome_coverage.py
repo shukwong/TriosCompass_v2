@@ -91,6 +91,21 @@ class Coverage:
         return method if self.eligible_bases is None else method + "_acgt"
 
 
+@dataclass(frozen=True)
+class MosdepthCoverage(Coverage):
+    pct_ge20x: Optional[float] = None
+
+    @property
+    def measurement(self):
+        return "mosdepth_acgt"
+
+    def table_metrics(self):
+        return {key: NA if value is None else str(value) for key, value in (
+            ("acgt_mean_x", self.depth), ("acgt_median_x", self.median_depth),
+            ("acgt_positive_mode_x", self.mode_depth), ("acgt_pct_uncovered", self.uncovered_percent),
+            ("acgt_pct_ge20x", self.pct_ge20x))}
+
+
 def canonical(reference):
     chrom = reference[3:] if reference.startswith("chr") else reference
     return "MT" if chrom == "M" else chrom
@@ -100,6 +115,38 @@ WINDOW_FIELDS = ("reference_contig", "start0", "end0", "length_bp", "sum_depth",
 WINDOW_DEPTH_FIELDS = (*WINDOW_FIELDS, "median_depth", "mode_depth")
 WINDOW_HIST_FIELDS = (*WINDOW_DEPTH_FIELDS, "depth_histogram")
 ACGT_FIELDS = ("reference_contig", "start0", "end0", "length_bp", "measurement", "eligible_bases", "depth_histogram")
+
+
+MOSDEPTH_METRICS = ("eligible_acgt_bases", "acgt_mean_x", "acgt_median_x", "acgt_positive_mode_x",
+                    "acgt_uncovered_bases", "acgt_pct_uncovered")
+MOSDEPTH_FIELDS = ("reference_contig", "length_bp", *MOSDEPTH_METRICS, "acgt_pct_ge20x")
+
+
+def mosdepth_coverage(reference, length, row):
+    """Read mosdepth statistics on the same reference territory used for the gate."""
+    eligible = int(row["eligible_acgt_bases"])
+    uncovered = int(row["acgt_uncovered_bases"])
+    if not 0 <= uncovered <= eligible <= length or length <= 0:
+        raise ValueError("incompatible A/C/G/T base counts")
+    covered = eligible - uncovered
+    mode = None if row["acgt_positive_mode_x"] == NA else int(row["acgt_positive_mode_x"])
+    if (mode is None) != (covered == 0) or (mode is not None and mode < 1):
+        raise ValueError("expected a positive-depth mode, or NA if all bases are uncovered")
+
+    def number(key):
+        return None if row.get(key, NA) == NA else float(row[key])
+
+    mean, med, pct, ge20 = (number(key) for key in
+                            ("acgt_mean_x", "acgt_median_x", "acgt_pct_uncovered", "acgt_pct_ge20x"))
+    if eligible:
+        if (any(v is None or not math.isfinite(v) or v < 0 for v in (mean, med, pct))
+                or pct > 100 or not math.isclose(pct, 100 * uncovered / eligible, abs_tol=0.005)
+                or (not covered and (mean or med)) or (ge20 is not None and not 0 <= ge20 <= 100)):
+            raise ValueError("invalid mosdepth statistics")
+    elif any(v is not None for v in (mean, med, pct, ge20)):
+        raise ValueError("expected NA for empty A/C/G/T territory")
+    return MosdepthCoverage(reference, length, None, covered, mean, eligible_bases=eligible,
+                            median_depth=med, mode_depth=mode, pct_ge20x=ge20)
 
 
 def parse_histogram(text):
@@ -255,6 +302,16 @@ def read_coverage(path):
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
         fields = tuple(reader.fieldnames or ())
+        if set(MOSDEPTH_FIELDS).issubset(fields):
+            for row in reader:
+                name = row["reference_contig"]
+                chrom = canonical(name)
+                if chrom not in CHROMOSOMES or chrom in result:
+                    raise ValueError(f"{path}: unexpected or duplicate mosdepth contig {name}")
+                result[chrom] = mosdepth_coverage(name, int(row["length_bp"]), row)
+            if not result:
+                raise ValueError(f"{path}: empty mosdepth measurements")
+            return result
         if fields in (ACGT_FIELDS, (*ACGT_FIELDS, "selected_reads")):
             return read_acgt(path, f, fields)
         if fields in (WINDOW_FIELDS, WINDOW_DEPTH_FIELDS, WINDOW_HIST_FIELDS):
@@ -338,7 +395,7 @@ def check_member(member, data):
                                    fmt(x), fmt(y), pattern, status, reason)))
 
 
-def chromosome_rows(all_data):
+def chromosome_rows(all_data, *, include_ge20=False):
     for sample, data in all_data.items():
         auto_depth = baseline(data)
         for chrom in CHROMOSOMES:
@@ -350,7 +407,7 @@ def chromosome_rows(all_data):
             else:
                 fields = (value.reference, value.length, NA if value.reads is None else value.reads, value.bases,
                           fmt(100 * value.breadth if value.breadth is not None else None), fmt(value.depth))
-            yield (sample, chrom, *fields, fmt(auto_depth), fmt(ratio(value, auto_depth)),
+            row = (sample, chrom, *fields, fmt(auto_depth), fmt(ratio(value, auto_depth)),
                    NA if value is None else value.measurement,
                    NA if value is None else value.measured_length,
                    NA if value is None or value.windows is None else value.windows,
@@ -358,6 +415,9 @@ def chromosome_rows(all_data):
                    NA if value is None or value.eligible_bases is None else value.eligible_bases,
                    NA if value is None else value.uncovered_bases,
                    fmt(value.uncovered_percent if value else None))
+            if include_ge20:
+                row += (fmt(value.pct_ge20x if value else None),)
+            yield row
 
 
 def write_tsv(path, fields, rows):
@@ -428,8 +488,7 @@ def read_mosdepth_table(path, all_data):
     expected = {(sample, chrom): c for sample, data in all_data.items() for chrom, c in data.items()}
     if any(c.measurement != "whole_chromosome_acgt" for c in expected.values()):
         raise ValueError("A mosdepth table requires whole-chromosome A/C/G/T coverage")
-    fields = {"sample", "chromosome", "eligible_acgt_bases", "acgt_uncovered_bases",
-              "acgt_mean_x", "acgt_median_x", "acgt_positive_mode_x", "acgt_pct_uncovered"}
+    fields = {"sample", "chromosome", *MOSDEPTH_METRICS}
     rows = {}
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
@@ -441,24 +500,10 @@ def read_mosdepth_table(path, all_data):
             key = row["sample"], canonical(row["chromosome"])
             if key not in expected or key in rows:
                 raise ValueError(f"{path}:{reader.line_num}: unexpected or duplicate mosdepth row {key}")
-            eligible = int(row["eligible_acgt_bases"])
-            uncovered = int(row["acgt_uncovered_bases"])
-            if eligible != expected[key].eligible_bases or not 0 <= uncovered <= eligible:
+            record = expected[key]
+            comparison = mosdepth_coverage(record.reference, record.length, row)
+            if comparison.eligible_bases != record.eligible_bases:
                 raise ValueError(f"{path}:{reader.line_num}: incompatible A/C/G/T base counts for {key}")
-            covered = eligible - uncovered
-            mode = row["acgt_positive_mode_x"]
-            if (covered and int(mode) <= 0) or (not covered and mode != NA):
-                raise ValueError(f"{path}:{reader.line_num}: expected a positive-depth mode, or NA if all bases are uncovered")
-            stats = [row[k] for k in ("acgt_mean_x", "acgt_median_x", "acgt_pct_uncovered")]
-            if eligible:
-                mean, med, pct = map(float, stats)
-                if (not all(math.isfinite(v) and v >= 0 for v in (mean, med, pct))
-                        or not 0 <= pct <= 100
-                        or not math.isclose(pct, 100 * uncovered / eligible, abs_tol=0.005)
-                        or (not covered and (mean != 0 or med != 0))):
-                    raise ValueError(f"{path}:{reader.line_num}: invalid mosdepth statistics for {key}")
-            elif stats != [NA, NA, NA]:
-                raise ValueError(f"{path}:{reader.line_num}: expected NA for an empty A/C/G/T territory")
             rows[key] = row
     if rows.keys() != expected.keys():
         missing = sorted(expected.keys() - rows.keys())
@@ -511,7 +556,7 @@ font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-
             reviews = sum(row["status"] != "MATCH" for row in checks)
             f.write(f"<p><strong>No blocking post-alignment parental discrepancies.</strong> {reviews} record(s) flagged for review.</p>")
         f.write("<p>")
-        if mosdepth_rows is not None:
+        if getattr(args, "mosdepth_table", None):
             links = [(args.mosdepth_table, "Mosdepth chromosome table (TSV)"),
                      (args.chromosomes, "Read-depth QC (TSV)"), (args.sex_checks, "Sex checks TSV")]
             if heatmap:
@@ -525,6 +570,14 @@ font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-
             f.write(f'<a href="{relative_path}">{label}</a> &nbsp; ')
         f.write("</p>")
         f.write(window_html)
+        if mosdepth_rows is not None and not getattr(args, "mosdepth_table", None):
+            f.write("<h2>Mosdepth measurement and files</h2><p>Mosdepth measures depth on A/C/G/T "
+                    "intervals using MAPQ ≥20, excluded flags 0xF04 and mate-overlap correction. "
+                    "The chromosome mean uses the native sum of depths divided by eligible bases. "
+                    "The depth distribution supplies the median, mode and coverage percentages.</p>"
+                    "<p>Each sample’s <code>mosdepth/</code> output includes a chromosome summary, "
+                    "cumulative depth distributions for whole contigs and A/C/G/T intervals, and "
+                    "an indexed BED of mean depth per interval.</p>")
         f.write("<h2>Sex matches PED</h2><p>Observed X/Y coverage is compared with the sex recorded "
                 "in the PED file. When a parent's sex code is missing, the parental role supplies the "
                 "expected sex.</p><section><table><thead><tr>")
@@ -562,7 +615,12 @@ def report(args):
         raise ValueError("Missing coverage input for pedigree samples: " + ", ".join(missing))
     members.extend((NA, s, "unassigned", "0") for s in all_data if s not in member_ids)
     checks = [check_member(m, all_data[m[1]]) for m in members]
-    write_tsv(args.chromosomes, CHROM_FIELDS, chromosome_rows(all_data))
+    native = all(isinstance(c, MosdepthCoverage) for data in all_data.values() for c in data.values())
+    if native:
+        mosdepth_rows = {(sample, chrom): c.table_metrics()
+                         for sample, data in all_data.items() for chrom, c in data.items()}
+    fields = (*CHROM_FIELDS, "pct_ge20x") if native else CHROM_FIELDS
+    write_tsv(args.chromosomes, fields, chromosome_rows(all_data, include_ge20=native))
     write_tsv(args.sex_checks, CHECK_FIELDS, ([r[k] for k in CHECK_FIELDS] for r in checks))
     write_plot(args, all_data, checks, mosdepth_rows)
 

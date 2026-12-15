@@ -170,71 +170,94 @@ INTERACTION = """
 """
 
 
-def mosdepth_table(rows, samples, chromosomes):
-    """Render the optional whole-chromosome mosdepth measurements, grouped by sample."""
-    samples = tuple(samples)
-    metrics = (
-        ("acgt_mean_x", "Mean (×)"),
-        ("acgt_median_x", "Median (×)"),
-        ("acgt_positive_mode_x", "Positive-only mode (×)"),
-        ("acgt_pct_uncovered", "Uncovered (%)"),
-    )
-    parts = ["""<section id="mosdepth-coverage" aria-labelledby="mosdepth-heading">
-<style>
-#mosdepth-table{border-collapse:collapse;font-variant-numeric:tabular-nums}
-#mosdepth-table caption{text-align:left;font-weight:600;padding:.55rem 0}
-#mosdepth-table th,#mosdepth-table td{padding:.4rem .55rem;border:1px solid #ccd5da}
-#mosdepth-table thead th{background:#edf2f5;text-align:center}
-#mosdepth-table tbody th{position:sticky;left:0;background:#f6f8fa;text-align:left}
-#mosdepth-table td{text-align:right;white-space:nowrap}
-#mosdepth-table [scope=colgroup],#mosdepth-table td:nth-child(4n+2){border-left:2px solid #91a3ad}
-#mosdepth-table .below-cutoff{color:#4c5a62;font-size:.85em}
-#mosdepth-scroll{overflow-x:auto}
-#mosdepth-min{width:7em}
-</style>
-<h2 id="mosdepth-heading">Whole-chromosome coverage (mosdepth)</h2>
-<p id="mosdepth-method">Mean and median include all reference A/C/G/T bases, counting uncovered positions
-at 0×. Uncovered is the percentage of those bases at 0×. The positive-only mode uses covered bases
-and takes the lowest depth in a tie. NA indicates missing data, no A/C/G/T bases, or no covered
-bases for the positive-only mode.</p>
-<div id="mosdepth-controls" hidden>
-<label>Minimum depth (×) <input id="mosdepth-min" type="number" min="0" step="any" value="0"></label>
-<output id="mosdepth-count" aria-live="polite"></output>
-</div>
-<div id="mosdepth-scroll"><table id="mosdepth-table" aria-describedby="mosdepth-method">
-<caption>Depth and percent uncovered by sample</caption>
-<colgroup span="1"></colgroup>"""]
-    parts.extend('<colgroup span="4"></colgroup>' for sample in samples)
-    parts.append('<thead><tr><th scope="col" rowspan="2">Chromosome</th>')
-    for sample in samples:
-        parts.append(f'<th scope="colgroup" colspan="4">{escape(sample)}</th>')
-    parts.append("</tr><tr>")
-    for sample in samples:
-        parts.extend(f'<th scope="col">{heading}</th>' for field, heading in metrics)
-    parts.append("</tr></thead><tbody>")
+def _mosdepth_rows(rows, samples, chromosomes, fields):
+    parts = []
     for chrom in chromosomes:
         parts.append(f'<tr><th scope="row">{escape(chrom)}</th>')
         for sample in samples:
             values = rows.get((sample, chrom), {})
-            for field, heading in metrics:
+            for field in fields:
                 raw = values.get(field, "NA")
                 if raw == "NA":
                     parts.append("<td>NA</td>")
-                elif field == "acgt_pct_uncovered":
+                    continue
+                value = float(raw)
+                if field.startswith("acgt_pct_"):
                     parts.append(f'<td data-percent="{escape(raw)}" title="{escape(raw)}%">'
-                                 f'{escape(percent_label(float(raw)))}</td>')
+                                 f'{escape(percent_label(value))}</td>')
                 else:
-                    value = float(raw)
-                    shown = f"{value:,.2f}" if field == "acgt_mean_x" else format(value, ",.1f").rstrip("0").rstrip(".")
+                    text = label(value)
+                    if field == "acgt_mean_x":
+                        text = "<0.01" if 0 < value < 0.01 else f"{value:.2f}".rstrip("0").rstrip(".")
                     parts.append(f'<td data-depth="{escape(raw)}"><span title="{escape(raw)}×">'
-                                 f'{shown}</span><span class="below-cutoff" hidden>Below cutoff</span></td>')
+                                 f'{escape(text)}</span><span class="below-cutoff" hidden>Below cutoff</span></td>')
         parts.append("</tr>")
-    parts.append("""</tbody></table></div>
+    return "".join(parts)
+
+
+def mosdepth_table(rows, samples, chromosomes):
+    """Show the whole-chromosome median first, then the accompanying QC metrics."""
+    samples, chromosomes = tuple(samples), tuple(chromosomes)
+    metrics = {
+        "acgt_mean_x": "Mean (×)",
+        "acgt_positive_mode_x": "Mode",
+        "acgt_pct_uncovered": "Uncovered (%)",
+    }
+    if any("acgt_pct_ge20x" in row for row in rows.values()):
+        metrics["acgt_pct_ge20x"] = "≥20× (%)"
+    width = len(metrics)
+    sample_heads = "".join(f'<th scope="col">{escape(sample)}</th>' for sample in samples)
+    sample_groups = "".join(f'<th scope="colgroup" colspan="{width}">{escape(sample)}</th>' for sample in samples)
+    metric_heads = []
+    for field, heading in metrics.items():
+        if field == "acgt_positive_mode_x":
+            metric_heads.append('<th scope="col" aria-describedby="mosdepth-mode-note">Mode'
+                                '<sup><a href="#mosdepth-mode-note" aria-label="Read footnote 1 about mode">1</a></sup></th>')
+        else:
+            metric_heads.append(f'<th scope="col">{heading}</th>')
+    median_rows = _mosdepth_rows(rows, samples, chromosomes, ("acgt_median_x",))
+    other_rows = _mosdepth_rows(rows, samples, chromosomes, metrics)
+    return f"""<section id="mosdepth-coverage" aria-labelledby="mosdepth-heading">
+<style>
+#mosdepth-coverage table{{border-collapse:collapse;font-variant-numeric:tabular-nums}}
+#mosdepth-coverage caption{{text-align:left;font-size:1.1rem;font-weight:600;padding:.6rem 0}}
+#mosdepth-coverage th,#mosdepth-coverage td{{padding:.4rem .55rem;border:1px solid #ccd5da}}
+#mosdepth-coverage thead th{{background:#edf2f5;text-align:center}}
+#mosdepth-coverage tbody th{{position:sticky;left:0;background:#f6f8fa;text-align:left}}
+#mosdepth-coverage td{{text-align:right;white-space:nowrap}}
+#mosdepth-table colgroup,#mosdepth-table th[scope=colgroup]{{border-left:2px solid #91a3ad}}
+#mosdepth-coverage .below-cutoff{{color:#4c5a62;font-size:.85em}}
+#mosdepth-coverage .mosdepth-scroll{{overflow:auto;max-width:100%}}
+#mosdepth-min{{width:7em}}
+</style>
+<h2 id="mosdepth-heading">Whole-chromosome coverage (mosdepth)</h2>
+<p>Mean and median include every reference A/C/G/T position, including bases at 0×.</p>
+<div id="mosdepth-controls" hidden>
+<label>Minimum depth (×) <input id="mosdepth-min" type="number" min="0" step="any" value="0"></label>
+<output id="mosdepth-count" aria-live="polite"></output>
+</div>
+<div class="mosdepth-scroll"><table id="mosdepth-median-table">
+<caption>Median depth (×)</caption>
+<thead><tr><th scope="col">Chromosome</th>{sample_heads}</tr></thead>
+<tbody>{median_rows}</tbody></table></div>
+<div class="mosdepth-scroll"><table id="mosdepth-table" aria-describedby="mosdepth-mode-note">
+<caption>Other coverage metrics</caption>
+<colgroup span="1"></colgroup>{f'<colgroup span="{width}"></colgroup>' * len(samples)}
+<thead><tr><th scope="col" rowspan="2">Chromosome</th>{sample_groups}</tr>
+<tr>{''.join(metric_heads) * len(samples)}</tr></thead>
+<tbody>{other_rows}</tbody></table></div>
+<p id="mosdepth-mode-note" role="doc-footnote"><sup>1</sup> <strong>Mode</strong> is the most frequent depth above 0×, in reads per base.
+Ties use the lowest depth. Mode is NA when all eligible bases are uncovered.
+Uncovered is the percentage of A/C/G/T bases at 0×. NA also marks missing data or a chromosome with no A/C/G/T bases.</p>
+{MOSDEPTH_FILTER}</section>"""
+
+
+MOSDEPTH_FILTER = """
 <script>
 (() => {
   const minimum = document.getElementById("mosdepth-min");
   const count = document.getElementById("mosdepth-count");
-  const depths = document.querySelectorAll("#mosdepth-table td[data-depth]");
+  const depths = document.querySelectorAll("#mosdepth-coverage td[data-depth]");
   function update() {
     if (!minimum.validity.valid) {
       count.textContent = "Enter a minimum depth of 0 or greater.";
@@ -254,5 +277,4 @@ bases for the positive-only mode.</p>
   minimum.addEventListener("input", update);
   update();
 })();
-</script></section>""")
-    return "".join(parts)
+</script>"""
