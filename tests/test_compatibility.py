@@ -32,7 +32,7 @@ class GatkMemoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         scope = {}
-        source = (RULES / "gatk_hc.smk").read_text().split("\nrule gatkhc_pb:", 1)[0]
+        source = (RULES / "gatk_hc.smk").read_text().split("\n_gatk_setup =", 1)[0]
         exec(compile(source, "gatk_hc.smk", "exec"), scope)
         cls.heap = staticmethod(scope["_gatk_java_heap_mb"])
 

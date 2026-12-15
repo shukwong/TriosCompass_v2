@@ -4,6 +4,7 @@ import csv
 import importlib.util
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -120,6 +121,43 @@ class WorkflowConfigurationTests(unittest.TestCase):
                     self.assertEqual(args[args.index("--in-bam") + 1], filtered if enabled else raw)
                     if reset_rg:
                         self.assertEqual(args[args.index("-L") + 1], "chr1")
+
+    def test_cpu_trio_dnm_uses_mq60_and_only_the_scoped_chromosome(self):
+        self.configure_container_only()
+        self.config["containers"]["deepvariant_cpu"] = "/images/deepvariant_cpu.sif"
+        self.config["deepvariant"] = {"backend": "cpu", "mq60_only": True}
+        self.config["gatk_hc"] = {"backend": "cpu", "mq60_only": True}
+        self.config["ref"]["calling_contigs"] = ["chr1"]
+        profile = REPO / "workflow/profiles/biowulf-container"
+        _, output = self.dryrun(("output/dnm_vcf/FAM1.dnm.vcf.gz",),
+                                extra_args=("--profile", str(profile)))
+        for rule in ("small_variant_mq60_bam", "deepvariant_cpu", "gatkhc_cpu"):
+            self.assertEqual(output.count(f"rule {rule}:"), 3)
+        for rule in ("gatk_genotype_gvcf_cpu", "call_dnm_dv", "call_dnm_gatk", "dnm_vcf"):
+            self.assertIn(f"rule {rule}:", output)
+        for sample in ("kid", "dad", "mom"):
+            bam = f"output/mq60/{sample}.bam"
+            self.assertRegex(output, r"--reads[= ]" + re.escape(bam))
+            self.assertIn("-I " + bam, output)
+        self.assertEqual(output.count("-e 'mapq == 60'"), 3)
+        self.assertEqual(len(re.findall(r"--regions[= ]chr1\b", output)), 3)
+        self.assertGreaterEqual(output.count("-L chr1"), 3)
+        for gpu_request in ("pbrun ", "--nv ", "gpu=1", "partition=gpu", "gres=gpu"):
+            self.assertNotIn(gpu_request, output)
+
+    def test_cpu_backends_select_callers_independently(self):
+        for dv, hc in (("cpu", "parabricks"), ("parabricks", "cpu")):
+            with self.subTest(deepvariant=dv, gatk_hc=hc):
+                self.config["deepvariant"] = {"backend": dv}
+                self.config["gatk_hc"] = {"backend": hc}
+                _, output = self.dryrun(("output/dnm_vcf/FAM1.dnm.vcf.gz",))
+                for cpu_rule, gpu_rule, backend in (
+                    ("deepvariant_cpu", "deepvariant_pb", dv),
+                    ("gatkhc_cpu", "gatkhc_pb", hc),
+                    ("gatk_genotype_gvcf_cpu", "gatk_genotype_gvcf_pb", hc),
+                ):
+                    self.assertEqual(f"rule {cpu_rule}:" in output, backend == "cpu")
+                    self.assertEqual(f"rule {gpu_rule}:" in output, backend == "parabricks")
 
     def test_chromosome_scoped_primary_and_structural_callers(self):
         self.config["ref"]["calling_contigs"] = ["chr1"]

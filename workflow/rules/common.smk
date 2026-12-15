@@ -20,6 +20,14 @@ if (not isinstance(calling_contigs, list)
 def contig_options(flag):
     return [arg for contig in calling_contigs for arg in (flag, contig)]
 
+
+def caller_backend(caller):
+    backend = config[caller].get("backend", "parabricks")
+    if backend not in ("parabricks", "cpu"):
+        raise ValueError(f"{caller}.backend must be parabricks or cpu")
+    return backend
+
+
 refFile = os.path.basename(genome)
 refDir = os.path.dirname(genome)
 genome_prefix = os.path.splitext(refFile)[0]

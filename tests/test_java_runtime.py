@@ -23,6 +23,8 @@ JAVA_OPTIONS = ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")
 class ShellFormatter(string.Formatter):
     def format_field(self, value, format_spec):
         if format_spec == "q":
+            if isinstance(value, (list, tuple)):
+                return shlex.join(map(str, value))
             return shlex.quote(str(value))
         return super().format_field(value, format_spec)
 
@@ -36,8 +38,9 @@ def rule_block(filename, name):
     return block[:following.start()] if following else block
 
 
-def shell_from(block):
-    return ast.literal_eval(re.search(r'(?ms)^\s*shell:\s*(""".*?""")', block).group(1))
+def shell_from(block, prefixes=None):
+    prefix, body = re.search(r'(?ms)^\s*shell:\s*(?:(\w+) \+ )?(""".*?""")', block).groups()
+    return (prefixes[prefix] if prefix else "") + ast.literal_eval(body)
 
 
 class JavaRuntimeTests(unittest.TestCase):
@@ -90,13 +93,15 @@ with open(os.environ["TOOL_TRACE"], "a") as handle:
 
     def run_gatk(self, use_conda):
         block = rule_block("gatk_hc.smk", "gatk_combine_gvcf")
+        source = (RULES / "gatk_hc.smk").read_text()
+        setup = ast.literal_eval(re.search(r'(?ms)^_gatk_setup = (""".*?""")', source).group(1))
         # Evaluate the rule's actual deployment selector, not a test-only switch.
         expression = re.search(r"(?m)^\s*use_conda=(.*)$", block).group(1)
         selector = eval(expression, {"workflow": SimpleNamespace(use_conda=use_conda)})
         command = ShellFormatter().format(
-            shell_from(block), params=SimpleNamespace(use_conda=selector,
-                                                     java_heap_mb=12800, v="input.g.vcf.gz"),
-            input=SimpleNamespace(ref="ref.fa"), output=str(self.output),
+            shell_from(block, {"_gatk_setup": setup}),
+            params=SimpleNamespace(use_conda=selector, java_heap_mb=12800, variants=["-V", "input.g.vcf.gz"]),
+            input=SimpleNamespace(ref="ref.fa"), output=SimpleNamespace(gvcf=str(self.output)),
         )
         return subprocess.run(["bash", "-euo", "pipefail", "-c", command], cwd=self.work,
                               env=self.env, text=True, capture_output=True, check=False)

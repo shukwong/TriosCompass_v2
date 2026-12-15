@@ -30,6 +30,46 @@ Snakemake removes it after the callers finish. With `ref.calling_contigs` set,
 the filter reads only those contigs and requires an indexed source alignment.
 Omit the contig setting for whole-genome calling.
 
+### Run small-variant DNMs on CPUs
+
+For a trio with indexed BAM or CRAM inputs, set both caller backends to
+`cpu` in the run YAML. For example, merge these settings into a chr14 pilot
+configuration with a matching `call_dnm.interval` BED:
+
+```yaml
+output_dir: output_chr14_cpu_mq60
+ref:
+  calling_contigs: [chr14]
+deepvariant:
+  backend: cpu
+  mq60_only: true
+gatk_hc:
+  backend: cpu
+  mq60_only: true
+```
+
+Target `output_chr14_cpu_mq60/dnm_vcf/GIAB.dnm.vcf.gz` for family `GIAB`.
+This schedules Google DeepVariant (short-read WGS), Broad GATK HaplotypeCaller,
+and Broad GATK GenotypeGVCFs on CPUs. The family VCF uses the existing
+joint-calling and DNM filters. Use a fresh `output_dir` when changing backends.
+The caller output directories keep their historical `_pb` names so the same
+downstream targets work with either backend.
+
+Each caller defaults to `backend: parabricks` and can be switched independently.
+With Apptainer/Singularity enabled, DeepVariant uses the pinned
+`google/deepvariant:1.6.1` CPU image. Set `containers.deepvariant_cpu` to a local
+CPU SIF on offline clusters. On Biowulf the installed image is
+`/usr/local/apps/deepvariant/1.6.1/libexec/deepvariant-cpu.sif`.
+GATK uses the existing `gatk4` environment or configured `containers.gatk4`
+image. Without container deployment, supply `run_deepvariant` on the worker
+`PATH`. The CPU thread settings are `threads.deepvariant_cpu` (shards) and
+`threads.gatkhc_cpu` (PairHMM threads).
+
+For an MQ60 comparison, keep both backends fixed, run once with each
+`mq60_only` switch set to `false` and once with both set to `true`, and give
+each run its own output directory. Starting from FASTQs also schedules the
+workflow's GPU alignment step. Targeting `all` can add GPU QC jobs.
+
 Three configure files are required:
 1. *Profile yaml file*: workflow/profiles/<PROFILE_NAME>/config.yaml
 2. *Config yaml file* 

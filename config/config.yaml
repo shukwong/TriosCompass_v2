@@ -39,9 +39,11 @@ bam_qc:
     mem_mb: 16000
     runtime_minutes: 720
 deepvariant:
+  backend: parabricks
   mq60_only: false
   glnexus_config: DeepVariant_unfiltered
 gatk_hc:
+  backend: parabricks
   mq60_only: false
   gatk_hard_filter:
     enable: true
@@ -115,10 +117,12 @@ threads:
   collectwgsmetrics: 16
   collectmultiplemetrics: 8
   small_variant_mq60_bam: 4
+  gatkhc_cpu: 4
   gatkhc_pb: 16
   gatk_combine_gvcf: 16
   gatk_cgp: 16
   gatk_genotype_gvcf_pb: 16
+  deepvariant_cpu: 8
   deepvariant_pb: 16
   glnexus_dv: 8
   phase_child: 2
@@ -154,6 +158,7 @@ igv_reports:
   exclude_flags: 1536
   max_variants: 0
 containers:
+  deepvariant_cpu: docker://google/deepvariant:1.6.1
   samtools: docker://euformatics/samtools:1.19.2
   picard: docker://quay.io/biocontainers/picard:2.27.3--hdfd78af_0
   telomerecat: docker://quay.io/wtsicgp/telomerecat:4.0.0
