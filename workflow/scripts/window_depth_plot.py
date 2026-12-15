@@ -138,7 +138,7 @@ INTERACTION = """
 """
 
 
-def _mosdepth_rows(rows, samples, chromosomes, fields):
+def _mosdepth_rows(rows, samples, chromosomes, fields, median_maxima=None):
     parts = []
     for chrom in chromosomes:
         parts.append(f'<tr><th scope="row">{escape(chrom)}</th>')
@@ -157,7 +157,12 @@ def _mosdepth_rows(rows, samples, chromosomes, fields):
                     text = label(value)
                     if field == "acgt_mean_x":
                         text = "<0.01" if 0 < value < 0.01 else f"{value:.2f}".rstrip("0").rstrip(".")
-                    parts.append(f'<td data-depth="{escape(raw)}"><span title="{escape(raw)}×">'
+                    bar = ""
+                    if median_maxima is not None:
+                        maximum = median_maxima["MT" if chrom == "MT" else "nuclear"]
+                        percent = 100 * value / maximum if maximum else 0
+                        bar = f' class="median-depth" style="--bar-width:{percent:.4f}%"'
+                    parts.append(f'<td data-depth="{escape(raw)}"><span{bar} title="{escape(raw)}×">'
                                  f'{escape(text)}</span><span class="below-cutoff" hidden>Below cutoff</span></td>')
         parts.append("</tr>")
     return "".join(parts)
@@ -183,7 +188,19 @@ def mosdepth_table(rows, samples, chromosomes):
                                 '<sup><a href="#mosdepth-mode-note" aria-label="Read footnote 1 about mode">1</a></sup></th>')
         else:
             metric_heads.append(f'<th scope="col">{heading}</th>')
-    median_rows = _mosdepth_rows(rows, samples, chromosomes, ("acgt_median_x",))
+    median_maxima = {"nuclear": 0.0, "MT": 0.0}
+    for chrom in chromosomes:
+        group = "MT" if chrom == "MT" else "nuclear"
+        for sample in samples:
+            raw = rows.get((sample, chrom), {}).get("acgt_median_x", "NA")
+            if raw != "NA":
+                median_maxima[group] = max(median_maxima[group], float(raw))
+    scale_notes = []
+    for group, title in (("nuclear", "Nuclear"), ("MT", "MT")):
+        if median_maxima[group] > 0:
+            maximum = format(median_maxima[group], ",.12g")
+            scale_notes.append(f"{title} bars span 0–{maximum}×.")
+    median_rows = _mosdepth_rows(rows, samples, chromosomes, ("acgt_median_x",), median_maxima)
     other_rows = _mosdepth_rows(rows, samples, chromosomes, metrics)
     return f"""<section id="mosdepth-coverage" aria-labelledby="mosdepth-heading">
 <style>
@@ -193,6 +210,15 @@ def mosdepth_table(rows, samples, chromosomes):
 #mosdepth-coverage thead th{{background:#edf2f5;text-align:center}}
 #mosdepth-coverage tbody th{{position:sticky;left:0;background:#f6f8fa;text-align:left}}
 #mosdepth-coverage td{{text-align:right;white-space:nowrap}}
+#mosdepth-coverage #mosdepth-median-table{{table-layout:fixed;width:100%;min-width:{8 + 9 * len(samples)}rem;max-width:{8 + 16 * len(samples)}rem}}
+#mosdepth-median-table thead th:first-child{{width:7rem}}
+#mosdepth-median-table thead th{{overflow-wrap:anywhere}}
+#mosdepth-median-table .bar-scale{{display:block;font-size:.85rem;font-weight:400;color:#475867}}
+#mosdepth-coverage #mosdepth-median-table td[data-depth]{{padding:0}}
+#mosdepth-median-table .median-depth:not([hidden]),#mosdepth-median-table .below-cutoff:not([hidden]){{
+display:block;position:relative;isolation:isolate;margin:.16rem .18rem;padding:.24rem .37rem}}
+#mosdepth-median-table .median-depth::before{{content:"";position:absolute;z-index:-1;inset:0 auto 0 0;
+width:var(--bar-width);background:linear-gradient(to right,#ff555a,#fff5f5);box-shadow:inset 0 0 0 1px #ff555a}}
 #mosdepth-table colgroup,#mosdepth-table th[scope=colgroup]{{border-left:2px solid #91a3ad}}
 #mosdepth-coverage .below-cutoff{{color:#4c5a62;font-size:.85em}}
 #mosdepth-coverage .mosdepth-scroll{{overflow:auto;max-width:100%}}
@@ -205,7 +231,7 @@ def mosdepth_table(rows, samples, chromosomes):
 <output id="mosdepth-count" aria-live="polite"></output>
 </div>
 <div class="mosdepth-scroll"><table id="mosdepth-median-table">
-<caption>Median depth (×)</caption>
+<caption>Median depth (×)<span class="bar-scale">{" ".join(scale_notes)}</span></caption>
 <thead><tr><th scope="col">Chromosome</th>{sample_heads}</tr></thead>
 <tbody>{median_rows}</tbody></table></div>
 <div class="mosdepth-scroll"><table id="mosdepth-table" aria-describedby="mosdepth-mode-note">

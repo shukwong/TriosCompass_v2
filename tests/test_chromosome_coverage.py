@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workflow/scripts"))
 import chromosome_coverage as qc
+from window_depth_plot import mosdepth_table
 
 
 def read_depth_table(html, table_id="depth-table"):
@@ -326,6 +328,46 @@ class ChromosomeCoverageTests(unittest.TestCase):
             qc.write_tsv(tsv, fields, [("sample", "chrY", 5, 0.4, 0, 0, 3, 60), records[1]])
             with self.assertRaisesRegex(ValueError, "positive-depth mode"):
                 qc.read_mosdepth_table(tsv, data)
+
+    def test_mosdepth_median_bars_share_nuclear_scale_and_scale_mt_separately(self):
+        samples = ("a", "b")
+        medians = {"1": ("60", "40"), "X": ("NA", "120"), "Y": ("0", "0"), "MT": ("8000", "32000")}
+        rows = {(sample, chrom): {"acgt_median_x": value, "acgt_mean_x": "50000",
+                                  "acgt_positive_mode_x": "30", "acgt_pct_uncovered": "1"}
+                for chrom, values in medians.items() for sample, value in zip(samples, values)}
+        report = mosdepth_table(rows, samples, medians)
+        median_table = read_depth_table(report, "mosdepth-median-table")
+        widths = {"1": (50, 100 / 3), "X": (None, 100), "Y": (0, 0), "MT": (25, 100)}
+        median_rows = median_table.findall("./tbody/tr")
+        self.assertEqual([r.find("th").text for r in median_rows], list(medians))
+        for row in median_rows:
+            chrom = row.find("th").text
+            cells = row.findall("td")
+            self.assertEqual(len(cells), len(samples))
+            for cell, label, expected in zip(cells, medians[chrom], widths[chrom]):
+                with self.subTest(chrom=chrom, label=label):
+                    if expected is None:
+                        self.assertEqual(cell.text, "NA")
+                        self.assertEqual(list(cell), [])
+                        continue
+                    number, below = list(cell)
+                    self.assertEqual((number.tag, number.text, cell.get("data-depth")), ("span", label, label))
+                    self.assertIn("median-depth", number.get("class", "").split())
+                    bar = re.search(r"--bar-width:\s*([0-9.]+)%", number.get("style", ""))
+                    self.assertIsNotNone(bar)
+                    self.assertAlmostEqual(float(bar.group(1)), expected, delta=0.0001)
+                    self.assertNotIn("hidden", number.attrib)
+                    self.assertEqual((below.tag, below.text), ("span", "Below cutoff"))
+                    self.assertIn("below-cutoff", below.get("class", "").split())
+                    self.assertIn("hidden", below.attrib)
+
+        others = read_depth_table(report, "mosdepth-table")
+        self.assertGreater(len(others.findall(".//td[@data-depth]")), 0)
+        self.assertTrue(all("median-depth" not in e.get("class", "").split() and
+                            "--bar-width" not in e.get("style", "") for e in others.iter()))
+        zero_group = read_depth_table(mosdepth_table(rows, samples, ("Y",)), "mosdepth-median-table")
+        for cell in zero_group.findall("./tbody/tr/td"):
+            self.assertRegex(cell.find("span").get("style", ""), r"--bar-width:\s*0(?:\.0+)?%")
 
     def test_histogramless_window_stats_require_a_single_window_for_exact_pooling(self):
         with tempfile.TemporaryDirectory() as work:
