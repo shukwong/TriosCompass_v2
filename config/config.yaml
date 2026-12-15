@@ -46,6 +46,8 @@ gatk_hc:
     filter: QD>=2 & FS<=60 & SOR<4 & MQ>38 & MQRankSum>= -12.5 & ReadPosRankSum >=
       -8
 call_dnm:
+  cluster_reports: true  # Generate both per-trio reports in the default workflow.
+  cluster_distance_bp: 46415  # Inclusive gap between consecutive variants on one chromosome.
   interval: ref/hg38.wgs_interval.bed
   max_err: 0.02
   AB: 0.3

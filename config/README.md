@@ -153,6 +153,22 @@ is absent or null. Global `dnSV.enable` gates the existing Manta/GraphTyper2/smo
 branches. Rufus and IGV have independent enable flags. `all` is the default target
 and works with MultiQC disabled.
 
+### De novo mutation clusters
+
+The default workflow writes a cluster membership table and an SNV summary for each family using its final consensus child VCF. Set `call_dnm.cluster_reports: false` to skip the reports in the default run. To request just these reports for all configured trios, use the Snakemake target `dnm_cluster_summaries`. For one trio, target `{output_dir}/dnm_vcf_summary/{fam}.dnm_snv_summary.tsv`. The same rule also writes `{fam}.dnm_clusters.tsv` in that directory.
+
+```yaml
+call_dnm:
+  cluster_reports: true
+  cluster_distance_bp: 46415
+```
+
+Set the maximum gap to a nonnegative integer in base pairs. Within one chromosome, two or more distinct de novo SNV or indel alleles form a cluster when each consecutive pair of VCF start positions lies within the gap, inclusive. A chain can span more than the configured distance. An indel can connect two SNVs. A gap of zero groups only distinct alleles at the same position.
+
+The SNV summary has three rows per trio (`all`, `clustered`, `unclustered`). Each row counts `C>A`, `C>G`, `C>T`, `T>A`, `T>C`, and `T>G`, combining each substitution with its reverse complement. Transitions are the `C>T` and `T>C` counts combined. The other four classes are transversions. Ts/Tv is `NA` when the transversion count is zero. A trio with no calls gets three zero-count rows and a cluster table containing just its header.
+
+The GIAB 80× preset enables phasing by default. With `phasing.enable: true`, the rule joins the trio's parental-origin calls by chromosome, position, REF, and ALT. A cluster is maternal or paternal when at least one member has that origin and all resolved members agree. It is mixed when both parents are represented and undetermined when no member has a resolved origin. Each member retains its own origin, including undetermined calls. With phasing disabled, all origins are undetermined. The `all` row gives the trio's cluster counts by origin, including clusters made up entirely of indels.
+
 ### RUFUS
 
 ```yaml
