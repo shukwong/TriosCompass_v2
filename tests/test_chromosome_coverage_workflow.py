@@ -199,7 +199,12 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
                        text=True, check=True)
         result = self.run_target("chromosome_coverage_qc")
         self.assertEqual(result.returncode, 0, result.stdout)
-        with (self.work / "output/chromosome_coverage/chromosomes.tsv").open() as stream:
+        report_dir = self.work / "output/chromosome_coverage"
+        example_dir = workflow_tests.REPO / "data/giab80x_chromosome_qc"
+        self.assertEqual({p.name for p in example_dir.iterdir()},
+                         {p.name for p in report_dir.iterdir() if p.is_file()},
+                         "The GIAB example must contain the current top-level QC reports.")
+        with (report_dir / "chromosomes.tsv").open() as stream:
             row = next(r for r in csv.DictReader(stream, delimiter="\t") if r["sample"] == "dad" and r["chromosome"] == "1")
         # The fragment covers 40 of 50 eligible bases, including five where the mates overlap.
         self.assertEqual([row[k] for k in ("eligible_bases", "covered_bases", "mean_depth", "median_depth",

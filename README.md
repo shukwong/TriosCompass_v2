@@ -790,7 +790,7 @@ After alignment, mosdepth measures depth across every A/C/G/T position on chromo
 
 Run the Snakemake target `chromosome_coverage_qc` for the reports or `parental_sex_gate` to enforce the checks. Each sample also gets native mosdepth summaries, cumulative depth distributions and indexed interval means. [Configuration, outputs and QC targets](config/README.md#chromosome-coverage-and-parental-sex-checks)
 
-The GIAB 80× example uses the original HG002, HG003 and HG004 alignments with minimum mapping quality 20 and normal mate-overlap correction. [Chromosome coverage report](data/giab80x_chromosome_qc/coverage.html) · [Chromosome depths (TSV)](data/giab80x_chromosome_qc/chromosomes.tsv) · [Median table (SVG)](data/giab80x_chromosome_qc/coverage_heatmap.svg) · [Sex check summary](data/giab80x_chromosome_qc/trio_qc.tsv)
+The GIAB 80× example uses the original HG002, HG003 and HG004 alignments with minimum mapping quality 20 and normal mate-overlap correction. [Chromosome coverage report](data/giab80x_chromosome_qc/coverage.html) · [Chromosome depths (TSV)](data/giab80x_chromosome_qc/chromosomes.tsv) · [Median table (SVG)](data/giab80x_chromosome_qc/coverage_heatmap.svg) · [Post-alignment sex checks (TSV)](data/giab80x_chromosome_qc/sex_checks.tsv)
 
 #### MultiQC report
 The MultiQC report is a colletion of QC metrics of NGS data.
