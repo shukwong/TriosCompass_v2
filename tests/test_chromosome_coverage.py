@@ -112,7 +112,7 @@ class ChromosomeCoverageTests(unittest.TestCase):
             args = SimpleNamespace(samples=["dad", "mom", "kid", "other", "<extra>"],
                                    coverage=[male_path, female_path, male_path, male_path, male_path],
                                    ped=[ped], chromosomes=base / "depth.tsv", sex_checks=base / "sex.tsv",
-                                   plot=base / "plot.html", heatmap=base / "heatmap.svg", output=base / "ok")
+                                   plot=base / "plot.html", output=base / "ok")
             qc.report(args)
             with args.sex_checks.open() as f:
                 checks = list(csv.DictReader(f, delimiter="\t"))
@@ -120,11 +120,14 @@ class ChromosomeCoverageTests(unittest.TestCase):
             self.assertEqual([r["status"] for r in checks if r["sample"] == "kid"], ["CHILD_MISMATCH"])
             self.assertEqual([r["status"] for r in checks if r["sample"] == "<extra>"], ["NO_EXPECTATION"])
             self.assertEqual(len(args.chromosomes.read_text().splitlines()), 126)
-            self.assertIn("&lt;extra&gt;", args.plot.read_text())
-            self.assertIn('href="depth.tsv"', args.plot.read_text())
-            self.assertIn('href="heatmap.svg"', args.plot.read_text())
-            self.assertTrue(ElementTree.parse(args.heatmap).getroot().tag.endswith("svg"))
-            self.assertIn("Whole-chromosome depth", args.heatmap.read_text())
+            report = args.plot.read_text()
+            self.assertIn("&lt;extra&gt;", report)
+            self.assertIn('href="depth.tsv"', report)
+            self.assertIn('href="sex.tsv"', report)
+            self.assertNotRegex(report, r'href="[^"]*\.svg"')
+            svg = ElementTree.fromstring(report[report.index("<svg "):report.index("</svg>") + len("</svg>")])
+            self.assertEqual(svg.tag, "{http://www.w3.org/2000/svg}svg")
+            self.assertIn("Whole-chromosome depth relative to", svg.find("{http://www.w3.org/2000/svg}title").text)
             with redirect_stderr(io.StringIO()) as warnings:
                 qc.gate(args)
             self.assertIn("F/kid", warnings.getvalue())
@@ -249,7 +252,7 @@ class ChromosomeCoverageTests(unittest.TestCase):
             ])
             qc.write_tsv(legacy, qc.WINDOW_FIELDS, [("chr1", 0, 4, 100, 2, 2)])
             data = {"new <sample>": qc.read_coverage(exact), "legacy": qc.read_coverage(legacy)}
-            args = SimpleNamespace(plot=base / "report.html", heatmap=base / "depth.svg",
+            args = SimpleNamespace(plot=base / "report.html",
                                    chromosomes=base / "chrom.tsv", sex_checks=base / "sex.tsv")
             qc.write_plot(args, data, [])
             report = args.plot.read_text()

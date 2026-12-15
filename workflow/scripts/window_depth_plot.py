@@ -1,4 +1,4 @@
-"""Render the offline sample-by-chromosome coverage table and its SVG download."""
+"""Render offline chromosome-by-sample coverage tables."""
 # Biowulf development instructions are in AGENTS.md at the repository root.
 
 from html import escape
@@ -28,7 +28,7 @@ def percent_label(percent):
 
 
 def coverage_table(samples, chromosomes):
-    """Return a static SVG and an interactive HTML table with matching cells."""
+    """Return the interactive HTML table for archived coverage measurements."""
     records = [c for data in samples.values() for c in data.values()]
     has_stats = any(c.eligible_bases is not None or c.median_depth is not None for c in records)
     has_legacy = any(c.eligible_bases is None for c in records)
@@ -38,39 +38,12 @@ def coverage_table(samples, chromosomes):
     default = metrics[0]
     samples_escaped = [escape(sample) for sample in samples]
     html_rows = []
-    left, top, row_height = 112, 90, 41
-    cell_width = 166 if mixed_territory else 116
-    widths = [max(cell_width, 10 * len(sample) + 24) for sample in samples]
-    territory = "A/C/G/T bases" if has_acgt else "all measured bases"
-    subtitle = f"Uncovered = percentage of {territory} at 0×."
-    if mixed_territory:
-        subtitle = "Uncovered uses A/C/G/T bases. Legacy cells use all bases."
-    width = max(356, left + sum(widths) + 12)
-    height = top + len(chromosomes) * row_height + 14
-    svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-           f'viewBox="0 0 {width} {height}" role="img" aria-label="Chromosome coverage table">',
-           f'<title>{default.title()} chromosome depth (×)</title>',
-           '<rect width="100%" height="100%" fill="white"/>',
-           '<g font-family="sans-serif" font-size="13" fill="#142536">',
-           f'<text x="12" y="29" font-size="21" font-weight="bold">{default.title()} chromosome depth (×)</text>',
-           f'<text x="12" y="50" font-size="12">{subtitle}</text>',
-           f'<text x="12" y="{top-12}" font-weight="bold">Chromosome</text>']
-    x = left
-    for sample, w in zip(samples_escaped, widths):
-        svg.append(f'<text x="{x+w/2}" y="{top-12}" text-anchor="middle" font-weight="bold">{sample}</text>')
-        x += w
-
-    for i, chrom in enumerate(chromosomes):
+    for chrom in chromosomes:
         chrom_label = escape(chrom)
-        y = top + i * row_height
-        svg.append(f'<text x="12" y="{y+19}" font-weight="bold">{chrom_label}</text>')
         html_rows.append(f'<tr><th scope="row">{chrom_label}</th>')
-        x = left
-        for data, w in zip(samples.values(), widths):
+        for data in samples.values():
             c = data.get(chrom)
             depths = {} if c is None else {"mean": c.depth, "median": c.median_depth, "mode": c.mode_depth}
-            depth = depths.get(default)
-            color = depth_color(depth)
             percent = c.uncovered_percent if c is not None else None
             title = "Contig absent"
             if c is not None:
@@ -94,12 +67,7 @@ def coverage_table(samples, chromosomes):
                               f'{label(v)}</span>')
             html_rows.append(f'<td {" ".join(attrs)} title="{title}">{"".join(values)}'
                              f'<small class="uncovered">{uncovered}</small></td>')
-            svg.append(f'<g><title>{title}</title><rect x="{x}" y="{y}" width="{w-1}" height="{row_height-1}" '
-                       f'fill="{color}"/><text x="{x+w/2}" y="{y+17}" text-anchor="middle">{label(depth)}</text>'
-                       f'<text x="{x+w/2}" y="{y+32}" font-size="11" text-anchor="middle">{uncovered}</text></g>')
-            x += w
         html_rows.append('</tr>')
-    svg.append('</g></svg>')
     options = "".join(f'<option value="{m}">{m.title()}</option>' for m in metrics)
     heading = "".join(f'<th scope="col">{s}</th>' for s in samples_escaped)
     regions = {"sampled windows" if c.windows is not None else "whole chromosomes" for c in records}
@@ -127,7 +95,7 @@ def coverage_table(samples, chromosomes):
 <thead><tr><th scope="col">Chromosome</th>{heading}</tr></thead>
 <tbody>{"".join(html_rows)}</tbody></table></section>
 """
-    return "\n".join(svg), html + INTERACTION
+    return html + INTERACTION
 
 
 INTERACTION = """

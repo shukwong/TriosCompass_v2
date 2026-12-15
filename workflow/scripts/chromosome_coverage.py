@@ -516,20 +516,17 @@ def write_plot(args, all_data, checks, mosdepth_rows=None):
                       if any(v.windows is not None or v.eligible_bases is not None for v in d.values())}
     whole_samples = {s: d for s, d in all_data.items() if s not in matrix_samples}
     whole_svg = heatmap_svg(whole_samples) if whole_samples else None
+    window_html = ""
     if matrix_samples:
-        from window_depth_plot import coverage_table
-
         chromosomes = [c for c in CHROMOSOMES if c != "MT" or any(c in d for d in matrix_samples.values())]
-        svg, window_html = coverage_table(matrix_samples, chromosomes)
         if mosdepth_rows is not None:
             from window_depth_plot import mosdepth_table
 
             window_html = mosdepth_table(mosdepth_rows, matrix_samples, chromosomes)
-    else:
-        svg, window_html = whole_svg, ""
-    heatmap = getattr(args, "heatmap", None)
-    if heatmap:
-        Path(heatmap).write_text(svg + "\n", encoding="utf-8")
+        else:
+            from window_depth_plot import coverage_table
+
+            window_html = coverage_table(matrix_samples, chromosomes)
     with open(args.plot, "w", encoding="utf-8") as f:
         f.write("""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chromosome coverage QC</title>
 <style>body{font:16px system-ui,sans-serif;color:#142536;margin:2rem}section{overflow-x:auto}
@@ -559,12 +556,8 @@ font:inherit;padding:.3rem .5rem;border:1px solid #a1afb8;border-radius:4px;min-
         if getattr(args, "mosdepth_table", None):
             links = [(args.mosdepth_table, "Mosdepth chromosome table (TSV)"),
                      (args.chromosomes, "Read-depth QC (TSV)"), (args.sex_checks, "Sex checks TSV")]
-            if heatmap:
-                links.append((heatmap, "Read-depth QC median (SVG)"))
         else:
             links = [(args.chromosomes, "Chromosome coverage TSV"), (args.sex_checks, "Sex checks TSV")]
-            if heatmap:
-                links.append((heatmap, "Download coverage table (SVG)" if matrix_samples else "Download heatmap (SVG)"))
         for path, label in links:
             relative_path = quote(os.path.relpath(path, Path(args.plot).parent))
             f.write(f'<a href="{relative_path}">{label}</a> &nbsp; ')
@@ -659,7 +652,6 @@ def main():
         rep.add_argument("--" + arg, nargs="+", required=True)
     for arg in ("chromosomes", "sex-checks", "plot"):
         rep.add_argument("--" + arg, required=True)
-    rep.add_argument("--heatmap", help="Write a standalone SVG heatmap")
     rep.add_argument("--mosdepth-table", help="Display precomputed whole-chromosome A/C/G/T mosdepth statistics")
     check = sub.add_parser("gate")
     check.add_argument("--sex-checks", required=True)

@@ -1,4 +1,4 @@
-"""Post-alignment chromosome depth, heatmap and pre-calling parental checks."""
+"""Post-alignment chromosome coverage report and pre-calling parental checks."""
 _coverage_settings = config.get("bam_qc", {}).get("chromosome_coverage", {})
 if not isinstance(_coverage_settings, dict) or not isinstance(_coverage_settings.get("enable", True), bool):
     raise ValueError("bam_qc.chromosome_coverage must be a mapping with a boolean enable flag")
@@ -177,8 +177,7 @@ if _coverage_settings.get("enable", True):
         output:
             chromosomes=_coverage_dir + "/chromosomes.tsv",
             sex_checks=_coverage_dir + "/sex_checks.tsv",
-            plot=report(_coverage_dir + "/coverage.html", category="Quality control"),
-            heatmap=_coverage_dir + "/coverage_heatmap.svg"
+            plot=report(_coverage_dir + "/coverage.html", category="Quality control")
         params:
             samples=_coverage_samples,
             mosdepth_flag="--mosdepth-table" if _coverage_mosdepth is not None else ""
@@ -186,7 +185,7 @@ if _coverage_settings.get("enable", True):
         shell:
             "python3 {input.script:q} report --coverage {input.coverage:q} --samples {params.samples:q} "
             "--ped {input.peds:q} --chromosomes {output.chromosomes:q} "
-            "--sex-checks {output.sex_checks:q} --plot {output.plot:q} --heatmap {output.heatmap:q} "
+            "--sex-checks {output.sex_checks:q} --plot {output.plot:q} "
             "{params.mosdepth_flag} {input.mosdepth:q}"
 
     rule parental_sex_gate:

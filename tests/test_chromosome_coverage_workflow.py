@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 import unittest
-import xml.etree.ElementTree as ET
 
 import test_workflow_configuration as workflow_tests
 
@@ -158,8 +157,7 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         for suffix in (".mosdepth.summary.txt", ".mosdepth.region.dist.txt", ".mosdepth.global.dist.txt",
                        ".regions.bed.gz", ".regions.bed.gz.csi"):
             self.assertGreater(os.path.getsize(str(prefix) + suffix), 0)
-        self.assertEqual(ET.parse(qc / "coverage_heatmap.svg").getroot().tag,
-                         "{http://www.w3.org/2000/svg}svg")
+        self.assertNotRegex(report, r'href="[^"]*\.svg"')
 
     @unittest.skipUnless(shutil.which("samtools") and shutil.which("mosdepth"), "samtools and mosdepth are required")
     def test_ped_parent_role_fallback_and_conflicting_metadata(self):
@@ -201,8 +199,9 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         report_dir = self.work / "output/chromosome_coverage"
         example_dir = workflow_tests.REPO / "data/giab80x_chromosome_qc"
-        self.assertEqual({p.name for p in example_dir.iterdir()},
-                         {p.name for p in report_dir.iterdir() if p.is_file()},
+        published = {"coverage.html", "chromosomes.tsv", "sex_checks.tsv"}
+        self.assertEqual({p.name for p in report_dir.iterdir() if p.is_file()}, published)
+        self.assertEqual({p.name for p in example_dir.iterdir()}, published,
                          "The GIAB example must contain the current top-level QC reports.")
         with (report_dir / "chromosomes.tsv").open() as stream:
             row = next(r for r in csv.DictReader(stream, delimiter="\t") if r["sample"] == "dad" and r["chromosome"] == "1")
