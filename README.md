@@ -51,6 +51,7 @@ Zhu W, Yeager M, Dawson ET, Jain K, Hicks B, Dean M, Chanock SJ, Wong WSW (2026)
       - [DNM predictions, parental origins and visualizations](#dnm-predictions-parental-origins-and-visualizations)
         - [DNM predictions](#dnm-predictions)
         - [Calibrating small-variant cutoffs](#calibrating-small-variant-cutoffs)
+        - [De novo mutation clusters and SNV summaries](#de-novo-mutation-clusters-and-snv-summaries)
         - [Parental origins of DNMs](#parental-origins-of-dnms)
         - [JIGV visulization](#jigv-visulization)
       - [dnSTR predictions and visulizations](#dnstr-predictions-and-visulizations)
@@ -836,6 +837,12 @@ MultiQC_output/
 The final DNM candidates are predicted by both DV and HC.  And we extract the variant information from DV output and save it as {output}/dnm_vcf/{fam}.dnm.vcf.gz, where {output} and {fam} are placeholders for the output directory and trio ID, respecitively.
 
 Besides, the counts of DNMs for all trios are summarised in the file {output}/dnm_vcf_summary/DNM_summary.txt.
+
+##### De novo mutation clusters and SNV summaries
+
+The default workflow writes two TSVs per trio in `{output_dir}/dnm_vcf_summary/`. The cluster table (`{fam}.dnm_clusters.tsv`) lists each member allele and its parental origin alongside the cluster's origin. The SNV summary (`{fam}.dnm_snv_summary.tsv`) reports the six substitution counts, transitions, transversions, and Ts/Tv for all, clustered, and unclustered de novo SNVs.
+
+Set the maximum gap between consecutive variants with `call_dnm.cluster_distance_bp` (default **46,415 bp**). The GIAB 80× preset enables phasing, so it also reports maternal, paternal, mixed, and undetermined cluster counts. For other runs, set `phasing.enable: true` to use parental-origin evidence. Set `call_dnm.cluster_reports: false` to skip these reports in the default run. [Configuration and report definitions](config/README.md#de-novo-mutation-clusters)
 
 ##### Parental origins of DNMs
 
