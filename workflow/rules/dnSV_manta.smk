@@ -35,6 +35,7 @@ rule run_manta_joint_call:
 
 rule dnSV_manta:
     input:
+        coverage_qc=chromosome_coverage_gate,
         vcf = output_dir + '/manta_joint/{fam}/results/variants/diploidSV.vcf.gz',
         ped = config["ped_dir"]+"/{fam}.ped"
     output:

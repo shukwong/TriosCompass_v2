@@ -176,19 +176,21 @@ rule smoove:
 ### filter out dnSV using bcftools
 # Note that samples are in the order: father, mother, proband
 rule call_dnSV:
-    input : 
-        output_dir + "/smoove/{fam}/{fam}-smoove.genotyped.vcf.gz"
+    input:
+        coverage_qc=chromosome_coverage_gate,
+        vcf=output_dir + "/smoove/{fam}/{fam}-smoove.genotyped.vcf.gz"
     output: 
         output_dir + "/dnSV/{fam}.smoove.dnSV.vcf"
     conda: "../envs/bcftools.yaml"
     container: tc_container("bcftools")
     shell: """
-        bcftools view -i 'GT[2]="het" && GT[1]="RR" && GT[0]="RR" ' -O v  {input} -o {output}
+        bcftools view -i 'GT[2]="het" && GT[1]="RR" && GT[0]="RR" ' -O v {input.vcf:q} -o {output:q}
     """
 
 use rule call_dnSV as call_dnSV_gt2 with:
-    input: 
-        output_dir+"/graphtyper_filter/{fam}.gt2_filter.vcf.gz"
+    input:
+        coverage_qc=chromosome_coverage_gate,
+        vcf=output_dir + "/graphtyper_filter/{fam}.gt2_filter.vcf.gz"
     output: 
         output_dir + "/dnSV/{fam}.gt2.dnSV.vcf"
 

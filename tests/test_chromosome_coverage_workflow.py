@@ -187,6 +187,17 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.work / gate).exists())
         self.assertEqual(self.checks()["mom"]["status"], "PARENT_PED_CONFLICT")
+
+        # A cached joint VCF skips the BAM callers, so the de novo caller must check the gate itself.
+        cached = self.work / "output/glnexus/FAM1.dv_combined.vcf.gz"
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        cached.touch()
+        cached.with_suffix(".gz.tbi").touch()
+        result = self.run_target("output/slivar/DV_FAM1.dnm.vcf.gz")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PARENT_PED_CONFLICT", result.stdout)
+        self.assertNotIn("rule call_dnm_dv:", result.stdout)
+
         # QC reports remain directly accessible even when the calling gate is blocked.
         result = self.run_target("chromosome_coverage_qc")
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -338,6 +349,7 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
             self.assertTrue(any(rule == "chromosome_coverage" and
                                 f"output/fq2bam/{sample}.bam" in paths for rule, paths in inputs), output)
         for rule in ("gatkhc_pb", "deepvariant_pb", "gatk_genotype_gvcf_pb", "glnexus_dv",
+                     "call_dnm_dv", "call_dnm_gatk", "monstr", "dnSV_manta", "call_dnSV", "call_dnSV_gt2",
                      "hipstr", "hipstr_recall", "run_rufus",
                      "manta_call", "run_manta_joint_call", "smoove", "graphtyper"):
             with self.subTest(rule=rule):

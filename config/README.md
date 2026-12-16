@@ -264,7 +264,7 @@ Both checks use PED column 5, or the parent ID in the child’s PED record when 
 
 The minimum-depth control hides depth values strictly below the cutoff, keeps percentages visible, and preserves every row and column. Zero is a measured depth. `NA` indicates an absent contig, no eligible denominator, or an unavailable statistic. Older files with only window totals support a mean-depth table. Prior files with per-window median and mode also supply exact chromosome values for single-window contigs. Rerun sampled coverage to populate the full median and mode table from older data.
 
-Target `onyx_sex_report` to inspect raw-read results, or `onyx_parental_sex_gate` to enforce them. Target `chromosome_coverage_qc` for the post-alignment report, or `parental_sex_gate` to enforce all enabled parental checks. These targets do not start variant callers. Each stage has its own `enable` switch. After correcting sample assignments or pedigree metadata, rerun the original target.
+Target `onyx_sex_report` to inspect raw-read results, or `onyx_parental_sex_gate` to enforce them. Target `chromosome_coverage_qc` for the post-alignment report, or `parental_sex_gate` to enforce all enabled parental checks. These targets do not start variant callers. Each stage has its own `enable` switch. De novo callers require the enabled checks to pass even when they reuse an existing joint VCF. After correcting sample assignments or pedigree metadata, rerun the original target.
 
 ### Telomerecat and filtered BAM exports
 
