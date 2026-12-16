@@ -47,6 +47,18 @@ def _index_needs_build(dag):
         dryrun=dag.dryrun, forcerules=dag.forcerules, forcefiles=dag.forcefiles,
         force_incomplete=dag.force_incomplete, ignore_incomplete=dag.ignore_incomplete,
     )
+    if not os.path.isfile(genome) and os.path.isfile(genome_fai):
+        # A gather can use an existing index after the FASTA is archived.
+        # Register the single leaf without traversing its missing input, but
+        # retain Snakemake's force, incomplete and provenance checks.
+        job = plan.rule2job(faidx)
+        plan.targetjobs.add(job)
+        plan.dependencies[job] = {}
+        plan.check_incomplete()
+        plan.update_needrun()
+        if plan.needrun(job):
+            raise ValueError(f"Cannot rebuild {genome_fai} without the reference FASTA {genome}")
+        return False
     plan.init()
     return any(plan.needrun_jobs())
 
@@ -71,22 +83,48 @@ def _scatter_names():
     # Snakemake 7 checks incomplete outputs and applies --until/--omit-from
     # only on the initial DAG. Expose all shards then if the index is ready.
     dag = workflow.persistence.dag
+    discovery = checkpoints.small_variant_scatter_index
+    if not os.path.isfile(genome_fai):
+        # An old checkpoint copy can otherwise hide a missing intermediate.
+        dag.forcefiles.add(genome_fai)
+    if (discovery.rule.name in dag.omitrules
+            or not dag.omitfiles.isdisjoint(discovery.rule.output)):
+        # Keep this dependency visible so --omit-from can prune the gather
+        # and its consumers before we expand any chromosome jobs.
+        discovery.get()
     if _index_needs_build(dag):
-        if not os.path.isfile(genome_fai):
-            # An old checkpoint copy can otherwise hide a missing intermediate.
-            dag.forcefiles.add(genome_fai)
         if _needs_initial_shards(dag):
             # A checkpoint would hide jobs from the initial checks. Read only
             # the names from the FASTA, never from the index being replaced.
             return fasta_group_names(genome, calling_contigs)
-        checkpoints.small_variant_scatter_index.get()
+        discovery.get()
     return tuple(chromosome_groups(genome_fai, calling_contigs))
+
+
+def _check_existing_shards(paths):
+    # Without the reference Snakemake may discard a shard's producer and
+    # reuse the file as an external input. Check before that happens.
+    dag = workflow.persistence.dag
+    if workflow.get_rule("genome_faidx") not in dag.rules:
+        return  # restricted gather worker, already checked by the controller
+    for path in paths:
+        if not os.path.isfile(path):
+            raise ValueError(f"Cannot rebuild missing shard {path} without {genome}")
+        for job in dag.file2jobs(path):
+            if dag.in_omitfrom(job):
+                raise ValueError(f"Restore {genome} to apply --omit-from to {job.rule.name}")
+            forced = job.rule in dag.forcerules or not dag.forcefiles.isdisjoint(job.output)
+            if forced or (not dag.ignore_incomplete and workflow.persistence.incomplete(job)):
+                raise ValueError(f"Cannot rebuild {path} without the reference FASTA {genome}")
 
 
 def ordered_shards(pattern):
     def inputs(wildcards):
-        return [pattern.format(chrom=chrom, **dict(wildcards.items()))
-                for chrom in _scatter_names()]
+        paths = [pattern.format(chrom=chrom, **dict(wildcards.items()))
+                 for chrom in _scatter_names()]
+        if not os.path.isfile(genome):
+            _check_existing_shards(paths)
+        return paths
     return inputs
 
 

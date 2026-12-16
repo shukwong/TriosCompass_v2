@@ -207,14 +207,24 @@ With `calling_contigs: []`, the workflow assigns every sequence in the
 reference index to one BED. With a current index, Snakemake sees the chromosome
 jobs during initial planning. This lets it rerun interrupted shards before
 gathering and apply `--until` and `--omit-from` to the chromosome rules.
+For a gather target, `--omit-from small_variant_scatter_index` stops the
+scatter before chromosome jobs are created. The same applies when omitting
+`<output_dir>/small_variant_intervals/reference.fai`. Snakemake can still
+build the reference FASTA index if needed.
 
 If the index is missing or needs rebuilding (for example, after a changed
 samtools image, a symlink timestamp change or an interrupted indexing job),
 ordinary runs wait for `genome_faidx` before discovering chromosomes.
-When a rebuild coincides with incomplete job markers, `--until` or
-`--omit-from`, Snakemake needs the chromosome jobs during initial planning.
+If a rebuild coincides with incomplete job markers or with `--until` or
+`--omit-from` on chromosome jobs, Snakemake needs those jobs during initial planning.
 In that case the workflow scans the FASTA once for sequence names in order,
-even for a dry run. The BEDs still use the rebuilt index for lengths.
+even for a dry run. This scan skips empty records that `samtools faidx`
+omits. The BEDs still use the rebuilt index for lengths.
+
+If the reference FASTA has been archived, a gather can still concatenate
+existing chromosome files using a complete `.fai`. Restore the FASTA before
+rebuilding the index, regenerating chromosome files or applying `--omit-from`
+to the rule that produced those files.
 
 For a human reference, the numbered chromosomes, X, Y and mitochondrial
 chromosome get one job group each. Each auxiliary sequence shares a group with the preceding

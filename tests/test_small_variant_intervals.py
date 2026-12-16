@@ -2,6 +2,8 @@
 
 import gzip
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -43,3 +45,30 @@ class ChromosomeGroupsTests(unittest.TestCase):
         for requested in ([], ["chr1", "chr2_alt"]):
             self.assertEqual(fasta_group_names(fasta, requested),
                              tuple(chromosome_groups(fai, requested)))
+
+    @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
+    def test_early_discovery_matches_faidx_for_empty_records(self):
+        with tempfile.TemporaryDirectory() as work:
+            fasta = Path(work) / "ref.fa"
+            fasta.write_bytes(b">chr1\n>chr2\nAAA\n>chr3\n>chr4\n\n>chr5\nCCC\n"
+                              b">chr6\n \t\n>chr7\r\n\r\n>chr8\nTTT\n")
+            subprocess.run(["samtools", "faidx", fasta], check=True)
+            indexed = chromosome_groups(str(fasta) + ".fai")
+            self.assertEqual(fasta_group_names(fasta), tuple(indexed))
+            with self.assertRaisesRegex(ValueError, "absent.*chr3"):
+                fasta_group_names(fasta, ["chr3"])
+
+    def test_compressed_reference_skips_empty_records_across_block_boundaries(self):
+        with tempfile.TemporaryDirectory() as work:
+            fasta = Path(work) / "ref.fa.gz"
+            with gzip.open(fasta, "wb") as out:
+                # Split the next header across reads after an unwrapped sequence.
+                out.write(b">chr1\n" + b"A" * ((2 << 20) - 10) + b"\n>chr2\n>chr3\nC\n")
+            self.assertEqual(fasta_group_names(fasta), ("chr1", "chr3"))
+
+    def test_trailing_header_without_sequence_is_an_error(self):
+        with tempfile.TemporaryDirectory() as work:
+            fasta = Path(work) / "ref.fa"
+            fasta.write_bytes(b">chr1\nAAA\n>chr2\n")
+            with self.assertRaisesRegex(ValueError, "no sequence"):
+                fasta_group_names(fasta)

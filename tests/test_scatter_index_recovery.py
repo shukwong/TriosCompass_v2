@@ -5,6 +5,7 @@ import gzip
 import importlib.util
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,7 +50,7 @@ include: "{RULES}/ref.smk"
 include: "{RULES}/small_variant_scatter.smk"
 
 rule gatkhc_cpu_chrom:
-    input: bed=scatter_bed, fai=genome_fai
+    input: bed=scatter_bed, fai=genome_fai, ref=genome
     output: "output/gatkhc_cpu_chrom/{{chrom}}/{{subj}}.g.vcf.gz"
     shell: '''
         echo {{wildcards.chrom}} >> calls
@@ -221,3 +222,79 @@ rule gatkhc_cpu_chrom:
         self.assertFalse(self.incomplete_marker(shard).exists())
         with gzip.open(self.work / TARGET, "rt") as gathered:
             self.assertEqual(gathered.read(), "chr1\t0\t3\nchr2\t0\t3\n")
+
+    def check_checkpoint_omitted(self, boundary):
+        self.use_prebuilt_index()
+        for prebuilt in (True, False):
+            with self.subTest(prebuilt=prebuilt):
+                if not prebuilt:
+                    self.index.unlink()
+                calls = self.run_workflow("--omit-from", boundary)
+                self.assertEqual(calls, [] if prebuilt else ["faidx"])
+                self.assertEqual(self.index.read_text(), FULL_INDEX)
+                self.assertFalse(self.checkpoint.exists())
+                self.assertFalse(list(self.checkpoint.parent.glob("*.bed")))
+                self.assertFalse((self.work / TARGET).exists())
+
+    def test_omit_from_checkpoint_rule_stops_after_reference_index(self):
+        self.check_checkpoint_omitted("small_variant_scatter_index")
+
+    def test_omit_from_checkpoint_file_stops_after_reference_index(self):
+        self.check_checkpoint_omitted(str(self.checkpoint.relative_to(self.work)))
+
+    def prepare_detached_gather(self):
+        self.use_prebuilt_index()
+        for chrom in ("chr1", "chr2"):
+            row = f"{chrom}\t0\t3\n"
+            (self.checkpoint.parent / f"{chrom}.bed").write_text(row)
+            shard = self.work / "output/gatkhc_cpu_chrom" / chrom / "kid.g.vcf.gz"
+            shard.parent.mkdir(parents=True)
+            with gzip.open(shard, "wt") as out:
+                out.write(row)
+        (self.work / "ref.fa").unlink()
+
+    def test_gather_existing_shards_without_source_fasta(self):
+        self.prepare_detached_gather()
+        self.assertEqual(self.run_workflow(), ["gather", "tabix"])
+        with gzip.open(self.work / TARGET, "rt") as gathered:
+            self.assertEqual(gathered.read(), "chr1\t0\t3\nchr2\t0\t3\n")
+
+    def test_gather_without_source_fasta_rejects_incomplete_index(self):
+        self.prepare_detached_gather()
+        self.mark_incomplete()
+        self.assertEqual(self.run_workflow(expected_exit=1), [])
+        self.assertFalse((self.work / TARGET).exists())
+
+    def test_gather_without_source_fasta_rejects_incomplete_shard(self):
+        self.prepare_detached_gather()
+        marker = self.incomplete_marker("output/gatkhc_cpu_chrom/chr2/kid.g.vcf.gz")
+        marker.parent.mkdir(parents=True)
+        marker.write_text('{"external_jobid": null}')
+        self.assertEqual(self.run_workflow(expected_exit=1), [])
+        self.assertTrue(marker.exists())
+        self.assertFalse((self.work / TARGET).exists())
+
+    def test_gather_without_source_fasta_rejects_forced_index_rebuild(self):
+        self.prepare_detached_gather()
+        self.assertEqual(self.run_workflow("--forcerun", "genome_faidx", expected_exit=1), [])
+        self.assertFalse((self.work / TARGET).exists())
+
+    @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
+    def test_incomplete_index_recovery_skips_empty_fasta_record(self):
+        # Use real faidx so the early plan must agree with its rebuilt index.
+        (self.work / "samtools").unlink()
+        (self.work / "ref.fa").write_text(">chr1\nAAA\n>chr2\n>chr3\nCCC\n")
+        self.mark_incomplete()
+        self.assertCountEqual(self.run_workflow(), ["chr1", "chr3", "gather", "tabix"])
+        self.assertEqual([line.split()[0] for line in self.index.read_text().splitlines()],
+                         ["chr1", "chr3"])
+        with gzip.open(self.work / TARGET, "rt") as gathered:
+            self.assertEqual(gathered.read(), "chr1\t0\t3\nchr3\t0\t3\n")
+
+    def test_gather_without_source_fasta_never_ignores_caller_selection(self):
+        self.prepare_detached_gather()
+        for flag in ("--forcerun", "--omit-from"):
+            with self.subTest(flag=flag):
+                calls = self.run_workflow(flag, "gatkhc_cpu_chrom", expected_exit=1)
+                self.assertEqual(calls, [])
+                self.assertFalse((self.work / TARGET).exists())

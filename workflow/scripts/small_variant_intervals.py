@@ -15,13 +15,36 @@ def chromosome_groups(fai, requested=()):
     return _group_contigs(contigs, requested, fai)
 
 
+def _fasta_names(source):
+    """Read header names in blocks, including for unwrapped chromosomes."""
+    tail = b"\n"  # Treat the first header like every subsequent header.
+    empty = False
+    while block := source.read(1024 * 1024):
+        block = tail + block
+        start = block.find(b"\n>")
+        while start >= 0:
+            end = block.find(b"\n", start + 2)
+            if end < 0 or end + 1 == len(block):
+                break  # Need the rest of the header or its first sequence byte.
+            # faidx skips an internal record followed immediately by a header
+            # or LF. A line containing spaces can still produce an index row.
+            empty = block[end + 1] in b">\n"
+            if not empty:
+                fields = block[start + 2:end].split(None, 1)
+                yield fields[0].decode() if fields else ""
+            start = block.find(b"\n>", end)
+        # Keep only a partial header or a possible delimiter across reads.
+        tail = block[start:] if start >= 0 else block[-1:]
+    if empty or tail.startswith(b"\n>"):
+        raise ValueError("Last FASTA record has no sequence")
+
+
 def fasta_group_names(fasta, requested=()):
     """Plan shards before faidx completes. Only the BED rule needs lengths."""
     with open(fasta, "rb", buffering=1024 * 1024) as raw:
         source = gzip.GzipFile(fileobj=raw) if raw.peek(2)[:2] == b"\x1f\x8b" else raw
         with source:
-            names = {line[1:].split(None, 1)[0].decode(): None
-                     for line in source if line.startswith(b">")}
+            names = dict.fromkeys(_fasta_names(source))
     if not names:
         raise ValueError(f"No sequence headers in reference: {fasta}")
     return tuple(_group_contigs(names, requested, fasta))
