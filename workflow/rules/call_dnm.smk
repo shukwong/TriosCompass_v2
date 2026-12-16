@@ -17,8 +17,9 @@ _strand_enabled = "child_strand_bias" in config["call_dnm"]["hc"]
 _strand_expression = child_strand_expression(config["call_dnm"]["hc"])
 
 
-rule call_dnm_dv: 
-    input: 
+rule call_dnm_dv:
+    input:
+        coverage_qc=chromosome_coverage_gate,
         vcf = output_dir +"/glnexus/{fam}.dv_combined.vcf.gz",
         ped = config["ped_dir"]+"/{fam}.ped",
         interval= config["call_dnm"]["interval"]
@@ -38,6 +39,7 @@ rule call_dnm_dv:
 if _strand_enabled:
     rule gatk_dnm_strand_candidates:
         input:
+            coverage_qc=chromosome_coverage_gate,
             vcf=output_dir + "/gatk_cgp/{fam}.cgp_norm.vcf.gz",
             ped=config["ped_dir"] + "/{fam}.ped"
         output:
@@ -50,6 +52,7 @@ if _strand_enabled:
 
     rule call_dnm_gatk:
         input:
+            coverage_qc=chromosome_coverage_gate,
             vcf=rules.gatk_dnm_strand_candidates.output.vcf,
             gvcf=lambda w: f"{output_dir}/gatkhc_pb/{CHILD_DICT[w.fam]}.gatk.g.vcf.gz",
             tbi=lambda w: f"{output_dir}/gatkhc_pb/{CHILD_DICT[w.fam]}.gatk.g.vcf.gz.tbi",
@@ -78,6 +81,7 @@ if _strand_enabled:
 else:
     use rule call_dnm_dv as call_dnm_gatk with:
         input:
+            coverage_qc=chromosome_coverage_gate,
             vcf=output_dir+"/gatk_cgp/{fam}.cgp_norm.vcf.gz",
             ped = config["ped_dir"]+"/{fam}.ped",
             interval= config["call_dnm"]["interval"]
@@ -170,3 +174,45 @@ rule dnm_vcf_summary:
     shell: """
         (echo -e "TrioID\tDNM_Cnt" && ls {input} | parallel --jobs {threads} 'id=$(basename {{/}} .dnm.vcf.gz);cnt=$(zgrep -v "^#" {{}} |wc -l); echo -e "$id\t$cnt" ')  > {output}
     """
+
+
+_cluster_reports = config["call_dnm"].get("cluster_reports", True)
+if not isinstance(_cluster_reports, bool):
+    raise ValueError("call_dnm.cluster_reports must be true or false")
+
+_cluster_distance_bp = config["call_dnm"].get("cluster_distance_bp", 46415)
+if type(_cluster_distance_bp) is not int or _cluster_distance_bp < 0:
+    raise ValueError("call_dnm.cluster_distance_bp must be a non-negative integer")
+
+_cluster_members = output_dir + "/dnm_vcf_summary/{fam}.dnm_clusters.tsv"
+_cluster_summary = output_dir + "/dnm_vcf_summary/{fam}.dnm_snv_summary.tsv"
+dnm_cluster_outputs = expand([_cluster_members, _cluster_summary], fam=fam_ids)
+
+
+rule summarize_dnm_clusters:
+    input:
+        variants=output_dir + "/dnm_vcf/{fam}.dnm.vcf.gz",
+        origin=([output_dir + "/phase_DNMs/{fam}.parental_origin.tab"]
+                if config["phasing"]["enable"] else []),
+        summarizer=workflow.source_path("../scripts/summarize_dnm_clusters.py")
+    output:
+        clusters=report(_cluster_members, category="De novo mutations", subcategory="Summary",
+                        labels={"Family": "{fam}", "Desc": "Cluster members"}),
+        summary=report(_cluster_summary, category="De novo mutations", subcategory="Summary",
+                       labels={"Family": "{fam}", "Desc": "SNV substitution counts and Ts/Tv"})
+    params:
+        distance=_cluster_distance_bp,
+        origin_flag="--origin" if config["phasing"]["enable"] else ""
+    container: tc_container("utility", "docker://python:3.11-slim")
+    shell:
+        "python3 {input.summarizer:q} --variants {input.variants:q} --trio {wildcards.fam:q} "
+        "--distance-bp {params.distance} {params.origin_flag} {input.origin:q} "
+        "--clusters {output.clusters:q} --summary {output.summary:q}"
+
+
+rule dnm_cluster_summaries:
+    input: dnm_cluster_outputs
+
+
+if _cluster_reports:
+    optional_output.extend(dnm_cluster_outputs)

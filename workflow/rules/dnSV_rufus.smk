@@ -9,6 +9,7 @@ if _rufus_image and _rufus_config.get("container"):
 
 rule run_rufus:
     input:
+        coverage_qc=chromosome_coverage_gate,
         bams=get_bams_by_family,
         ped=config["ped_dir"] + "/{fam}.ped",
         ref=genome,

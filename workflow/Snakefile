@@ -24,11 +24,15 @@ include: "rules/ref.smk"
 
 if config["fastq_input"]["enable"]:
     include: "rules/premap.smk"
-    include: "rules/mapping.smk"
 else:
     include: "rules/bam_input.smk"
 
+include: "rules/onyx.smk"
+if config["fastq_input"]["enable"]:
+    include: "rules/mapping.smk"
+
 include: "rules/bam_qc.smk"
+include: "rules/chromosome_coverage.smk"
 include: "rules/small_variant_mq60.smk"
 include: "rules/small_variant_scatter.smk"
 include: "rules/gatk_hc.smk"

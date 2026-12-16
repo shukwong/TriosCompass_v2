@@ -17,6 +17,7 @@ rule split_bed_hipstr:
 
 rule hipstr:
     input: 
+        coverage_qc=chromosome_coverage_gate,
         bams = [get_bam(subj) for subj in final_subjs],
         ref=genome,
         reg = output_dir+"/splitted_panel/hipstr_{chunk}.bed"
@@ -91,6 +92,7 @@ rule bedfile_for_hipstr_call:
 
 rule hipstr_recall:
     input: 
+        coverage_qc=chromosome_coverage_gate,
         bams = get_bams_by_family,
         ref=genome,
         reg = output_dir + "/vizaln/{fam}/{fam}_recall.hipstr.bed"

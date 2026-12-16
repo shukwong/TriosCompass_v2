@@ -114,7 +114,11 @@ else:
 
 rule glnexus_dv:
     name: "glnexus_dv_chrom" if _dv_scatter else "glnexus_dv"
-    input: unpack(_dv_joint_inputs), ref=genome, bed=scatter_bed if _dv_scatter else []
+    input:
+        unpack(_dv_joint_inputs),
+        coverage_qc=chromosome_coverage_gate,
+        ref=genome,
+        bed=scatter_bed if _dv_scatter else []
     output: **_dv_joint_outputs
     threads: config["threads"]["glnexus_dv"]
     benchmark: _dv_joint_benchmark

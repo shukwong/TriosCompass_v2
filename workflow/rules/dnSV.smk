@@ -7,6 +7,7 @@ sv_contigs = calling_contigs or [f"chr{i}" for i in range(1, 23)]
 
 rule manta_create_run_script:
     input:
+        coverage_qc=chromosome_coverage_gate,
         bam = get_bam_by_subj,
         ref = genome
     output:
@@ -24,6 +25,7 @@ rule manta_create_run_script:
 
 rule manta_call:
     input:
+        coverage_qc=chromosome_coverage_gate,
         cmd = output_dir + '/manta/{sample}/runWorkflow.py',
         pickle = output_dir + '/manta/{sample}/runWorkflow.py.config.pickle'
     output:
@@ -95,6 +97,7 @@ rule vcfgz:
     
 rule graphtyper:
     input: 
+        coverage_qc=chromosome_coverage_gate,
         bams = get_bams_by_family,
         ref = genome,
         vcf = output_dir + "/svimmer/{fam}.merged.vcf.gz"
@@ -153,6 +156,7 @@ rule graphtyper_filter:
 rule smoove:
     input: 
         unpack(legacy_trio_inputs),
+        coverage_qc=chromosome_coverage_gate,
         exclude_bed = EXCLUDE_BED,
         ref = genome
     output:
@@ -175,19 +179,21 @@ rule smoove:
 ### filter out dnSV using bcftools
 # Note that samples are in the order: father, mother, proband
 rule call_dnSV:
-    input : 
-        output_dir + "/smoove/{fam}/{fam}-smoove.genotyped.vcf.gz"
+    input:
+        coverage_qc=chromosome_coverage_gate,
+        vcf=output_dir + "/smoove/{fam}/{fam}-smoove.genotyped.vcf.gz"
     output: 
         output_dir + "/dnSV/{fam}.smoove.dnSV.vcf"
     conda: "../envs/bcftools.yaml"
     container: tc_container("bcftools")
     shell: """
-        bcftools view -i 'GT[2]="het" && GT[1]="RR" && GT[0]="RR" ' -O v  {input} -o {output}
+        bcftools view -i 'GT[2]="het" && GT[1]="RR" && GT[0]="RR" ' -O v {input.vcf:q} -o {output:q}
     """
 
 use rule call_dnSV as call_dnSV_gt2 with:
-    input: 
-        output_dir+"/graphtyper_filter/{fam}.gt2_filter.vcf.gz"
+    input:
+        coverage_qc=chromosome_coverage_gate,
+        vcf=output_dir + "/graphtyper_filter/{fam}.gt2_filter.vcf.gz"
     output: 
         output_dir + "/dnSV/{fam}.gt2.dnSV.vcf"
 

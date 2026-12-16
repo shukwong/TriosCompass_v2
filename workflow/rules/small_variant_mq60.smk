@@ -5,14 +5,18 @@ def small_variant_alignment_inputs(caller):
     enabled = config[caller].get("mq60_only", False)
     if not isinstance(enabled, bool):
         raise ValueError(f"{caller}.mq60_only must be true or false")
+    inputs = {"coverage_qc": chromosome_coverage_gate}
     if enabled:
-        return {"bam": _mq60_bam, "bai": _mq60_bam + ".bai"}
-    return {"bam": get_bam_by_subj}
+        inputs.update(bam=_mq60_bam, bai=_mq60_bam + ".bai")
+    else:
+        inputs["bam"] = get_bam_by_subj
+    return inputs
 
 
 rule small_variant_mq60_bam:
     input:
         alignment=get_bam_by_subj,
+        coverage_qc=chromosome_coverage_gate,
         ref=genome,
         fai=genome_fai
     output:

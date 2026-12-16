@@ -169,10 +169,38 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.ref.with_suffix(".dict").write_text("@HD\tVN:1.6\n" + "".join(
             f"@SQ\tSN:{chrom}\tLN:1000\n" for chrom in chromosomes))
 
+    def test_direct_cpu_calls_and_chromosome_shards_require_parental_checks(self):
+        self.configure_scatter_reference()
+        for caller in ("deepvariant", "gatk_hc"):
+            self.config[caller] = {"backend": "cpu", "mq60_only": True}
+        targets = ("output/deepvariant_pb/kid.deepvariant.g.vcf.gz",
+                   "output/gatkhc_pb/kid.gatk.g.vcf.gz",
+                   "output/glnexus/FAM1.dv_combined.vcf.gz",
+                   "output/gatk_combine_gvcf/FAM1.combine_gvcf.g.vcf.gz",
+                   "output/gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf.gz")
+        for scatter in (False, True):
+            with self.subTest(scatter=scatter):
+                self.config["small_variants"]["scatter_by_chromosome"] = scatter
+                direct_shards = ("output/deepvariant_cpu_chrom/chr1/kid.g.vcf.gz",
+                                 "output/gatkhc_cpu_chrom/chr1/kid.g.vcf.gz") if scatter else ()
+                _, output = self.dryrun(targets + direct_shards)
+                rules = ["deepvariant_cpu", "gatkhc_cpu", "glnexus_dv", "gatk_combine_gvcf",
+                         "gatk_genotype_gvcf_cpu"]
+                if scatter:
+                    rules = [rule + "_chrom" for rule in rules]
+                    rules.extend(["deepvariant_cpu_gather", "gatkhc_cpu_gather", "deepvariant_trio_gather",
+                                  "gatk_combined_gvcf_gather", "gatk_trio_gather"])
+                for rule in [*rules, "small_variant_mq60_bam"]:
+                    inputs = re.findall(rf"(?m)^rule {rule}:\n\s+input: (.+)$", output)
+                    self.assertTrue(inputs, rule)
+                    for paths in inputs:
+                        self.assertIn("output/chromosome_coverage/parental_sex.pass", paths, rule)
+
     def test_scattered_deepvariant_checks_every_read_group_before_assigning_sample(self):
         self.configure_scatter_reference()
         self.config["deepvariant"] = {"backend": "cpu"}
         _, output = self.dryrun(("output/deepvariant_cpu_chrom/chr1/kid.g.vcf.gz",))
+        output = output.split("rule deepvariant_cpu_chrom:\n", 1)[1]
         # Execute the actual rendered guard, substituting only the header reader.
         match = re.search(r"(?ms)^[^\n]*samtools view -H .*?(?=^\s*scratch=\$\(dirname)", output)
         self.assertIsNotNone(match, output)
@@ -295,13 +323,14 @@ class WorkflowConfigurationTests(unittest.TestCase):
     def test_child_strand_rule_uses_ped_child_and_optional_cutoffs(self):
         self.config["call_dnm"]["hc"] = {"child_strand_bias": {"max_sor": 2.5, "min_alt_per_strand": 1}}
         _, output = self.dryrun(targets=("output/dnm_vcf/FAM1.dnm.vcf.gz",))
-        self.assertIn("rule gatk_dnm_strand_candidates:", output)
+        for rule in ("gatk_dnm_strand_candidates", "call_dnm_gatk"):
+            self.assertRegex(output, rf"rule {rule}:\n\s+input: [^\n]*chromosome_coverage/parental_sex\.pass")
         self.assertIn("--gvcf output/gatkhc_pb/kid.gatk.g.vcf.gz --child kid", output)
         self.assertIn("INFO/CHILD_SOR", output)
         self.assertIn("INFO/CHILD_ALT_STRAND_MIN", output)
         self.assertIn("FORMAT/SB --pair-logic exact -a output/slivar/GATK_FAM1.dnm.vcf.gz", output)
 
-    def test_calibrate_an_archived_run_without_scheduling_callers(self):
+    def calibration_archive(self):
         archived = self.work / "archived"
         for name in ("glnexus/FAM1.dv_combined.vcf.gz", "gatk_cgp/FAM1.cgp_norm.vcf.gz",
                      "gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf.gz", "slivar/DV_FAM1.dnm.vcf.gz",
@@ -316,6 +345,10 @@ class WorkflowConfigurationTests(unittest.TestCase):
                           "FAM1\tkid\tchr1\t105\tA\tC\tuncertain\n")
         self.config["calibration"] = {"enable": True, "reviews": str(review), "tp": None, "fp": "",
                                       "source_dir": str(archived), "reference_build": "toy"}
+        return archived
+
+    def test_calibrate_an_archived_run_without_scheduling_callers(self):
+        archived = self.calibration_archive()
         _, output = self.dryrun(targets=("calibrate_small_variants",))
         self.assertIn("rule calibrate_small_variants:", output)
         self.assertIn("--reviews", output)
@@ -329,6 +362,24 @@ class WorkflowConfigurationTests(unittest.TestCase):
         _, output = self.dryrun(targets=("calibrate_small_variants",), extra_args=("--forcerun", "call_dnm_dv", "--"))
         self.assertIn("rule calibrate_small_variants:", output)
         self.assertNotIn("rule call_dnm_dv:", output)
+
+    def test_calibration_waits_for_regenerated_calls_in_combined_runs(self):
+        archived = self.calibration_archive()
+        self.config["output_dir"] = str(archived)
+        del self.config["calibration"]["source_dir"]
+        # Make the original decision files older than the callable interval.
+        for path in (archived / "slivar").glob("*.vcf.gz"):
+            os.utime(path, (100, 100))
+        for targets in (("all",), ("calibrate_small_variants", str(archived / "dnm_vcf/FAM1.dnm.vcf.gz"))):
+            with self.subTest(targets=targets):
+                _, output = self.dryrun(targets=targets)
+                self.assertIn("rule call_dnm_dv:", output)
+                self.assertIn("rule call_dnm_gatk:", output)
+                job = output.split("rule calibrate_small_variants:", 1)[1].splitlines()
+                sources = next(line for line in job if line.strip().startswith("input:"))
+                for name in ("slivar/DV_FAM1.dnm.vcf.gz", "slivar/GATK_FAM1.dnm.vcf.gz",
+                             "GATK_DV/D_and_G.FAM1.dnm.vcf.gz"):
+                    self.assertIn(str(archived / name), sources)
 
     def test_manifest_uses_each_archive_and_pedigree(self):
         # FAM2 exists only in the second archived run, outside the controller PED directory.

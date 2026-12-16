@@ -45,6 +45,7 @@ gatk_hc:
     # filter: "QD>=2 & FS<=60 & SOR<=3 & MQ>=40 & MQRankSum>= -12.5 & ReadPosRankSum >= -8"
     
 call_dnm:
+  cluster_reports: true
   interval: "ref/hg38.wgs_interval.bed"
   max_err: 0.02 # max AF for parenets (AD[1]/AD) 
   AB: 0.3 # allele balance is btwn (AB, 1-AB)

@@ -56,7 +56,9 @@ _uncompress_gather = "gzip -dc {output.gz:q} > {output.plain:q}"
 
 if small_variant_scatter("deepvariant"):
     rule deepvariant_trio_gather:
-        input: vcfs=ordered_shards(output_dir + "/glnexus_dv_chrom/{fam}/{chrom}.vcf.gz")
+        input:
+            coverage_qc=chromosome_coverage_gate,
+            vcfs=ordered_shards(output_dir + "/glnexus_dv_chrom/{fam}/{chrom}.vcf.gz")
         output:
             gz=output_dir + "/glnexus/{fam}.dv_combined.vcf.gz",
             tbi=output_dir + "/glnexus/{fam}.dv_combined.vcf.gz.tbi"
@@ -65,7 +67,9 @@ if small_variant_scatter("deepvariant"):
         shell: _concat_chromosomes
 
     rule deepvariant_cpu_gather:
-        input: vcfs=ordered_shards(output_dir + "/deepvariant_cpu_chrom/{chrom}/{subj}.g.vcf.gz")
+        input:
+            coverage_qc=chromosome_coverage_gate,
+            vcfs=ordered_shards(output_dir + "/deepvariant_cpu_chrom/{chrom}/{subj}.g.vcf.gz")
         output:
             plain=output_dir + "/deepvariant_pb/{subj}.deepvariant.g.vcf",
             gz=output_dir + "/deepvariant_pb/{subj}.deepvariant.g.vcf.gz",
@@ -76,7 +80,9 @@ if small_variant_scatter("deepvariant"):
 
 if small_variant_scatter("gatk_hc"):
     rule gatk_trio_gather:
-        input: vcfs=ordered_shards(output_dir + "/gatk_genotype_gvcf_cpu_chrom/{fam}/{chrom}.vcf.gz")
+        input:
+            coverage_qc=chromosome_coverage_gate,
+            vcfs=ordered_shards(output_dir + "/gatk_genotype_gvcf_cpu_chrom/{fam}/{chrom}.vcf.gz")
         output:
             plain=output_dir + "/gatk_genotype_gvcf_pb/{fam}.genotype_gvcf.g.vcf",
             gz=output_dir + "/gatk_genotype_gvcf_pb/{fam}.genotype_gvcf.g.vcf.gz",
@@ -86,7 +92,9 @@ if small_variant_scatter("gatk_hc"):
         shell: _concat_chromosomes + _uncompress_gather
 
     rule gatk_combined_gvcf_gather:
-        input: vcfs=ordered_shards(output_dir + "/gatk_combine_gvcf_chrom/{fam}/{chrom}.g.vcf.gz")
+        input:
+            coverage_qc=chromosome_coverage_gate,
+            vcfs=ordered_shards(output_dir + "/gatk_combine_gvcf_chrom/{fam}/{chrom}.g.vcf.gz")
         output:
             gz=output_dir + "/gatk_combine_gvcf/{fam}.combine_gvcf.g.vcf.gz",
             tbi=output_dir + "/gatk_combine_gvcf/{fam}.combine_gvcf.g.vcf.gz.tbi"
@@ -95,7 +103,9 @@ if small_variant_scatter("gatk_hc"):
         shell: _concat_chromosomes
 
     rule gatkhc_cpu_gather:
-        input: vcfs=ordered_shards(output_dir + "/gatkhc_cpu_chrom/{chrom}/{subj}.g.vcf.gz")
+        input:
+            coverage_qc=chromosome_coverage_gate,
+            vcfs=ordered_shards(output_dir + "/gatkhc_cpu_chrom/{chrom}/{subj}.g.vcf.gz")
         output:
             plain=output_dir + "/gatkhc_pb/{subj}.gatk.g.vcf",
             gz=output_dir + "/gatkhc_pb/{subj}.gatk.g.vcf.gz",

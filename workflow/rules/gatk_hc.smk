@@ -117,6 +117,7 @@ rule gatk_combine_gvcf:
     name: _hc_combine_job
     input:
         unpack(_hc_family_call_inputs),
+        coverage_qc=chromosome_coverage_gate,
         **_hc_interval_input,
         ref=genome,
         fai=genome_fai,
@@ -131,7 +132,7 @@ rule gatk_combine_gvcf:
     container: tc_container("gatk4")
     benchmark:
         os.path.join(output_dir, "benchmark", _hc_combine_job, _hc_family_benchmark)
-    params: 
+    params:
         variants=lambda w, input: [arg for vcf in input.vcfs for arg in ("-V", vcf)],
         intervals=_hc_intervals if _hc_scatter else [],
         java_heap_mb=_gatk_java_heap_mb,
@@ -148,6 +149,7 @@ if caller_backend("gatk_hc") == "cpu":
     rule gatk_genotype_gvcf_cpu:
         name: _hc_genotype_job
         input:
+            coverage_qc=chromosome_coverage_gate,
             **_hc_interval_input,
             gvcf=_hc_combine_gz,
             tbi=_hc_combine_gz + ".tbi",
@@ -175,6 +177,7 @@ if caller_backend("gatk_hc") == "cpu":
 else:
     rule gatk_genotype_gvcf_pb:
         input:
+            coverage_qc=chromosome_coverage_gate,
             gvcf=output_dir+"/gatk_combine_gvcf/{fam}.combine_gvcf.g.vcf.gz",
             ref=genome
         output:
