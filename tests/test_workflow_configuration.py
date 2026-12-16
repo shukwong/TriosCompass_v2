@@ -383,6 +383,15 @@ esac""",
                          ["HaplotypeCaller"] * 3 + ["CombineGVCFs", "GenotypeGVCFs"], calls)
         self.assertIn("-Xmx75904m", calls[3])
 
+    def prepare_trio_command(self, configfile, keep_temp):
+        self.trio_command = [
+            sys.executable, "-m", "snakemake", "--snakefile", str(REPO / "workflow/Snakefile"),
+            "--configfile", str(configfile), "--cores", "1", "--scheduler", "greedy",
+            "--rerun-incomplete", "--keep-incomplete", "--latency-wait", "1",
+        ]
+        if keep_temp:
+            self.trio_command.append("--notemp")
+
     def prepare_cached_trio(self, *, normalize=False, keep_temp=True):
         configfile, target = self.prepare_gatk_programs(scatter=True)
         self.gather_target = target
@@ -391,13 +400,7 @@ esac""",
         if normalize:
             target = self.normalized_target
         self.trio_outputs = (self.work / target, self.work / (target + ".tbi"))
-        self.trio_command = [
-            sys.executable, "-m", "snakemake", "--snakefile", str(REPO / "workflow/Snakefile"),
-            "--configfile", str(configfile), "--cores", "1", "--scheduler", "greedy",
-            "--rerun-incomplete", "--keep-incomplete", "--latency-wait", "1",
-        ]
-        if keep_temp:
-            self.trio_command.append("--notemp")
+        self.prepare_trio_command(configfile, keep_temp)
         self.run_local_trio()
         shard = self.work / "output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz"
         self.assertEqual(shard.exists(), keep_temp)
@@ -496,7 +499,7 @@ esac""",
         return [self.work / ".snakemake/incomplete" / urlsafe_b64encode(path.encode()).decode()
                 for path in outputs]
 
-    def check_failed_trio_stage(self, stage):
+    def interrupt_trio_stage(self, stage):
         self.prepare_cached_trio(normalize=True)
         target = self.gather_target if stage == "gather" else self.normalized_target
         fail = self.work / ("fail-" + stage)
@@ -514,6 +517,10 @@ esac""",
         else:
             # A valid compressed VCF containing only the first record.
             self.assertEqual(self.cached_alts(target), ["T"])
+        return outputs, markers
+
+    def check_failed_trio_stage(self, stage):
+        outputs, markers = self.interrupt_trio_stage(stage)
         archived = self.ref.rename(self.work / "ref.fa.archived")
         self.check_dnm_blocked()
         self.assertTrue(all(marker.exists() for marker in markers))
@@ -528,6 +535,99 @@ esac""",
 
     def test_cached_dnm_rejects_interrupted_gather(self):
         self.check_failed_trio_stage("gather")
+
+    def check_archived_until_gather(self, expected):
+        self.ref.unlink()
+        normalized = self.work / self.normalized_target
+        before = normalized.read_bytes()
+        result = self.invoke_trio(self.dnm_target, "--until", self.gather_target)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.cached_alts(self.gather_target), expected)
+        self.assertTrue((self.work / (self.gather_target + ".tbi")).exists())
+        self.assertEqual(normalized.read_bytes(), before)
+        self.assertFalse((self.work / self.dnm_target).exists())
+        self.check_dnm_blocked()  # A full DNM run still needs normalization.
+
+    def update_shard_alt(self, path, old, new):
+        with gzip.open(self.work / path, "rt") as source:
+            records = source.read().replace(f"\tA\t{old}\t", f"\tA\t{new}\t")
+        with gzip.open(self.work / path, "wt") as out:
+            out.write(records)
+
+    def test_archived_until_gather_refreshes_changed_chromosome(self):
+        self.prepare_cached_trio(normalize=True)
+        self.update_shard_alt("output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz", "T", "C")
+        self.assertEqual(self.cached_alts(self.gather_target), ["T", "G"])
+        self.check_archived_until_gather(["C", "G"])
+        self.check_dnm_blocked("--until", self.gather_target, self.dnm_target)
+
+    def test_archived_until_gather_rule_needs_no_normalization(self):
+        self.prepare_cached_trio()
+        self.ref.unlink()
+        result = self.invoke_trio(self.dnm_target, "--until", "gatk_trio_gather")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.cached_alts(self.gather_target), ["T", "G"])
+        self.assertFalse((self.work / self.normalized_target).exists())
+        self.assertFalse((self.work / self.dnm_target).exists())
+
+    def test_archived_until_gather_preserves_interrupted_normalization(self):
+        _, markers = self.interrupt_trio_stage("normalize")
+        for suffix in ("", ".tbi"):
+            (self.work / (self.gather_target + suffix)).unlink()
+        self.check_archived_until_gather(["T", "G"])
+        self.assertTrue(all(marker.exists() for marker in markers))
+
+    def prepare_archived_dv_chromosome(self):
+        configfile, _ = self.prepare_gatk_programs(scatter=True)
+        self.config["deepvariant"] = {"backend": "cpu"}
+        configfile.write_text(self.yaml.safe_dump(self.config))
+        self.prepare_trio_command(configfile, keep_temp=True)
+        self.dnm_target = "output/slivar/DV_FAM1.dnm.vcf.gz"
+        self.gather_target = "output/glnexus/FAM1.dv_combined.vcf.gz"
+        bed = self.work / "output/small_variant_intervals/chr1.bed"
+        bed.parent.mkdir(parents=True)
+        bed.write_text(self.interval.read_text())
+        # Retain the three sample calls and the GLnexus joint chromosome,
+        # without ever creating a combined trio VCF.
+        paths = [f"output/deepvariant_cpu_chrom/chr1/{sample}.g.vcf.gz" for sample in ("kid", "dad", "mom")]
+        paths.append("output/glnexus_dv_chrom/FAM1/chr1.vcf.gz")
+        for path in paths:
+            (self.work / path).parent.mkdir(parents=True, exist_ok=True)
+            with gzip.open(self.work / path, "wt") as out:
+                out.write("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                          "chr1\t10\t.\tA\tC\t99\tPASS\t.\n")
+            (self.work / (path + ".tbi")).touch()
+        (self.work / "invocations").touch()
+        self.ref.unlink()
+
+    def test_archived_dv_dnm_gathers_complete_chromosomes(self):
+        self.prepare_archived_dv_chromosome()
+        self.run_local_trio(target=self.dnm_target)
+        self.assertEqual(self.cached_alts(self.gather_target), ["C"])
+        self.assertTrue((self.work / (self.gather_target + ".tbi")).exists())
+        self.assertEqual(self.cached_alts(self.dnm_target), ["C"])
+
+    def test_archived_dv_dnm_refreshes_updated_joint_chromosome(self):
+        self.prepare_archived_dv_chromosome()
+        self.run_local_trio(target=self.gather_target)
+        self.update_shard_alt("output/glnexus_dv_chrom/FAM1/chr1.vcf.gz", "C", "G")
+        self.run_local_trio(target=self.dnm_target)
+        self.assertEqual(self.cached_alts(self.gather_target), ["G"])
+        self.assertEqual(self.cached_alts(self.dnm_target), ["G"])
+
+    def test_archived_dv_dnm_rejects_selected_or_interrupted_gather(self):
+        self.prepare_archived_dv_chromosome()
+        for flag in ("--omit-from", "--forcerun"):
+            self.check_dnm_blocked(flag, "deepvariant_trio_gather")
+        fail = self.work / "fail-gather"
+        fail.touch()
+        result = self.invoke_trio(self.gather_target)
+        self.assertNotEqual(result.returncode, 0)
+        fail.unlink()
+        markers = self.incomplete_markers((self.gather_target, self.gather_target + ".tbi"))
+        self.assertTrue(all(marker.exists() for marker in markers))
+        self.check_dnm_blocked()
+        self.assertTrue(all(marker.exists() for marker in markers))
 
     def test_archived_trio_rejects_changed_mq60_inputs(self):
         self.prepare_cached_trio()

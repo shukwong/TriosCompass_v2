@@ -221,11 +221,16 @@ In that case the workflow scans the FASTA once for sequence names in order,
 even for a dry run. This scan skips empty records that `samtools faidx`
 omits. The BEDs still use the rebuilt index for lengths.
 
-With the FASTA archived, the workflow can still gather unchanged chromosome
-files using a complete `.fai`. Keep the interval BEDs and `.snakemake`
-directory with the results. Before calling DNMs, the workflow checks the
-VCF supplied to slivar, including GATK normalization, the trio gather and
-the chromosome jobs that produced it. If you refreshed only the trio VCF
+With the FASTA archived, keep the complete `.fai`, interval BEDs and
+`.snakemake` directory with the results. If all GLnexus chromosome VCFs
+are ready, the DeepVariant DNM target can build or refresh the combined
+trio VCF and run slivar in one invocation.
+
+For GATK, use `--until gatk_trio_gather` or `--until` with the specific
+gathered trio VCF to stop before normalization. This leaves any incomplete
+normalization records in place for a later retry. A full DNM run still
+checks the VCF supplied to slivar, including GATK normalization, the trio
+gather and the chromosome jobs that produced it. If you refreshed only the trio VCF
 after changing `mq60_only`, restore the FASTA so the workflow can normalize
 the new calls before running slivar. The same applies if you change
 `ref.calling_contigs` or force upstream work.

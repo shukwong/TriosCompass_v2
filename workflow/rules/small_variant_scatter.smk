@@ -95,17 +95,20 @@ def _has_incomplete_markers(dag):
         return next(markers, None) is not None
 
 
-@lru_cache(maxsize=1)
-def _until_reference_only(dag):
+def _until_only(dag, names):
     # Snakemake expands input functions before pruning jobs for --until.
-    # Skip caller validation only if *all* boundaries precede the callers.
+    # A downstream boundary in the same request must keep its full checks.
     if not (dag.untilrules or dag.untilfiles):
         return False
-    names = {"genome_faidx", "small_variant_scatter_index", "small_variant_scatter_interval"}
     return dag.untilrules <= names and all(
         any(workflow.get_rule(name).is_producer(path) for name in names)
         for path in dag.untilfiles
     )
+
+
+@lru_cache(maxsize=1)
+def _until_reference_only(dag):
+    return _until_only(dag, {"genome_faidx", "small_variant_scatter_index", "small_variant_scatter_interval"})
 
 
 def _bed_matches(path, contigs):
@@ -211,10 +214,21 @@ def _check_call_jobs(paths, archived):
         if dag.in_omitfrom(job):
             raise ValueError(f"Restore {genome} to apply --omit-from to {job.rule.name}")
         if plan.needrun(job):
-            raise ValueError(
-                f"Cannot reuse cached calls. Restore {genome} to rerun "
-                f"{job.rule.name} ({plan.reason(job)})"
+            reason = plan.reason(job)
+            # GLnexus has already normalized each chromosome. Only concat
+            # and tabix remain, and neither needs the FASTA. Check every
+            # ancestor as usual, including any forced or interrupted job.
+            can_gather = (
+                job.rule.name == "deepvariant_trio_gather"
+                and not reason.forced
+                and (reason.missing_output or reason.updated_input)
+                and all(f.exists for f in job.input)
             )
+            if not can_gather:
+                raise ValueError(
+                    f"Cannot reuse cached calls. Restore {genome} to rerun "
+                    f"{job.rule.name} ({reason})"
+                )
         # Even with --rerun-triggers mtime, do not label unfiltered calls
         # as MQ60 or reuse a different set of reference intervals.
         triggers = workflow.rerun_triggers
@@ -223,7 +237,9 @@ def _check_call_jobs(paths, archived):
             raise ValueError(f"Restore {genome} to rerun {job.rule.name} with changed inputs or parameters")
 
 
-def _checked_call_inputs(pattern, *, shards):
+def _checked_call_inputs(pattern, *, caller=None):
+    shards = caller is None
+
     def inputs(wildcards):
         from snakemake.exceptions import RuleException, WorkflowError
 
@@ -241,6 +257,15 @@ def _checked_call_inputs(pattern, *, shards):
                 # interval rule needs the list of BEDs to expand.
                 if "small_variant_scatter_interval" in dag.untilrules:
                     return [scatter_bed.format(chrom=chrom) for chrom in _scatter_names()]
+                return []
+
+            if (archived and caller == "gatk_hc" and not (dag.omitrules or dag.omitfiles)
+                    and _until_only(dag, {"gatk_trio_gather"})):
+                # Concrete files are already targets. A rule boundary needs
+                # a family gather dependency, without expanding gatk_cgp.
+                # Keep the full checks if --omit-from could reselect jobs.
+                if "gatk_trio_gather" in dag.untilrules:
+                    return workflow.get_rule("gatk_trio_gather").output.gz.format(fam=wildcards.fam)
                 return []
 
             if shards:
@@ -267,13 +292,13 @@ def _checked_call_inputs(pattern, *, shards):
 
 
 def ordered_shards(pattern):
-    return _checked_call_inputs(pattern, shards=True)
+    return _checked_call_inputs(pattern)
 
 
 def dnm_call_input(caller, pattern):
     if not small_variant_scatter(caller):
         return pattern
-    return _checked_call_inputs(pattern, shards=False)
+    return _checked_call_inputs(pattern, caller=caller)
 
 
 scatter_bed = output_dir + "/small_variant_intervals/{chrom}.bed"
