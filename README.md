@@ -6,9 +6,16 @@
 
 A Snakemake workflow for DNM (de novo mutation) calling.
 
+## How to cite
+
+If you use TriosCompass in your research, please cite the following paper in any resulting publications.
+
+Zhu W, Yeager M, Dawson ET, Jain K, Hicks B, Dean M, Chanock SJ, Wong WSW (2026). TriosCompass: a snakemake workflow for integrated detection of SNVs, indels, STRs, and structural de novo variants in parent–child trios. *Bioinformatics*, 42(6), btag319. [doi:10.1093/bioinformatics/btag319](https://doi.org/10.1093/bioinformatics/btag319)
+
 ---
 
 - [Snakemake workflow: TriosCompass](#snakemake-workflow-trioscompass)
+  - [How to cite](#how-to-cite)
   - [Overview](#overview)
     - [I. Introduction](#i-introduction)
     - [II. Dependencies](#ii-dependencies)
@@ -44,6 +51,8 @@ A Snakemake workflow for DNM (de novo mutation) calling.
       - [MultiQC report](#multiqc-report)
       - [DNM predictions, parental origins and visualizations](#dnm-predictions-parental-origins-and-visualizations)
         - [DNM predictions](#dnm-predictions)
+        - [Calibrating small-variant cutoffs](#calibrating-small-variant-cutoffs)
+        - [De novo mutation clusters and SNV summaries](#de-novo-mutation-clusters-and-snv-summaries)
         - [Parental origins of DNMs](#parental-origins-of-dnms)
         - [JIGV visulization](#jigv-visulization)
       - [dnSTR predictions and visulizations](#dnstr-predictions-and-visulizations)
@@ -69,6 +78,8 @@ A Snakemake workflow for DNM (de novo mutation) calling.
 + Phase DNMs using *whatshap*
 + Call dnSTR (de novo simple tandem repeats) using HipSTR and MonSTR
 + Call dnSV (de novo structural variants) using *Manta*, *GraphType2* and *smoove*
+
+For small de novo variants, you can learn filter cutoffs from reviewed trios and evaluate them on held-out families. Production calling also supports optional child-specific GATK strand annotations and filters. [Automatic calibration](SMALL_VARIANT_CALIBRATION.md#quick-start-for-reviewed-trios) · [Child strand configuration](SMALL_VARIANT_CALIBRATION.md#child-specific-gatk-strand-bias)
 
 The overall workflow diagram of *TriosCompass* is as below: 
 ![](img/TrioCompass_full_DAG.png)
@@ -840,11 +851,23 @@ The final DNM candidates are predicted by both DV and HC.  And we extract the va
 
 Besides, the counts of DNMs for all trios are summarised in the file {output}/dnm_vcf_summary/DNM_summary.txt.
 
+##### De novo mutation clusters and SNV summaries
+
+The default workflow writes two TSVs per trio in `{output_dir}/dnm_vcf_summary/`. The cluster table (`{fam}.dnm_clusters.tsv`) lists each member allele and its parental origin alongside the cluster's origin. The SNV summary (`{fam}.dnm_snv_summary.tsv`) reports the six substitution counts, transitions, transversions, and Ts/Tv for all, clustered, and unclustered de novo SNVs.
+
+Set the maximum gap between consecutive variants with `call_dnm.cluster_distance_bp` (default **46,415 bp**). The GIAB 80× preset enables phasing, so it also reports maternal, paternal, mixed, and undetermined cluster counts. For other runs, set `phasing.enable: true` to use parental-origin evidence. Set `call_dnm.cluster_reports: false` to skip these reports in the default run. [Configuration and report definitions](config/README.md#de-novo-mutation-clusters)
+
 ##### Parental origins of DNMs
 
 The output of parental origins of DNMs is a tab-delimited test file, availalbe at *{output}/phase_DNMs/{fam}.parental_origin.tab* .  
 
 The format of this output is [as described](#b-phase-dnms), and most of users may just focus on first two columns of the file.
+
+##### Calibrating small-variant cutoffs
+
+Supply a TSV manifest of completed trio runs and their IGV reviews. `--auto-search` selects cutoffs on tuning families, then replays the chosen profile on reserved families. You can set a minimum TP retention, request profiles for several FP ceilings, and add `--child-strand-bias` to test child FS, SOR and ALT reads per strand. The report lists which alleles passed and why others failed. A validated improvement produces a YAML profile you can apply to a future run. [Quick start and worked commands](SMALL_VARIANT_CALIBRATION.md#quick-start-for-reviewed-trios)
+
+To annotate or filter the child during regular calling, configure `call_dnm.hc.child_strand_bias` in your dataset YAML. These settings work independently of the calibration command. [Production settings and VCF fields](SMALL_VARIANT_CALIBRATION.md#child-specific-gatk-strand-bias)
 
 ##### JIGV visulization
 [JIGV](https://github.com/brentp/jigv) snapshots have generated for each DNM, available as *{output}/call_JIGV/{fam}.JIGV.html* .
