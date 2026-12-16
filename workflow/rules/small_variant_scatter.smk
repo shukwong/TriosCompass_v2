@@ -153,7 +153,7 @@ def _scatter_names():
     return tuple(groups)
 
 
-def _check_call_jobs(paths, archived, caller):
+def _check_call_jobs(paths, archived, excluded):
     from snakemake.common import Mode
     from snakemake.dag import DAG
 
@@ -161,12 +161,7 @@ def _check_call_jobs(paths, archived, caller):
         return  # The controller already checked these inputs before dispatch.
 
     dag = workflow.persistence.dag
-    # The validation plan sees all rules. A restricted controller may
-    # treat the combined VCF as an external input even with the FASTA online.
-    gather_excluded = (
-        caller == "deepvariant" and workflow.get_rule("deepvariant_trio_gather") not in dag.rules
-    )
-    check_cache = archived or gather_excluded
+    check_cache = archived or bool(excluded)
     if not check_cache and not _has_incomplete_markers(dag):
         return
 
@@ -200,7 +195,7 @@ def _check_call_jobs(paths, archived, caller):
         for job in plan.jobs:
             for output in job.output:
                 if not output.exists and persistence._exists_record(persistence._incomplete_path, output):
-                    if gather_excluded:
+                    if excluded and job.rule not in dag.rules:
                         raise FileNotFoundError(
                             f"Interrupted {job.rule.name} ({output}). Remove --allowed-rules to retry"
                         )
@@ -209,6 +204,7 @@ def _check_call_jobs(paths, archived, caller):
                     if not dag.force_incomplete:
                         raise FileNotFoundError(f"Interrupted output {output}. Retry with --rerun-incomplete")
                     dag.forcefiles.add(output)
+                    plan.forcefiles.add(output)
 
     if not check_cache:
         return
@@ -218,10 +214,14 @@ def _check_call_jobs(paths, archived, caller):
     plan.update_container_imgs()
     plan.update_conda_envs()
     plan.update_needrun()
-    if gather_excluded and any(plan.needrun(job) for job in plan.targetjobs):
-        raise FileNotFoundError(
-            f"Cannot refresh {paths[0]}. Remove --allowed-rules or include deepvariant_trio_gather"
-        )
+    # The full plan can see producers that --allowed-rules hides from
+    # the controller. Only require the stages that actually need to run.
+    if excluded:
+        blocked = sorted({job.rule.name for job in plan.needrun_jobs()} & excluded)
+        if blocked:
+            raise FileNotFoundError(
+                f"Cannot refresh {paths[0]}. Remove --allowed-rules or include {' '.join(blocked)}"
+            )
     if not archived:
         return
 
@@ -254,15 +254,24 @@ def _check_call_jobs(paths, archived, caller):
             raise ValueError(f"Restore {genome} to rerun {job.rule.name} with changed inputs or parameters")
 
 
-def _checked_call_inputs(pattern, *, caller=None):
-    shards = caller is None
+def _checked_call_inputs(pattern, *, stages=(), scatter=True):
+    shards = not stages
 
     def inputs(wildcards):
         from snakemake.exceptions import RuleException, WorkflowError
 
         dag = workflow.persistence.dag
         archived = not os.path.isfile(genome)
+        excluded = {name for name in stages if workflow.get_rule(name) not in dag.rules}
         try:
+            if not scatter:
+                # Unsplit GATK also normalizes the trio, but has no scatter
+                # checkpoint. Leave normal runs to Snakemake.
+                path = pattern.format(**dict(wildcards.items()))
+                if excluded:
+                    _check_call_jobs([path], archived, excluded)
+                return path
+
             if archived and _until_reference_only(dag):
                 # In Snakemake 7, --omit-from can add the gather back as a
                 # target *after* --until prunes it. Never let that job run
@@ -276,7 +285,9 @@ def _checked_call_inputs(pattern, *, caller=None):
                     return [scatter_bed.format(chrom=chrom) for chrom in _scatter_names()]
                 return []
 
-            if (archived and caller == "gatk_hc" and not (dag.omitrules or dag.omitfiles)
+            if ("gatk_trio_gather" in stages and "gatk_trio_gather" not in excluded
+                    and (archived or "gatk_cgp" in excluded)
+                    and not (dag.omitrules or dag.omitfiles)
                     and _until_only(dag, {"gatk_trio_gather"})):
                 # Concrete files are already targets. A rule boundary needs
                 # a family gather dependency, without expanding gatk_cgp.
@@ -295,7 +306,7 @@ def _checked_call_inputs(pattern, *, caller=None):
                 if archived and _checkpoint_omitted(dag):
                     raise ValueError("Cannot reuse cached calls with the scatter checkpoint omitted")
                 paths = [pattern.format(**dict(wildcards.items()))]
-            _check_call_jobs(paths, archived, caller)
+            _check_call_jobs(paths, archived, excluded)
             return paths if shards else paths[0]
         except (ValueError, RuleException, WorkflowError) as error:
             if not archived:
@@ -313,9 +324,13 @@ def ordered_shards(pattern):
 
 
 def dnm_call_input(caller, pattern):
-    if not small_variant_scatter(caller):
-        return pattern
-    return _checked_call_inputs(pattern, caller=caller)
+    scatter = small_variant_scatter(caller)
+    if caller == "gatk_hc":
+        stages = ("gatk_cgp", "gatk_trio_gather") if scatter else ("gatk_cgp",)
+        return _checked_call_inputs(pattern, stages=stages, scatter=scatter)
+    if scatter:
+        return _checked_call_inputs(pattern, stages=("deepvariant_trio_gather",))
+    return pattern
 
 
 scatter_bed = output_dir + "/small_variant_intervals/{chrom}.bed"

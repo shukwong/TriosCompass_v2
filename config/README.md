@@ -229,7 +229,13 @@ with `--allowed-rules`, include `deepvariant_trio_gather` to permit a refresh.
 With only `call_dnm_dv` allowed, the workflow can reuse a current combined
 VCF but stops if it needs rebuilding, even when the FASTA is available.
 
-For GATK, use `--until gatk_trio_gather` or `--until` with the specific
+For GATK, a controller restricted to `call_dnm_gatk` can reuse a current
+normalized VCF. If the trio VCF has changed, allow `gatk_cgp` to normalize
+it with the reference FASTA. If chromosome calls have changed, also allow
+`gatk_trio_gather` to rebuild the trio first. Removing `--allowed-rules`
+lets Snakemake run all required steps.
+
+Use `--until gatk_trio_gather` or `--until` with the specific
 gathered trio VCF to stop before normalization. This leaves any incomplete
 normalization records in place for a later retry. A full DNM run still
 checks the VCF supplied to slivar, including GATK normalization, the trio

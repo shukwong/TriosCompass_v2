@@ -392,8 +392,8 @@ esac""",
         if keep_temp:
             self.trio_command.append("--notemp")
 
-    def prepare_cached_trio(self, *, normalize=False, keep_temp=True):
-        configfile, target = self.prepare_gatk_programs(scatter=True)
+    def prepare_cached_trio(self, *, normalize=False, keep_temp=True, scatter=True):
+        configfile, target = self.prepare_gatk_programs(scatter=scatter)
         self.gather_target = target
         self.normalized_target = "output/gatk_cgp/FAM1.cgp_norm.vcf.gz"
         self.dnm_target = "output/slivar/GATK_FAM1.dnm.vcf.gz"
@@ -403,7 +403,7 @@ esac""",
         self.prepare_trio_command(configfile, keep_temp)
         self.run_local_trio()
         shard = self.work / "output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz"
-        self.assertEqual(shard.exists(), keep_temp)
+        self.assertEqual(shard.exists(), scatter and keep_temp)
         if not normalize:
             self.remove_trio_gather()
 
@@ -553,6 +553,57 @@ esac""",
             records = source.read().replace(f"\tA\t{old}\t", f"\tA\t{new}\t")
         with gzip.open(self.work / path, "wt") as out:
             out.write(records)
+
+    def check_restricted_gatk_normalization(self, *, scatter):
+        self.prepare_cached_trio(normalize=True, scatter=scatter)
+        self.update_shard_alt(self.gather_target, "T", "C")
+        self.check_dnm_blocked("--allowed-rules", "call_dnm_gatk",
+                               expected_error="Remove --allowed-rules or include gatk_cgp")
+        self.assertEqual(self.cached_alts(self.normalized_target), ["T", "G"])
+        self.run_local_trio("--allowed-rules", "call_dnm_gatk", "gatk_cgp", target=self.dnm_target)
+        self.assertEqual(self.cached_alts(self.normalized_target), ["C", "G"])
+        self.assertEqual(self.cached_alts(self.dnm_target), ["C", "G"])
+
+    def test_gatk_restricted_controller_blocks_stale_normalization(self):
+        self.check_restricted_gatk_normalization(scatter=True)
+
+    def test_gatk_restricted_controller_blocks_stale_unsplit_normalization(self):
+        self.check_restricted_gatk_normalization(scatter=False)
+
+    def test_gatk_restricted_controller_reuses_current_normalization(self):
+        self.prepare_cached_trio(normalize=True, keep_temp=False)
+        self.run_local_trio("--allowed-rules", "call_dnm_gatk", target=self.dnm_target)
+        self.assertEqual(self.cached_alts(self.dnm_target), ["T", "G"])
+
+    def test_gatk_restricted_controller_requires_stale_gather_refresh(self):
+        self.prepare_cached_trio(normalize=True)
+        self.update_shard_alt("output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz", "T", "C")
+        self.check_dnm_blocked("--allowed-rules", "call_dnm_gatk", "gatk_cgp",
+                               expected_error="Remove --allowed-rules or include gatk_trio_gather")
+        self.assertEqual(self.cached_alts(self.gather_target), ["T", "G"])
+        self.assertEqual(self.cached_alts(self.normalized_target), ["T", "G"])
+        self.run_local_trio("--allowed-rules", "call_dnm_gatk", "gatk_cgp", "gatk_trio_gather",
+                            target=self.dnm_target)
+        self.assertEqual(self.cached_alts(self.dnm_target), ["C", "G"])
+
+    def test_gatk_restricted_controller_stops_at_gather_with_reference(self):
+        self.prepare_cached_trio(normalize=True)
+        self.update_shard_alt("output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz", "T", "C")
+        result = self.invoke_trio(self.dnm_target, "--until", self.gather_target,
+                                  "--allowed-rules", "call_dnm_gatk", "gatk_trio_gather")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.cached_alts(self.gather_target), ["C", "G"])
+        self.assertEqual(self.cached_alts(self.normalized_target), ["T", "G"])
+        self.assertFalse((self.work / self.dnm_target).exists())
+
+    def test_gatk_restricted_controller_retries_only_interrupted_normalization(self):
+        _, markers = self.interrupt_trio_stage("normalize")
+        self.check_dnm_blocked("--allowed-rules", "call_dnm_gatk",
+                               expected_error="Interrupted gatk_cgp")
+        self.assertTrue(all(marker.exists() for marker in markers))
+        self.run_local_trio("--allowed-rules", "call_dnm_gatk", "gatk_cgp", target=self.dnm_target)
+        self.assertFalse(any(marker.exists() for marker in markers))
+        self.assertEqual(self.cached_alts(self.dnm_target), ["T", "G"])
 
     def test_archived_until_gather_refreshes_changed_chromosome(self):
         self.prepare_cached_trio(normalize=True)
