@@ -109,6 +109,16 @@ dnSTR:
 multiqc:
   enable: true
   output_dir: MultiQC_output
+# Optional integrated trio SV calling. Requires dnSV.exclude_bed and a configured
+# RUFUS installation. The separate legacy dnSV and rufus switches can stay off.
+sv_integration:
+  enable: false
+  max_distance: 100
+  min_gq: 20
+  regions: []  # Default autosomes. This limits genotyping only, not discovery.
+  threads: 2
+  mem_mb: 32000
+  runtime_minutes: 4320
 dnSV:
   enable: false
   exclude_bed: null

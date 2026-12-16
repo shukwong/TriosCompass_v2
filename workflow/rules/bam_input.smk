@@ -12,6 +12,8 @@ pepfile: os.path.join(workflow.basedir, "..", config["pepfile"])
 # pepschema: config["pepschema"]
 
 samples = pep.sample_table
+if _sv_integration_enabled and samples["SAMPLE_ID"].duplicated().any():
+    raise ValueError("Integrated SV calling requires one BAM per SAMPLE_ID")
 subjs = list(set(samples["SAMPLE_ID"].tolist())) # 
 sample_bam_dict=dict(zip(samples.SAMPLE_ID, samples.BAM))
 

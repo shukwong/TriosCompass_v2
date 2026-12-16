@@ -36,6 +36,9 @@ if _coverage_settings.get("enable", True):
 
         def _coverage_index(w):
             bam = get_bam_by_subj(w)
+            if _sv_integration_enabled and (config["fastq_input"]["enable"] or config["bam_input"]["reset_RG"]):
+                # Share the integrated callers' index and wait for its publication.
+                return bam + ".bai"
             if not config["fastq_input"]["enable"] and not config["bam_input"]["reset_RG"]:
                 # An older index can silently omit reads added to a replacement BAM or CRAM.
                 indexes = [p for p in _sidecars(bam) if os.path.isfile(p) and os.path.getsize(p) > 0]

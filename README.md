@@ -6,6 +6,8 @@
 
 A Snakemake workflow for DNM (de novo mutation) calling.
 
+[Run the integrated trio SV analysis](TRIO_SV.md) with your existing Snakemake configuration, PEP, sample CSV and pedigree. Set `sv_integration.enable` to `true` and choose `sv_integration_all` for SVs alone or `all` to include small variants. This experimental option preserves distinct Manta, Smoove and RUFUS alleles for joint GraphTyper2 genotyping.
+
 ## How to cite
 
 If you use TriosCompass in your research, please cite the following paper in any resulting publications.
@@ -329,6 +331,8 @@ dnSTR:
 ---
 
 #### D. Call dnSVs
+
+The [optional integrated SV analysis](TRIO_SV.md) uses a separate pre-genotyping catalog. The published joint route below is unchanged.
 dnSVs are predicted jointly by two approaches in TriosCompass:
 + [smoove/lumpy-sv](https://github.com/brentp/smoove)
 + manta + GraphType2  
@@ -509,143 +513,16 @@ A resource bundle for hg38 is available at [here](https://zenodo.org/uploads/133
 + Another *yaml* (optional) to define schema to validate the metadata.
 
 ##### PEP example for *fastq* input
-+ config/fastq_pep.yaml
 
-    ```yml
-    pep_version: 2.0.0
-    sample_table: sample_fastq.csv
-    
-    # In manifest file, Sample_ID + Flowcell should be unique
-    sample_modifiers:
-      append:
-        sample_name: "sn"
-      derive:
-        attributes: [sample_name]
-        sources:
-          sn: "{SAMPLE_ID}_{FLOWCELL}"
-    ```
+Set `fastq_input.enable: true` and point `pepfile` to your copy of [config/rerf_fastq_pep.yaml](config/rerf_fastq_pep.yaml). In the PEP, set `sample_table` to the [FASTQ CSV](config/example_fastq.csv) for your study. Keep the [FASTQ schema](workflow/schemas/rerf_fastq_schema.yaml) configured by default.
 
-+ config/sample_fastq.csv
-
-    ```csv
-    SAMPLE_ID,FLOWCELL,LANE,INDEX,R1,R2
-    HG002,BH2JWTDSX5,1,CGGTTGTT-GTGGTATG,data/fq/HG002_NA24385_son_80X_R1.fq.gz,data/fq/HG002_NA24385_son_80X_R2.fq.gz
-    HG003,BH2JWTDSX5,1,GCGTCATT-CAGACGTT,data/fq/HG003_NA24149_father_80X_R1.fq.gz,data/fq/HG003_NA24149_father_80X_R2.fq.gz
-    HG004,BH2JWTDSX5,1,CTGTTGAC-ACCTCAGT,data/fq/HG004_NA24143_mother_80X_R1.fq.gz,data/fq/HG004_NA24143_mother_80X_R2.fq.gz
-    ```
-
-+ workflow/schemas/fastq_schema.yaml
-
-    ```yml
-    description: A example schema for a pipeline.
-    imports:
-      - http://schema.databio.org/pep/2.0.0.yaml
-      # - TriosCompass_v2/workflow/schemas/2.0.0.yaml
-      
-    properties:
-      samples:
-        type: array
-        items:
-          type: object
-          properties:
-            SAMPLE_ID:
-              type: string
-              description: "sample id"
-            FLOWCELL:
-              type: string
-              description: "Flowcell"
-            INDEX:
-              type: string
-              description: "Library index"
-            LANE:
-              type: string
-              description: "Lane number in flowcell"
-              enum: ["1", "2"]
-            R1:
-              type: string
-              description: "path to the R1 fastq file"
-            R2:
-              type: string
-              description: "path to the R2 fastq file"
-          required:
-            - FLOWCELL
-            - SAMPLE_ID
-            - INDEX
-            - R1
-            - R2
-    ```
-
-<font size="+3">&#128214;</font> In this example, 6 columns in the sample csv file are required: SAMPLE_ID, FLOWCELL, LANE, INDEX, R1, R2. Such information is mainly used to build RG (read group) tag in the bam file:  
-
-```
-@RG    PL:ILLUMINA    ID:{FLOWCELL}_{LANE}    SM:{SAMPLE_ID}    PU:{SAMPLE_ID}_{FLOWCELL}    LB:{SAMPLE_ID}_{INDEX}
-```
-Users may put dummy data if some of the information is not available, and {SAMPLE_ID} needs not to be unique in the sample table (as some samples might be sequenced in multiple flow cells to meet the coverage requirement).  Nevertheless, the combination of {SAMPLE_ID} and {FLOWCELL} must be unique.
-
-Users may put additional meta information in the sample csv file, which, however, will be ignored by TriosCompass.
+Use one row per sample, flowcell and lane. Include `SAMPLE_ID`, `FLOWCELL`, `LANE`, `INDEX`, `R1` and `R2`. A sample can span multiple lanes. The PEP derives a unique name for each pair using `{SAMPLE_ID}_{FLOWCELL}_L{LANE}`.
 
 ##### PEP example for *bam* input
 
-The essential information for bam input is the sample id and the bam file location. Therefore, the metadata is much simpler compared to *fastq* input.
+Set `fastq_input.enable: false` and point `pepfile` to your copy of [config/example_bam_pep.yaml](config/example_bam_pep.yaml). Set `sample_table` in that PEP to your [BAM CSV](config/example_bam.csv). Use one row per sample with `SAMPLE_ID` and `BAM`. Match each ID to the pedigree and BAM read groups.
 
-+ config/bam_pep.yaml
-
-    ```yml
-    pep_version: 2.0.0
-    sample_table: sample_bam.csv
-    
-    
-    sample_modifiers:
-      append:
-        sample_name: "sn"
-      derive:
-        attributes: [sample_name]
-        sources:
-          sn: "{SAMPLE_ID}"
-    ```
-
-+ config/sample_bam.csv
-  
-    ```csv
-    SAMPLE_ID,BAM
-    HG002,sorted_bam/HG002_NA24385_son_80X.bam
-    HG003,sorted_bam/HG003_NA24149_father_80X.bam
-    HG004,sorted_bam/HG004_NA24143_mother_80X.bam
-    ```
-
-+ workflow/schemas/bam_schema.yaml
-    ```yml
-    description: A example schema for a pipeline.
-    imports:
-      - http://schema.databio.org/pep/2.0.0.yaml
-      # - TriosCompass_v2/workflow/schemas/2.0.0.yaml
-      
-    properties:
-      samples:
-        type: array
-        items:
-          type: object
-          properties:
-            SAMPLE_ID:
-              type: string
-              description: "sample id"
-            BAM:
-              type: string
-              description: "path to the bam file"
-          required:
-            - SAMPLE_ID
-            - BAM
-    ```
-
-<font size="+3">&#128214;</font> {SAMPLE_ID} should be unique and matched with the RG tag in the bam file in *TriosCompass*.  If the bam file has *RG* different from {SAMPLE_ID}, users may activate *reset_RG* option so as to update all *RG* tag properly in the bam files.
-
-+ config/config.yaml
-```yml
-bam_input:
-  reset_RG: True
-```
-
----
+See [configuration and file paths](config/README.md) for both input modes.
 
 #### Pedigree files
 In addition to the NGS input data, another important input is pedigree files to define trios. 

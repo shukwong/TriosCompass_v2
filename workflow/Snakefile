@@ -20,6 +20,10 @@ report: "report/workflow.rst"
 include: "rules/runtime.smk"
 include: "rules/common.smk"
 include: "rules/pedigree.smk"
+_sv_integration = config.get("sv_integration", {})
+if not isinstance(_sv_integration, dict) or type(_sv_integration.get("enable", False)) is not bool:
+    raise ValueError("sv_integration must be a mapping with a boolean enable flag")
+_sv_integration_enabled = _sv_integration.get("enable", False)
 include: "rules/ref.smk"
 
 if config["fastq_input"]["enable"]:
@@ -52,15 +56,19 @@ if config["phasing"]["enable"]:
 if config["dnSTR"]["enable"]:
     include: "rules/dnSTR.smk"
 
-if config["dnSV"]["enable"]:
-    if config["dnSV"]["GraphTyper2+smoove"]["enable"]:
-        include: "rules/dnSV.smk"
-        
-    if config["dnSV"]["Manta"]["enable"]:
-        include: "rules/dnSV_manta.smk"
-
-if config.get("rufus", {}).get("enable", False):
+# The integration path shares caller jobs with the published workflow. Only
+# explicit legacy selections request its downstream filters and summaries.
+_legacy_joint_sv = config["dnSV"]["enable"] and config["dnSV"]["GraphTyper2+smoove"]["enable"]
+if _legacy_joint_sv or _sv_integration_enabled:
+    include: "rules/dnSV_discovery.smk"
+if _legacy_joint_sv:
+    include: "rules/dnSV.smk"
+if config["dnSV"]["enable"] and config["dnSV"]["Manta"]["enable"]:
+    include: "rules/dnSV_manta.smk"
+if config.get("rufus", {}).get("enable", False) or _sv_integration_enabled:
     include: "rules/dnSV_rufus.smk"
+if _sv_integration_enabled:
+    include: "rules/dnSV_integration.smk"
 
 if config.get("igv_reports", {}).get("enable", False):
     include: "rules/igv_reports.smk"

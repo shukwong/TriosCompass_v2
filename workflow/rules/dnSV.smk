@@ -1,41 +1,5 @@
 # call de novo SV using manta+GraphTyper2 and smoove
-EXCLUDE_BED = config["dnSV"].get("exclude_bed") or config["dnSV"].get("GraphTyper2+smoove", {}).get("exclude_bed")
-if not EXCLUDE_BED:
-    raise ValueError("Set dnSV.exclude_bed (or the legacy GraphTyper2+smoove.exclude_bed)")
 SV_CALLERS=["smoove", "gt2"]
-
-rule manta_create_run_script:
-    input:
-        coverage_qc=chromosome_coverage_gate,
-        bam = get_bam_by_subj,
-        ref = genome
-    output:
-        output_dir + '/manta/{subj}/runWorkflow.py',
-        output_dir + '/manta/{subj}/runWorkflow.py.config.pickle'
-    params:
-        prefix = output_dir + '/manta/{subj}'
-    singularity: tc_container("manta", "docker://szarate/manta:v1.6.0")
-    shell:
-        'configManta.py \
-            --bam {input.bam} \
-            --referenceFasta {input.ref} \
-            --runDir {params.prefix}'
-
-rule manta_call:
-    input:
-        coverage_qc=chromosome_coverage_gate,
-        cmd = output_dir + '/manta/{sample}/runWorkflow.py',
-        pickle = output_dir + '/manta/{sample}/runWorkflow.py.config.pickle'
-    output:
-        multiext(output_dir + '/manta/{sample}/results/variants/', 'candidateSmallIndels.vcf.gz','candidateSmallIndels.vcf.gz.tbi', 'candidateSV.vcf.gz', 'candidateSV.vcf.gz.tbi','diploidSV.vcf.gz','diploidSV.vcf.gz.tbi'),
-        multiext(output_dir + '/manta/{sample}/results/stats/', 
-        'alignmentStatsSummary.txt', 'svCandidateGenerationStats.tsv','svCandidateGenerationStats.xml','svLocusGraphStats.tsv')
-    threads: config["threads"]["manta_call"]
-    benchmark:
-        "benchmarks/manta_call/{sample}.tsv"
-    singularity: tc_container("manta", "docker://szarate/manta:v1.6.0")
-    shell:
-        '{input.cmd} -m local -j {threads}'
 
 ### make uniq SV id in manta
 rule uniq_svid: 
@@ -143,34 +107,6 @@ rule graphtyper_filter:
     shell: """
         vcffilter -f "( SVTYPE = BND & SVMODEL = AGGREGATED & QD > 20 & ( ABHet > 0.30 | ABHet < 0 ) & ( AC / NUM_MERGED_SVS ) < 10 & PASS_AC > 0 & PASS_ratio > 0.1 ) | ( SVTYPE = DEL & SVMODEL = AGGREGATED & QD > 12 & ( ABHet > 0.30 | ABHet < 0 ) & ( AC / NUM_MERGED_SVS ) < 25 & PASS_AC > 0 & PASS_ratio > 0.1 ) | ( SVTYPE = DUP & SVMODEL = AGGREGATED & QD > 5 & PASS_AC > 0 & ( AC / NUM_MERGED_SVS ) < 25 ) | ( SVTYPE = INS & SVMODEL = AGGREGATED & PASS_AC > 0 & ( AC / NUM_MERGED_SVS ) < 25 & PASS_ratio > 0.1 & ( ABHet > 0.25 | ABHet < 0 ) & MaxAAS > 4 ) | ( SVTYPE = INV & PASS_AC > 0 & ( AC / NUM_MERGED_SVS ) < 25 & PASS_ratio > 0.1 & ( ABHet > 0.25 | ABHet < 0 ) & MaxAAS > 4 )"  {input.vcf} | bgzip -c > {output.vcf}
         tabix -p vcf {output.vcf} 
-    """
-
-### smoove need unique output folder for each trio to have files like
-# SC742298.histo
-# output: {outdir}/{name}-smoove.vcf.gz
-# using bam as input files
-rule smoove:
-    input: 
-        coverage_qc=chromosome_coverage_gate,
-        # bams = lambda w: expand(output_dir + "/cram/{id}.cram", id= [person.id for person in families[w.fam]]),
-        bams = get_bams_by_family,
-        exclude_bed = EXCLUDE_BED,
-        ref = genome
-    output:
-        vcf = output_dir + "/smoove/{fam}/{fam}-smoove.genotyped.vcf.gz",
-        csi = output_dir + "/smoove/{fam}/{fam}-smoove.genotyped.vcf.gz.csi"
-    threads: config["threads"]["smoove"]
-    resources:
-        runtime="24h",
-        mem_mb=100000
-    benchmark:
-        "benchmarks/smoove/{fam}.tsv"
-    params: 
-        prefix = "{fam}",
-        out_dir =  output_dir + "/smoove/{fam}"    
-    container: tc_container("smoove", "docker://brentp/smoove")
-    shell: """
-        smoove call -x --name {params.prefix} -o {params.out_dir} --exclude {input.exclude_bed} --fasta  {input.ref} -p {threads} --genotype {input.bams}
     """
 
 ### filter out dnSV using bcftools

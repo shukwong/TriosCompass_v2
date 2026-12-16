@@ -1,6 +1,6 @@
 # FASTQ alignment and RUFUS consume BWA indices. Other BAM-only runs can
 # request reference preparation explicitly by configuring containers.bwa.
-if (config["fastq_input"]["enable"] or config.get("rufus", {}).get("enable", False)
+if (config["fastq_input"]["enable"] or config.get("rufus", {}).get("enable", False) or _sv_integration_enabled
         or config.get("containers", {}).get("bwa") or not TC_CONTAINER_ONLY):
     if TC_CONTAINER_ONLY or config.get("containers", {}).get("bwa"):
         rule bwa_index:

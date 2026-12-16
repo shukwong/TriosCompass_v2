@@ -52,11 +52,11 @@ class RufusTests(unittest.TestCase):
         )
         self.fake.chmod(0o700)
 
-    def bam(self, sample, filename="identical.bam"):
+    def bam(self, sample, filename="identical.bam", extra_header=""):
         path = self.root / (sample + " input") / filename
         path.parent.mkdir(exist_ok=True)
         header = ("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:4\n"
-                  "@RG\tID:reads\tSM:" + sample + "\n").encode()
+                  "@RG\tID:reads\tSM:" + sample + "\n" + extra_header).encode()
         with gzip.open(path, "wb") as handle:
             handle.write(b"BAM\x01" + struct.pack("<i", len(header)) + header + struct.pack("<i", 0))
         Path(str(path) + ".bai").write_bytes(b"BAI\x01" + struct.pack("<i", 0))
@@ -69,6 +69,27 @@ class RufusTests(unittest.TestCase):
                                bams=self.bams, reference=str(self.reference), threads=3,
                                settings_json=json.dumps(config), work_dir=str(self.root / "work"),
                                output=str(self.output))
+
+    def test_declared_picard_indexes_win_over_newer_csi_in_pedigree_order(self):
+        args = self.args()
+        args.indexes = []
+        for bam in self.bams:
+            declared = Path(bam).with_suffix(".bai")
+            Path(bam + ".bai").rename(declared)
+            args.indexes.append(str(declared))
+            Path(bam + ".csi").write_bytes(b"other archive")
+        self.assertEqual(rufus.run(args), 0)
+        attempt, = (self.root / "work/F").iterdir()
+        for sample, index in zip(self.samples, args.indexes):
+            self.assertEqual((attempt / (sample + ".bam.bai")).resolve(), Path(index).resolve())
+        Path(args.indexes[0]).unlink()
+        with self.assertRaisesRegex(ValueError, "missing, stale or empty"):
+            rufus.run(args)
+
+    def test_dot_founders_do_not_count_as_additional_children(self):
+        self.ped.write_text(self.ped.read_text().replace(" 0 0 ", " . . "))
+        members = rufus.trio_from_ped(self.ped, "F", self.samples, self.bams)
+        self.assertEqual([person["sample"] for person in members], ["child", "father", "mother"])
 
     def test_fake_caller_orders_trio_preserves_records_and_keeps_attempts(self):
         self.assertEqual(rufus.run(self.args()), 0)
@@ -122,12 +143,24 @@ class RufusTests(unittest.TestCase):
         self.assertEqual(json.loads(manifest.read_text())["status"], "failed")
         self.assertFalse(self.output.exists())
 
+    def test_each_bam_read_group_must_have_one_matching_sample(self):
+        for tags in ("", "\tSM:", "\tSM:mother", "\tSM:child\tSM:child"):
+            with self.subTest(tags=tags), mock.patch.object(rufus.subprocess, "run") as caller:
+                self.bam("child", extra_header="@RG\tID:extra" + tags + "\n")
+                with self.assertRaisesRegex(ValueError, "BAM sample mismatch"):
+                    rufus.run(self.args())
+                caller.assert_not_called()
+                self.assertFalse(self.output.exists())
+        self.bam("child", extra_header="@RG\tID:extra\tSM:child\n")
+        self.assertEqual(rufus.run(self.args()), 0)
+
     def test_stages_index_adjacent_to_bam_symlink(self):
         alias = self.root / "child-alias.bam"
         alias.symlink_to(self.bams[1])
         original_index = Path(self.bams[1] + ".bai")
         alias_index = Path(str(alias) + ".bai")
         original_index.rename(alias_index)
+        alias_index.touch()  # This sidecar was verified for the new link.
         args = self.args()
         args.bams = [self.bams[0], str(alias), self.bams[2]]
         self.assertEqual(rufus.run(args), 0)

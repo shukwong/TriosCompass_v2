@@ -8,6 +8,7 @@ import argparse
 from collections import Counter
 from datetime import datetime, timezone
 import gzip
+import io
 import json
 import math
 import os
@@ -18,6 +19,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from alignment_indexes import current_index
 
 
 CLASSES = ("SNV", "MNV", "INDEL", "SYMBOLIC", "BND", "MIXED", "OTHER")
@@ -32,7 +36,7 @@ def trio_from_ped(ped, family, samples, bams):
         raise ValueError("Sample/BAM lists must have equal lengths and unique sample IDs")
     mapping = dict(zip(samples, bams))
     members = {}
-    with open(ped) as handle:
+    with open(ped, encoding="utf-8-sig") as handle:
         for number, line in enumerate(handle, 1):
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
@@ -43,7 +47,7 @@ def trio_from_ped(ped, family, samples, bams):
                 if fields[1] in members:
                     raise ValueError("Duplicate sample in PED family: " + fields[1])
                 members[fields[1]] = fields
-    children = [row for row in members.values() if row[2] != "0" and row[3] != "0"]
+    children = [row for row in members.values() if row[2] not in ("0", ".") and row[3] not in ("0", ".")]
     if len(children) != 1:
         raise ValueError("RUFUS requires exactly one child with both parents in family " + family)
     child = children[0]
@@ -76,21 +80,21 @@ def validate_bam_sample(path, expected):
         if len(raw) != length:
             raise ValueError("Truncated BAM text header: " + str(path))
     header = raw.decode("utf-8")
-    sample_ids = {field[3:] for line in header.splitlines() if line.startswith("@RG\t")
-                  for field in line.split("\t")[1:] if field.startswith("SM:")}
-    if sample_ids != {expected}:
-        raise ValueError("BAM sample mismatch for {}: expected {!r}, found {}".format(
-            path, expected, sorted(sample_ids)))
+    groups = [line.split("\t")[1:] for line in header.splitlines() if line.split("\t", 1)[0] == "@RG"]
+    if not groups:
+        raise ValueError("BAM sample mismatch for {}: missing read groups".format(path))
+    for group in groups:
+        sample_ids = [field[3:] for field in group if field.startswith("SM:")]
+        if sample_ids != [expected]:
+            raise ValueError("BAM sample mismatch for {}: expected one SM:{} per read group, found {}".format(
+                path, expected, sample_ids))
 
 
-def find_bam_index(bam):
-    for location in (bam, bam.resolve()):
-        candidates = (Path(str(location) + ".bai"), location.with_suffix(".bai"),
-                      Path(str(location) + ".csi"), location.with_suffix(".csi"))
-        for path in candidates:
-            if path.is_file():
-                return path.absolute()
-    raise ValueError("BAM index (.bai or .csi) is missing for " + str(bam))
+def find_bam_index(bam, declared=None):
+    index = current_index(bam, declared)
+    if index is None:
+        raise ValueError("BAM index (.bai or .csi) is missing, stale or empty for " + str(bam))
+    return Path(index)
 
 
 def stage_inputs(trio, reference, work):
@@ -99,7 +103,7 @@ def stage_inputs(trio, reference, work):
     for member in trio:
         bam = Path(member["bam"])
         validate_bam_sample(bam, member["sample"])
-        index = find_bam_index(bam)
+        index = find_bam_index(bam, member.get("declared_index"))
         staged = work / (member["role"] + ".bam")
         staged.symlink_to(bam.resolve(strict=True))
         Path(str(staged) + index.suffix).symlink_to(index.resolve())
@@ -255,15 +259,27 @@ def validate_vcf(path, output_handle=None, trio=None):
     return {"total_records": total, "class_counts": dict(counts), "svtype_counts": dict(sorted(svtypes.items()))}
 
 
+def check_output(output, sources):
+    """Check before any caller or summary writer can overwrite an input."""
+    destination = Path(output)
+    if destination.exists():
+        for source in sources:
+            if destination.samefile(source):
+                raise ValueError("RUFUS output would overwrite an input: " + str(source))
+
+
 def publish_vcf(source, output, trio):
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=output.parent,
-                                         prefix="." + output.name + ".", delete=False) as handle:
-            temporary = Path(handle.name)
-            counts = validate_vcf(source, handle, trio)
+        with tempfile.NamedTemporaryFile(dir=output.parent, prefix="." + output.name + ".",
+                                         delete=False) as raw:
+            temporary = Path(raw.name)
+            stream = gzip.open(raw, "wt", encoding="utf-8", newline="") if output.suffix == ".gz" else (
+                io.TextIOWrapper(raw, encoding="utf-8", newline=""))
+            with stream:
+                counts = validate_vcf(source, stream, trio)
         os.replace(temporary, output)
         return counts
     finally:
@@ -282,6 +298,12 @@ def run(args):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", args.family) or args.family in (".", ".."):
         raise ValueError("Family ID must contain only letters, digits, underscore, dot or hyphen")
     trio = trio_from_ped(args.ped, args.family, args.samples, args.bams)
+    if getattr(args, "indexes", None) is not None:
+        if len(args.indexes) != len(args.samples):
+            raise ValueError("Expected one declared index per sample")
+        indexes = dict(zip(args.samples, args.indexes))
+        for member in trio:
+            member["declared_index"] = indexes[member["sample"]]
     base = Path(args.work_dir).expanduser().absolute() / args.family
     base.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="attempt-", dir=base))
@@ -292,6 +314,7 @@ def run(args):
     print("RUFUS work directory: " + str(work), flush=True)
     try:
         sources = stage_inputs(trio, args.reference, work)
+        check_output(args.output, [args.ped, *sources])
         command = caller_command(settings, args.threads, work, sources)
         manifest["command"] = command
         manifest["caller_log"] = str(work / "caller.log")
@@ -324,6 +347,7 @@ def run(args):
 def summary(args):
     if len(args.families) != len(args.vcfs) or len(set(args.families)) != len(args.families):
         raise ValueError("Summary requires one VCF per unique family")
+    check_output(args.output, args.vcfs)
     rows = []
     for family, path in zip(args.families, args.vcfs):
         counts = validate_vcf(path)
@@ -347,6 +371,7 @@ def main(argv=None):
     caller.add_argument("--family", required=True)
     caller.add_argument("--samples", nargs="+", required=True)
     caller.add_argument("--bams", nargs="+", required=True)
+    caller.add_argument("--indexes", nargs="+", help="Declared indexes in --samples order")
     caller.add_argument("--reference", required=True)
     caller.add_argument("--threads", type=int, required=True)
     caller.add_argument("--settings-json", default="{}")
