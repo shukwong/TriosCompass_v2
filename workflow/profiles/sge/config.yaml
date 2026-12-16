@@ -1,16 +1,11 @@
 restart-times: 0
 jobscript: sge-jobscript.sh
-cluster: "sge-submit.py"
-cluster-status: "sge-status.py"
-cluster-cancel: "sge-cancel.py"
-cluster-cancel-nargs: 20
+# Snakemake 7.32.4. Each client waits for its own AGE job to finish.
+cluster-sync: sge-submit.py
 max-jobs-per-second: 0.1
-# Snakemake shares this limit across all active jobs.
-max-status-checks-per-second: 0.5
 latency-wait: 180
 local-cores: 1
 
-configfile: TriosCompass_v2/config/bam_config.yaml
 snakefile: TriosCompass_v2/workflow/Snakefile
 verbose: True
 skip-script-cleanup: True
@@ -19,11 +14,13 @@ show-failed-logs: True
 rerun-incomplete: True
 keep-incomplete: True
 keep-going: True
-jobs: 500
+# Maximum outstanding jobs (queued and running) across all rules.
+jobs: 100
 use-conda: True
 use-singularity: True
 
-# Job resources
+# mem_mb is total memory for a job. The submitter converts it to per-slot s_vmem.
+# GPU rules already declare gpu=1. Select a model in cluster.yaml or SHIROKANE_GPU.
 set-resources:
   - bwa_index:mem_mb=16000
   - fastp:mem_mb=40000
@@ -31,15 +28,12 @@ set-resources:
   - fastq_screen:mem_mb=50000
   - fq2bam:mem_mb=40000
   - fq2bam:h_rt=8:00:00
-  - fq2bam:v100=1
   - flagstat:mem_mb=80000
-  - collectwgsmetrics:h_rt=24:00:00
-  - collectwgsmetrics:mem_mb=64000
-  - collectmultiplemetrics:mem_mb=8000
-  - collectmultiplemetrics:v100=1
-  - gatkhc_pb:mem_mb=8000
+  # Initial GPU host-memory budgets use the project Biowulf estimates for
+  # collectmultiplemetrics, gatkhc_pb and deepvariant_pb. Check after a pilot.
+  - collectmultiplemetrics:mem_mb=80000
+  - gatkhc_pb:mem_mb=200000
   - gatkhc_pb:h_rt=24:00:00
-  - gatkhc_pb:v100=1
   - gatk_combine_gvcf_chrom:mem_mb=80000
   - gatk_combine_gvcf_chrom:h_rt=144:00:00
   - glnexus_dv_chrom:mem_mb=80000
@@ -50,26 +44,23 @@ set-resources:
   - gatk_cgp:h_rt=24:00:00
   - gatk_genotype_gvcf_pb:h_rt=24:00:00
   - gatk_genotype_gvcf_pb:mem_mb=80000
-  - gatk_genotype_gvcf_pb:v100=1
-  - deepvariant_pb:mem_mb=80000
+  - deepvariant_pb:mem_mb=180000
   - deepvariant_pb:h_rt=24:00:00
-  - deepvariant_pb:v100=1
   - glnexus_dv:mem_mb=80000
   - glnexus_dv:h_rt=24:00:00
   - call_dnm_dv:mem_mb=20000
   - call_dnm_dv:h_rt=24:00:00
-  - call_dnm_hc:mem_mb=20000
-  - call_dnm_hc:h_rt=24:00:00
+  - call_dnm_gatk:mem_mb=20000
+  - call_dnm_gatk:h_rt=24:00:00
   - call_JIGV:mem_mb=60000
   - replace_rg:mem_mb=60000
-  - replace_rg:s_vmem=60000  
   - replace_rg:h_rt=24:00:00
   - phase_child:mem_mb=40000
   - phase_trios:mem_mb=40000
   - split_bed_hipstr:mem_mb=10000
   - hipstr:mem_mb=40000
   - hipstr:h_rt=200:00:00
-  - dumpstr_call_hipstr:mem_mb=40000
+  - dumpstr_call:mem_mb=40000
   - dumpstr_locus:mem_mb=40000
   - dumpstr_locus:h_rt=20:00:00
   - monstr:mem_mb=40000
@@ -78,6 +69,17 @@ set-resources:
   - merge_monstr:h_rt=20:00:00
   - monstr_filter:mem_mb=20000
   - hipstr_recall:mem_mb=10000
+  # Starting estimates for optional SV rules without their own memory requests.
+  - manta_create_run_script:mem_mb=10000
+  - manta_call:mem_mb=60000
+  - manta_call:h_rt=168:00:00
+  - run_manta_joint_call:mem_mb=60000
+  - run_manta_joint_call:h_rt=168:00:00
+  - uniq_svid:mem_mb=40000
+  - svimmer:h_rt=24:00:00
+  - svimmer:mem_mb=60000
+  - graphtyper:h_rt=72:00:00
+  - graphtyper:mem_mb=120000
 
 # cluster.yaml supplies the fallback wall time when a rule has no time request.
 default-resources:

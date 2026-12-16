@@ -71,6 +71,93 @@ For an MQ60 comparison, keep both backends fixed, run once with each
 each run its own output directory. Starting from FASTQs also schedules the
 workflow's GPU alignment step. Targeting `all` can add GPU QC jobs.
 
+### SHIROKANE SGE profile
+
+Use the [bundled profile](../workflow/profiles/sge) with Snakemake 7.32.4 on
+HGC's Altair Grid Engine. Keep the checkout, analysis directory, environments
+and images visible at the same paths on the controller and workers. Pass your
+dataset YAML explicitly. For Parabricks, set `parabricks.singularity_cmd` in
+that YAML to a working local image command with `--nv` and the required HGC
+mounts. The example binds for `/data,/fdb,/lscratch` are specific to Biowulf.
+
+#### Check the scheduler before running a family
+
+From an HGC session with the workflow environment activated, set `REPO` to
+your checkout. The following example only previews a command.
+
+```bash
+PROFILE="$REPO/workflow/profiles/sge"
+"$PROFILE/sge-submit.py" --preview /dev/stdin <<'EOF'
+# properties = {"type":"single","rule":"deepvariant_cpu_chrom","threads":8,"jobid":1,"resources":{"mem_mb":32000,"runtime":90}}
+EOF
+```
+
+Expect `-pe def_slot 8`, `-l s_vmem=4000M`, `-l h_rt=01:30:00` and no GPU.
+A Snakemake dry run shows job totals, without invoking the submitter.
+
+**One-time site check.** [Snakemake's synchronous executor](https://github.com/snakemake/snakemake/blob/v7.32.4/snakemake/executors/__init__.py)
+uses `qsub -sync y`. Confirm that HGC's local wrapper accepts it and `h_rt`,
+waits for completion and returns a failed job's nonzero status. The following
+commands submit two tiny jobs on SHIROKANE. Run them from a writable shared
+directory. The first must print `expected 0, got 0` and the second must return
+a nonzero code. Check both log files for the corresponding worker message.
+
+```bash
+(
+  pilot=$(mktemp -d "$PWD/age-check.XXXXXXXX") || exit 1
+  cd "$pilot" || exit 1
+  for rc in 0 17; do
+    printf '#!/bin/bash\necho "worker exit %s"\nexit %s\n' "$rc" "$rc" > "probe-$rc.sh"
+    status=0
+    qsub -sync y -cwd -S /bin/bash -pe def_slot 1 -l s_vmem=2000M -l h_rt=00:05:00 \
+      -o "$pilot/probe-$rc.out" -e "$pilot/probe-$rc.err" "probe-$rc.sh" || status=$?
+    printf 'expected %s, got %s\n' "$rc" "$status"
+    cat "$pilot/probe-$rc.out"
+  done
+)
+```
+
+Stop before running the workflow if either job returns immediately, fails to
+start, or reports the wrong outcome. Use [`qstat` and `qreport -j JOB_ID`](https://gc.hgc.jp/uge/uge-essential/)
+to diagnose the problem. The default profile does not parse accounting text.
+Each `qsub` process waits for its own job and returns its exit status to
+Snakemake. Other independent jobs can run in parallel. The profile allows up
+to 100 queued and running jobs combined, with one new submission every 10
+seconds. Actual concurrency depends on available slots, memory and GPUs.
+Check [`qfree`](https://gc.hgc.jp/uge/uge-qfree/) for group limits. Use
+`--jobs 1` for a small pilot and omit it to use the default. Keep the
+controller alive. After an interruption, check `qstat` before restarting.
+Synchronous mode does not use the asynchronous cancellation hook.
+
+#### Resource mapping
+
+- [HGC multiplies `s_vmem` by the slot count](https://gc.hgc.jp/uge/uge-def-slot/).
+  The profile rounds `mem_mb / threads` up to whole `M` units. An explicit
+  `s_vmem` is a per-slot override. Remove old overrides that repeat job totals.
+  `disk_mb` never becomes a file-size cap. Use `h_fsize` only when intentional.
+- An explicit `h_rt` in `HH:MM:SS` takes priority over `runtime` in minutes.
+  With neither, the fallback is 10 hours. The profile requests `ljob` for
+  CPU jobs over 48 hours and `lmem` instead when rounded memory exceeds
+  768 GiB. [HGC's limits](https://gc.hgc.jp/uge/queue/) are 62 days for
+  long CPU jobs, 14 days for high-memory jobs and four days for GPU jobs.
+- Only rules requesting `gpu` get a GPU. The default is `l4`. Set
+  `SHIROKANE_GPU=a100` or `SHIROKANE_GPU=h100` in the controller environment
+  after confirming allocation and image compatibility. [HGC retired `v100`
+  on March 31, 2026](https://gc.hgc.jp/uge/uge-resource/). The profile
+  uses the workflow's own Parabricks image.
+- Host memory for `collectmultiplemetrics`, `gatkhc_pb`, `deepvariant_pb`
+  and optional structural variant jobs starts from the project's Biowulf
+  estimates. Check peak memory, elapsed time and output completeness on a
+  representative family before scaling. A 144-hour chromosome job will
+  request `ljob`. Lower its `h_rt` if measurements justify the shorter queue.
+
+For a different Grid Engine site with working `qacct`, the old asynchronous
+path remains available. In a site copy, replace `cluster-sync` with
+`cluster: "/absolute/path/to/sge-submit.py --async"`, `cluster-status: sge-status.py`,
+`cluster-cancel: sge-cancel.py` and `cluster-cancel-nargs: 1`. Set a site-approved
+`max-status-checks-per-second`. Review the PE, memory and GPU mappings in
+`cluster.yaml` before using that copy.
+
 ### Parallelize CPU calling by chromosome on SGE
 
 Set `small_variants.scatter_by_chromosome: true` to run an independent job for
@@ -125,19 +212,14 @@ Using the shell variables from your SGE pilot, save the overlay as
 target="output_wgs_cpu_mq60/dnm_vcf/${FAMILY}.dnm.vcf.gz"
 snakemake "$target" --snakefile "$REPO/workflow/Snakefile" \
   --profile "$PROFILE" --configfile "$BASE" "$PILOT/mq60.yaml" "$PILOT/wgs.yaml" \
-  --conda-frontend conda --jobs 12 --dry-run --printshellcmds
+  --conda-frontend conda --dry-run --printshellcmds
 ```
 
-Remove `--dry-run` to submit. Here `--jobs 12` is an example cap on concurrent
-SGE jobs. Set it to fit your queue and memory allowance. Use the checkout's
-`workflow/profiles/sge` or merge `config.yaml`, `cluster.yaml` and
-`sge-submit.py` together into your site profile, preserving site settings.
-The profile checks one job every two seconds across all jobs. Set
-`max-status-checks-per-second` to your site's permitted rate. The submitter
-converts Snakemake `runtime` minutes to Grid Engine wall time. An explicit
-`h_rt` takes priority, with a ten-hour fallback in `cluster.yaml`. The
-submitter only sets a per-file size limit when explicitly requested with
-`h_fsize` or `file_size`.
+After the [SHIROKANE site check](#shirokane-sge-profile), remove
+`--dry-run` to submit. The example uses the profile default of 100 outstanding
+jobs. To lower that cap for a specific run, add `--jobs 12`. When updating
+an existing site copy, keep `config.yaml`, `cluster.yaml`, `sge-submit.py`
+and `sge-jobscript.sh` together and reapply your local settings.
 
 The calling jobs inherit `threads.deepvariant_cpu` and `threads.gatkhc_cpu`.
 In an SGE profile's `set-resources` list use `deepvariant_cpu_chrom` and

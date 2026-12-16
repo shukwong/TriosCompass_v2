@@ -1,8 +1,10 @@
+# HGC SHIROKANE Altair Grid Engine. See config/README.md in the repository.
+__shirokane__:
+  # GPU rules only. Override with SHIROKANE_GPU=a100, h100 or l4.
+  gpu_model: l4
+
 __resources__:
-  v100: 
-    - "gpu"
-    - "v100"  
-    - "nvidia_gpu"
+  gpu: [nvidia_gpu]
 
 __options__:
   jc:
@@ -12,6 +14,8 @@ __options__:
 
 __default__:
   h_rt: "10:00:00"
-  pe: "def_slot " 
+  pe: def_slot
+  shell: /bin/bash
+  name: tc_{rulename}_{jobid}
   output: logs/{rulename}/{rulename}.{jobid}.out
   error: logs/{rulename}/{rulename}.{jobid}.err

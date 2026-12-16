@@ -1048,15 +1048,16 @@ export TMPDIR=TMP
 snakemake --profile TriosCompass_v2/workflow/profiles/slurm --configfile GIAB_40X.yaml --conda-frontend mamba
 ```
 
-For instance, if you have `conda` and `singularity` installed on an SGE cluster, you could launch the workflow like this:
+On **HGC SHIROKANE**, follow the [SGE setup and site check](config/README.md#shirokane-sge-profile)
+before submitting. From the analysis directory, preview the workflow with
+your dataset YAML and the local checkout. GPU rules default to L4. Set
+`SHIROKANE_GPU=a100` or `SHIROKANE_GPU=h100` if your allocation and image support it.
 
 ```bash
 conda activate TriosCompassV2
-
-mkdir -p TMP
-export TMPDIR=TMP
-
-snakemake --profile TriosCompass_v2/workflow/profiles/sge --configfile GIAB_40X.yaml --conda-frontend conda
+REPO="$PWD/TriosCompass_v2"
+snakemake --snakefile "$REPO/workflow/Snakefile" --profile "$REPO/workflow/profiles/sge" \
+  --configfile GIAB_40X.yaml --conda-frontend conda --jobs 1 --dry-run
 ```
 
 -----

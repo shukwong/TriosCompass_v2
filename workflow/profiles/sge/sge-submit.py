@@ -1,29 +1,18 @@
 #!/usr/bin/env python3
+"""Translate Snakemake 7 job properties to Grid Engine qsub arguments.
 
+See https://gc.hgc.jp/uge/uge-def-slot/ and https://gc.hgc.jp/uge/queue/.
+On Biowulf see AGENTS.md and use only the offline tests.
+"""
+
+import argparse
 import os
 import re
-import math
-import argparse
+import shlex
 import subprocess
-
-# use warnings.warn() rather than print() to output info in this script
-# because snakemake expects the jobid to be the only output
-import warnings
 
 from snakemake import io
 from snakemake.utils import read_job_properties
-
-DEFAULT_JOB_NAME = "snakemake_job"
-QSUB_DEFAULTS = "-cwd -V"
-CLUSTER_CONFIG = "cluster.yaml"
-
-# SGE syntax for options is `-option [value]` and for resources is `-l name=value`
-# we therefore distinguish the two in this script to make it easier to handle.
-# We also define some aliases for options and resources so that the rules can
-# be more expressive than a list of cryptic SGE resources.
-
-# We additionally pickup a list of environment modules which will be loaded in the
-# jobscript
 
 OPTION_MAPPING = {
     "binding": ("binding",),
@@ -45,6 +34,7 @@ OPTION_MAPPING = {
     "R"      : ("R", "reservation"),
     "r"      : ("r", "rerun"),
     "soft"   : ("soft",),
+    "S"      : ("S", "shell"),
     "v"      : ("v", "variable"),
     "V"      : ("V", "export_env")
 }
@@ -59,7 +49,7 @@ RESOURCE_MAPPING = {
     "tmpdir"           : ("tmpdir",),
     "seq_no"           : ("seq_no",),
     "s_rt"             : ("s_rt", "soft_runtime", "soft_walltime"),
-    "h_rt"             : ("h_rt", "time", "runtime", "walltime"),
+    "h_rt"             : ("h_rt", "time", "walltime"),
     "s_cpu"            : ("s_cpu", "soft_cpu"),
     "h_cpu"            : ("h_cpu", "cpu"),
     "s_data"           : ("s_data", "soft_data"),
@@ -72,200 +62,172 @@ RESOURCE_MAPPING = {
     "h_rss"            : ("h_rss", "resident_set_size"),
     # default host resources
     "slots"            : ("slots",),
-    "s_vmem"           : ("s_vmem", "mem_mb",  "soft_memory", "soft_virtual_memory"),
-    # "mem_mb" is a default snakemake resource name which will be passed in
+    "s_vmem"           : ("s_vmem", "soft_memory", "soft_virtual_memory"),
     "h_vmem"           : ("h_vmem", "mem", "memory", "virtual_memory"),
     "s_fsize"          : ("s_fsize", "soft_file_size"),
     "h_fsize"          : ("h_fsize", "file_size"),
 }
 
-# Snakemake estimates total working space. SGE h_fsize limits each file and
-# can truncate a decompressed VCF when based on the compressed input size.
-IGNORED_RESOURCES = {"mem_mib", "disk_mb", "disk_mib"}
-
-NONREQUESTABLE_RESOURCES = ["tmpdir"]
-
-def add_custom_resources(resources, resource_mapping=RESOURCE_MAPPING):
-    """Adds new resources to resource_mapping.
-
-       resources -> dict where key is sge resource name and value is a 
-                    single name or a list of names to be used as aliased
-    """
-    for key, val in resources.items():
-        if key not in resource_mapping:
-            resource_mapping[key] = tuple()
-
-        # make sure the resource name itself is an alias
-        resource_mapping[key] += (key,)
-        if isinstance(val, list):
-            for alias in val:
-                if val != key:
-                    resource_mapping[key] += (alias,)
-        else:
-            if val != key:
-                resource_mapping[key] += (val,)
-
-def parse_jobscript():
-    """Minimal CLI to require/only accept single positional argument."""
-    p = argparse.ArgumentParser(description="SGE snakemake submit script")
-    p.add_argument("jobscript", help="Snakemake jobscript with job properties.")
-    return p.parse_args().jobscript
-
-def parse_qsub_defaults(parsed):
-    """Unpack QSUB_DEFAULTS."""
-    d = parsed.split() if type(parsed) == str else parsed
-    
-    options={}
-    for arg in d:
-        if "=" in arg:
-            k,v = arg.split("=")
-            options[k.strip("-")] = v.strip()
-        else:
-            options[arg.strip("-")] = ""
-    return options
-
-def format_job_properties(string):
-    # we use 'rulename' rather than 'rule' for consistency with the --cluster-config 
-    # snakemake option
-    if job_properties['type'] == 'group':
-        return string.format(rulename=job_properties['groupid'], jobid=job_properties['jobid'])
-    return string.format(rulename=job_properties['rule'], jobid=job_properties['jobid'])
-    #  return string.format(rulename='snakejob', jobid=job_properties['jobid'])
-    #return string.format(rulename='snakejob', jobid=job_properties['jobid'])
+# Snakemake estimates total working space. h_fsize limits each file, which
+# could truncate a decompressed VCF. Only set it on an explicit request.
+IGNORED_RESOURCES = {"mem_mib", "disk_mb", "disk_mib", "tmpdir"}
+GPU_MODELS = ("a100", "h100", "l4")
+# Preserve tools and container settings without copying the controller's
+# scheduler IDs, TMPDIR or GPU visibility into another job.
+EXPORT_NAMES = (
+    "PATH", "LD_LIBRARY_PATH", "CONDA_EXE", "CONDA_PREFIX",
+    "APPTAINER_BINDPATH", "SINGULARITY_BINDPATH",
+    "APPTAINER_CACHEDIR", "SINGULARITY_CACHEDIR",
+)
 
 
-def parse_qsub_settings(source, resource_mapping=RESOURCE_MAPPING, option_mapping=OPTION_MAPPING):
-    job_options = { "options" : {}, "resources" : {}}
+def positive(value, name):
+    if not re.fullmatch(r"[0-9]+", str(value)) or int(value) < 1:
+        raise ValueError(f"{name} must be a positive integer, got {value!r}")
+    return int(value)
 
-    for skey, sval in source.items():
-        if skey in IGNORED_RESOURCES:
+
+def aliases(builtins, custom):
+    lookup = {key: name for name, keys in builtins.items() for key in keys}
+    for name, keys in custom.items():
+        lookup[name] = name
+        for key in keys if isinstance(keys, list) else [keys]:
+            lookup[key] = name
+    return lookup
+
+
+def merge_settings(source, options, resources, option_names, resource_names, memory_divisor):
+    """Apply one layer of settings, giving native SGE overrides priority."""
+    source = dict(source)
+    if "mem_mb" in source:
+        total = positive(source.pop("mem_mb"), "mem_mb")
+        # SHIROKANE charges s_vmem per slot. An explicit s_vmem is already per slot.
+        source.setdefault("s_vmem", (total + memory_divisor - 1) // memory_divisor)
+    if "runtime" in source:
+        runtime = source.pop("runtime")
+        if "h_rt" not in source:
+            hours, minutes = divmod(positive(runtime, "runtime in minutes"), 60)
+            source["h_rt"] = f"{hours:02d}:{minutes:02d}:00"
+    for key, value in source.items():
+        if key in IGNORED_RESOURCES:
             continue
-        found = False
-        for rkey, rval in resource_mapping.items():
-            if skey in rval:
-                found = True
-                # Bare size requests use MB. Preserve explicit SGE units.
-                if rkey in ("s_vmem", "h_vmem", "s_fsize", "h_fsize") and str(sval).isdigit():
-                    sval = f"{sval}M"
-                job_options["resources"][rkey] = sval
-                break
-        if found: continue
-        for okey, oval in option_mapping.items():
-            if skey in oval:
-                found = True
-                job_options["options"].update({okey : sval})
-                break
-        if not found:
-            raise KeyError(f"Unknown SGE option or resource: {skey}")
+        if key in resource_names:
+            name = resource_names[key]
+            if name in ("s_vmem", "h_vmem", "s_fsize", "h_fsize") and str(value).isdigit():
+                value = f"{value}M"
+            resources[name] = value
+        elif key in option_names:
+            options[option_names[key]] = value
+        else:
+            raise ValueError(f"Unknown SGE option or resource: {key}")
 
-    return job_options
 
-def load_cluster_config(path):
-    """Load config to dict either from absolute path or relative to profile dir."""
-    if path:
-        path = os.path.join(os.path.dirname(__file__), os.path.expandvars(path))
-        default_cluster_config = io.load_configfile(path)
+def shirokane_requests(resources, slots, site):
+    """Apply HGC's documented shared-queue limits to the final request."""
+    match = re.fullmatch(r"([0-9]+):([0-5][0-9]):([0-5][0-9])", str(resources["h_rt"]))
+    if not match:
+        raise ValueError("h_rt must use HH:MM:SS")
+    h, m, s = map(int, match.groups())
+    seconds = positive(h * 3600 + m * 60 + s, "h_rt")
+    size = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)([kKmMgGtT])", str(resources["s_vmem"]))
+    if not size or float(size[1]) <= 0:
+        raise ValueError("s_vmem must be a positive per-slot size, e.g. 4000M or 4G")
+    unit = size[2]
+    multiplier = (1024 if unit.isupper() else 1000) ** ("kmgt".index(unit.lower()) + 1)
+    total_bytes = float(size[1]) * multiplier * slots
+    gpu = resources.pop("gpu", 0)
+    if gpu != 0:
+        model = os.environ.get("SHIROKANE_GPU", site.get("gpu_model"))
+        if model not in GPU_MODELS:
+            raise ValueError("GPU rule requires SHIROKANE_GPU or gpu_model set to a100, h100 or l4")
+        resources[model] = positive(gpu, "gpu")
+        limit_days = 4
+    elif total_bytes > 768 * 1024**3:
+        resources["lmem"] = ""
+        limit_days = 14
+    elif seconds > 48 * 3600:
+        resources["ljob"] = ""
+        limit_days = 62
     else:
-        default_cluster_config = {}
-    if "__default__" not in default_cluster_config:
-        default_cluster_config["__default__"] = {}
-    return default_cluster_config
-
-def ensure_directory_exists(path):
-    """Check if directory exists and create if not"""
-    directory = os.path.dirname(path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    return
+        limit_days = 2
+    if seconds > limit_days * 86400:
+        raise ValueError(f"Requested wall time exceeds the selected queue's {limit_days}-day limit")
 
 
-def update_double_dict(outer, inner):
-    """Similar to dict.update() but does the update on nested dictionaries"""
-    for k, v in outer.items():
-        outer[k].update(inner[k])
+def command(properties, config, jobscript, sync):
+    slots = positive(properties.get("threads", 1), "threads")
+    rule = properties["groupid"] if properties["type"] == "group" else properties["rule"]
+    site = config.get("__shirokane__")
+    resource_names = aliases(RESOURCE_MAPPING, config.get("__resources__", {}))
+    option_names = aliases(OPTION_MAPPING, config.get("__options__", {}))
+    options = {"cwd": ""}
+    if site is None:
+        options["V"] = ""
+    else:
+        exported = [key for key in EXPORT_NAMES if os.environ.get(key)]
+        if exported:
+            options["v"] = ",".join(exported)
+    resources = {}
+    memory_divisor = slots if site is not None else 1
+    for source, allowed in (
+        (config["__default__"], option_names),
+        (properties.get("resources", {}), {}),  # rules cannot inject qsub options
+        (config.get(rule, {}), option_names),
+        (properties.get("cluster", {}), option_names),
+    ):
+        merge_settings(source, options, resources, allowed, resource_names, memory_divisor)
+    if site is not None:
+        shirokane_requests(resources, slots, site)
 
-def sge_option_string(key, val):
-    if val == "":
-        return f"-{key}"
-    if type(val) == bool:
-        return f"-{key} " + ("yes" if val else "no")
-    return format_job_properties(f"-{key} {val}")
+    argv = ["qsub", "-sync", "y"] if sync else ["qsub", "-terse"]
+    logdirs = set()
+    for name, value in options.items():
+        argv.append(f"-{name}")
+        if value == "":
+            continue
+        if isinstance(value, bool):
+            value = "yes" if value else "no"
+        value = str(value).format(rulename=rule, jobid=properties["jobid"])
+        if name in ("o", "e") and os.path.dirname(value):
+            logdirs.add(os.path.dirname(value))
+        if name == "pe":
+            argv.extend([value.strip(), str(slots)])
+        else:
+            argv.append(value)
+    for name, value in resources.items():
+        if isinstance(value, bool):
+            value = str(value).lower()
+        argv.extend(["-l", name if value == "" else f"{name}={value}"])
+    return [*argv, jobscript], logdirs
 
-def sge_resource_string(key, val):
-    if val == "":
-        return f"-l {key}"
-    if type(val) == bool:
-        return f"-{key}=" + ("true" if val else "false")
-    return f"-l {key}={val}"
 
-def submit_job(jobscript, qsub_settings):
-    """Submit jobscript and return jobid."""
-
-    # remove any non-requestable resources which have somehow been added to
-    # the resource list
-    for resource in list(qsub_settings["resources"].keys()):
-      if resource in NONREQUESTABLE_RESOURCES:
-        del qsub_settings["resources"][resource]
-
-    flatten = lambda l: [item for sublist in l for item in sublist]
-    batch_options = flatten([sge_option_string(k,v).split() for k, v in qsub_settings["options"].items()])
-    batch_resources = flatten([sge_resource_string(k, v).split() for k, v in qsub_settings["resources"].items()])
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--async", dest="sync", action="store_false",
+                        help="Return a job ID for the legacy asynchronous executor")
+    parser.add_argument("--preview", action="store_true", help="Print the command without writing files or submitting")
+    parser.add_argument("jobscript")
+    args = parser.parse_args()
+    config = io.load_configfile(os.path.join(os.path.dirname(__file__), "cluster.yaml"))
+    properties = read_job_properties(args.jobscript)
+    if not properties:
+        parser.error("Missing Snakemake job properties")
     try:
-        # -terse means only the jobid is returned rather than the normal 'Your job...' string
-        jobid = subprocess.check_output(["qsub", "-terse"] + batch_options + batch_resources + [jobscript]).decode().rstrip()
-    except subprocess.CalledProcessError as e:
-        raise e
-    except Exception as e:
-        raise e
-    return jobid
-
-qsub_settings = { "options" : {}, "resources" : {}}
-
-jobscript = parse_jobscript()
-
-# get the job properties dictionary from snakemake 
-job_properties = read_job_properties(jobscript)
-
-# load the default cluster config
-cluster_config = load_cluster_config(CLUSTER_CONFIG)
-
-if "__resources__" in cluster_config:
-    add_custom_resources(cluster_config["__resources__"])
+        argv, logdirs = command(properties, config, args.jobscript, args.sync)
+    except (KeyError, ValueError) as exc:
+        parser.error(f"Invalid SGE job settings: {exc}")
+    if args.preview:
+        print(shlex.join(argv))
+        return
+    for directory in logdirs:
+        os.makedirs(directory, exist_ok=True)
+    if args.sync:
+        # The synchronous executor observes qsub's process exit code directly.
+        os.execvp(argv[0], argv)
+    else:
+        # The asynchronous executor expects only the external job ID on stdout.
+        print(subprocess.check_output(argv).decode().strip())
 
 
-# qsub default arguments
-update_double_dict(qsub_settings, parse_qsub_settings(parse_qsub_defaults(QSUB_DEFAULTS)))
-
-# cluster_config defaults
-update_double_dict(qsub_settings, parse_qsub_settings(cluster_config["__default__"]))
-
-
-# Snakemake passes runtime in minutes. Explicit SGE overrides take precedence
-# regardless of the order in which the job properties were serialized.
-rule_resources = job_properties.get("resources", {}).copy()
-runtime = rule_resources.pop("runtime", None)
-if runtime is not None and "h_rt" not in rule_resources:
-    hours, minutes = divmod(int(runtime), 60)
-    rule_resources["h_rt"] = f"{hours:02d}:{minutes:02d}:00"
-update_double_dict(qsub_settings, parse_qsub_settings(rule_resources, option_mapping={}))
-
-# get any rule specific options/resources from the default cluster config
-update_double_dict(qsub_settings, parse_qsub_settings(cluster_config.get(job_properties.get("rule"), {})))
-
-# get any options/resources specified through the --cluster-config command line argument
-update_double_dict(qsub_settings, parse_qsub_settings(job_properties.get("cluster", {})))
-
-# wendy add threads
-if "threads" in job_properties:
-    qsub_settings["options"]["pe"] = qsub_settings["options"]["pe"] + " " + str(job_properties["threads"])
-else:
-    qsub_settings["options"]["pe"] = qsub_settings["options"]["pe"] + " 1"
-
-# ensure qsub output dirs exist
-for option in ("o", "e"):
-    if option in qsub_settings["options"]:
-        ensure_directory_exists(format_job_properties(qsub_settings["options"][option]))
-
-# submit job and echo id back to Snakemake (must be the only stdout)
-print(submit_job(jobscript, qsub_settings))
-
+if __name__ == "__main__":
+    main()

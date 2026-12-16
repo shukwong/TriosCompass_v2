@@ -125,7 +125,7 @@ awk -F '\t' 'NR == 1 || ($2 == "heldout" && $3 == "all")' "$out/profile_summary.
 
 ## If your starting inputs are BAMs or FASTQs
 
-Generate the family callsets first. The full branch uses the top-level `environment.yaml` (Snakemake 7.32.4), a site-supported Singularity runtime, a reference bundle, a populated dataset YAML, PEP sample inputs and PED files. The Parabricks calling steps require suitable GPU nodes. The bundled SGE profile assumes a PE called `def_slot` and a `v100` GPU resource. Adapt a profile copy to your site's PE, queue, memory, runtime and GPU names. [Workflow installation and inputs](https://github.com/shukwong/TriosCompass_v2/blob/feat/small-variant-calibration/README.md#i-installation) · [SGE profile](https://github.com/shukwong/TriosCompass_v2/tree/feat/small-variant-calibration/workflow/profiles/sge)
+Generate the family callsets first. The full branch uses the top-level `environment.yaml` (Snakemake 7.32.4), a site-supported Singularity runtime, a reference bundle, a populated dataset YAML, PEP sample inputs and PED files. The Parabricks calling steps require suitable GPU nodes. The bundled [SGE profile](workflow/profiles/sge) targets HGC SHIROKANE. It uses `def_slot`, per-slot memory and L4 by default for GPU rules. Check the [site setup and test commands](config/README.md#shirokane-sge-profile) before a live run. [Workflow installation and inputs](README.md#i-installation)
 
 After preparing your dataset, dry-run a family consensus target. Replace the working directory, YAML path and target with yours. Match the target prefix to the YAML's `output_dir`, and add a target for each family you need.
 
