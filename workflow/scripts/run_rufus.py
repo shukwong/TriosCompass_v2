@@ -92,11 +92,15 @@ def validate_alignment_sample(member, prefix, work):
     else:
         header = bam_header(path)
     expected = member["sample"]
-    sample_ids = {field[3:] for line in header.splitlines() if line.startswith("@RG\t")
-                  for field in line.split("\t")[1:] if field.startswith("SM:")}
-    if sample_ids != {expected}:
-        raise ValueError("{} sample mismatch for {}: expected {!r}, found {}".format(
-            path.suffix[1:].upper(), member["bam"], expected, sorted(sample_ids)))
+    groups = [line.split("\t")[1:] for line in header.splitlines() if line.split("\t", 1)[0] == "@RG"]
+    for group in groups:
+        sample_ids = [field[3:] for field in group if field.startswith("SM:")]
+        if sample_ids != [expected]:
+            raise ValueError("{} sample mismatch for {}: expected one SM:{!s} per read group, found {}".format(
+                path.suffix[1:].upper(), member["bam"], expected, sample_ids))
+    if not groups:
+        raise ValueError("{} sample mismatch for {}: missing read groups".format(
+            path.suffix[1:].upper(), member["bam"]))
 
 
 def find_alignment_index(bam):

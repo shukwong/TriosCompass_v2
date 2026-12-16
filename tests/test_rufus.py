@@ -60,11 +60,11 @@ class RufusTests(unittest.TestCase):
         )
         self.fake.chmod(0o700)
 
-    def bam(self, sample, filename="identical.bam"):
+    def bam(self, sample, filename="identical.bam", extra_header=""):
         path = self.root / (sample + " input") / filename
         path.parent.mkdir(exist_ok=True)
         header = ("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:4\n"
-                  "@RG\tID:reads\tSM:" + sample + "\n").encode()
+                  "@RG\tID:reads\tSM:" + sample + "\n" + extra_header).encode()
         with gzip.open(path, "wb") as handle:
             handle.write(b"BAM\x01" + struct.pack("<i", len(header)) + header + struct.pack("<i", 0))
         Path(str(path) + ".bai").write_bytes(b"BAI\x01" + struct.pack("<i", 0))
@@ -78,9 +78,9 @@ class RufusTests(unittest.TestCase):
                                settings_json=json.dumps(config), work_dir=str(self.root / "work"),
                                output=str(self.output))
 
-    def cram(self, sample):
+    def cram(self, sample, extra_header=""):
         path = self.root / (sample + " input") / "identical.cram"
-        path.write_bytes(b"CRAM" + ("@RG\tID:reads\tSM:" + sample + "\n").encode())
+        path.write_bytes(b"CRAM" + ("@RG\tID:reads\tSM:" + sample + "\n" + extra_header).encode())
         Path(str(path) + ".crai").write_bytes(b"index")
         return str(path)
 
@@ -150,6 +150,19 @@ class RufusTests(unittest.TestCase):
             rufus.run(args)
         self.assertFalse(list((self.root / "work/F").glob("*/argv.json")))
         self.assertFalse(self.output.exists())
+
+    def test_every_bam_and_cram_read_group_must_identify_the_sample(self):
+        self.enable_fake_samtools()
+        for make_alignment in (self.bam, self.cram):
+            for tags in ("", "\tSM:", "\tSM:other", "\tSM:child\tSM:child", "\tSM:child"):
+                with self.subTest(alignment=make_alignment.__name__, tags=tags):
+                    path = Path(make_alignment("child", extra_header="@RG\tID:extra" + tags + "\n"))
+                    member = {"sample": "child", "staged_bam": path.name, "bam": str(path)}
+                    if tags == "\tSM:child":
+                        rufus.validate_alignment_sample(member, [], path.parent)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "sample mismatch"):
+                            rufus.validate_alignment_sample(member, [], path.parent)
 
     def test_missing_crai_rejects_bam_index(self):
         self.enable_fake_samtools()
