@@ -221,26 +221,28 @@ In that case the workflow scans the FASTA once for sequence names in order,
 even for a dry run. This scan skips empty records that `samtools faidx`
 omits. The BEDs still use the rebuilt index for lengths.
 
-If the reference FASTA has been archived, a gather can still concatenate
-unchanged chromosome files using a complete `.fai`. Keep the interval BEDs and
-`.snakemake` directory with the results. The workflow checks the BEDs and
-traces dependencies from each chromosome file back through the sample calls
-and reference index. These checks also apply when a downstream DNM job
-can use a previously normalized VCF. If an upstream job needs to rerun or
-`--omit-from` excludes it, the workflow stops before producing new calls.
-Restore the FASTA before forcing upstream work or changing `mq60_only` or
-`ref.calling_contigs`.
+With the FASTA archived, the workflow can still gather unchanged chromosome
+files using a complete `.fai`. Keep the interval BEDs and `.snakemake`
+directory with the results. Before calling DNMs, the workflow checks the
+VCF supplied to slivar, including GATK normalization, the trio gather and
+the chromosome jobs that produced it. If you refreshed only the trio VCF
+after changing `mq60_only`, restore the FASTA so the workflow can normalize
+the new calls before running slivar. The same applies if you change
+`ref.calling_contigs` or force upstream work.
 
-For an interrupted call, restore the FASTA and use `--rerun-incomplete`
-(enabled in the SGE profile). Keep the incomplete markers even if the
-caller failed before writing the gVCF or its index. The workflow can then
-retry the affected sample before gathering. Ordinary cleanup of temporary
-files leaves no such markers.
+For an interrupted sample call, gather or normalization, keep the incomplete
+markers, restore the FASTA and rerun with `--rerun-incomplete` (enabled in
+the SGE profile). This covers a missing output and a partially written VCF
+that can still be read. Ordinary cleanup of temporary chromosome files
+leaves no such markers.
 
 An archived BED must match the requested contigs and coordinates in order.
 Extra annotation columns and a missing final newline are accepted. You can
-still use `--until small_variant_scatter_index` or `--until` with a specific
-interval BED to prepare those files without validating unrelated BEDs.
+use `--until small_variant_scatter_index` or `--until` with a specific BED
+to prepare those files from a complete index without validating unrelated
+BEDs. With the FASTA archived, run reference-only `--until` and `--omit-from`
+separately. Snakemake 7 can otherwise reschedule a gather without its VCF
+inputs, so the workflow rejects that combination before replacing files.
 
 The workflow checks recorded inputs and parameters even with
 `--rerun-triggers mtime`. For files supplied without Snakemake metadata,

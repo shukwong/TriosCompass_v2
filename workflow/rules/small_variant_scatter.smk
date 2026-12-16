@@ -21,12 +21,24 @@ if _scatter_enabled and not any(small_variant_scatter(c) for c in ("gatk_hc", "d
     raise ValueError("small_variants.scatter_by_chromosome requires at least one CPU caller")
 
 
+def _interval_index(wildcards):
+    # A missing FASTA can make Snakemake treat its index as an external
+    # input. Check the producer even for a directly targeted BED or copy.
+    if not os.path.isfile(genome):
+        try:
+            if not os.path.isfile(genome_fai) or _index_needs_build(workflow.persistence.dag):
+                raise ValueError(f"Cannot rebuild {genome_fai}")
+        except ValueError as error:
+            raise FileNotFoundError(f"Reference FASTA unavailable ({genome}). {error}") from error
+    return genome_fai
+
+
 if _scatter_enabled:
     # Keep the checkpoint off ordinary caller inputs so their workers stay isolated.
     localrules: small_variant_scatter_index
 
     checkpoint small_variant_scatter_index:
-        input: fai=genome_fai
+        input: fai=_interval_index
         output: output_dir + "/small_variant_intervals/reference.fai"
         container: tc_container("utility")
         shell: "cp {input.fai:q} {output:q}"
@@ -40,8 +52,8 @@ def _index_needs_build(dag):
     from snakemake.dag import DAG
 
     faidx = workflow.get_rule("genome_faidx")
-    if faidx not in dag.rules:  # a worker restricted to its assigned rule
-        return False
+    if faidx not in dag.rules and os.path.isfile(genome):
+        return False  # a worker restricted to its assigned rule
     plan = DAG(
         workflow, rules=[faidx], targetrules=[faidx], targetfiles=set(),
         dryrun=dag.dryrun, forcerules=dag.forcerules, forcefiles=dag.forcefiles,
@@ -103,6 +115,11 @@ def _bed_matches(path, contigs):
     return rows == [[name, "0", str(length)] for name, length in contigs]
 
 
+def _checkpoint_omitted(dag):
+    discovery = checkpoints.small_variant_scatter_index.rule
+    return discovery.name in dag.omitrules or not dag.omitfiles.isdisjoint(discovery.output)
+
+
 @lru_cache(maxsize=1)
 def _scatter_names():
     # Snakemake 7 checks incomplete outputs and applies --until/--omit-from
@@ -112,8 +129,7 @@ def _scatter_names():
     if not os.path.isfile(genome_fai):
         # An old checkpoint copy can otherwise hide a missing intermediate.
         dag.forcefiles.add(genome_fai)
-    if (discovery.rule.name in dag.omitrules
-            or not dag.omitfiles.isdisjoint(discovery.rule.output)):
+    if _checkpoint_omitted(dag):
         # Keep this dependency visible so --omit-from can prune the gather
         # and its consumers before we expand any chromosome jobs.
         discovery.get()
@@ -134,7 +150,7 @@ def _scatter_names():
     return tuple(groups)
 
 
-def _check_shard_jobs(paths, archived):
+def _check_call_jobs(paths, archived):
     from snakemake.common import Mode
     from snakemake.dag import DAG
 
@@ -145,7 +161,7 @@ def _check_shard_jobs(paths, archived):
     if not archived and not _has_incomplete_markers(dag):
         return
 
-    class ShardDAG(DAG):
+    class CallDAG(DAG):
         def collect_potential_dependencies(self, job, known_producers):
             # Snakemake normally drops a producer if its FASTA is unavailable
             # and its output exists. Keep every producer in this read-only
@@ -155,7 +171,7 @@ def _check_shard_jobs(paths, archived):
                 if dep.jobs or dep.file.exists:
                     yield dep
 
-    plan = ShardDAG(
+    plan = CallDAG(
         workflow, rules=workflow.rules, targetfiles=set(), targetrules=set(),
         dryrun=True, forcerules=dag.forcerules, forcefiles=dag.forcefiles,
         force_incomplete=dag.force_incomplete, ignore_incomplete=dag.ignore_incomplete,
@@ -196,7 +212,7 @@ def _check_shard_jobs(paths, archived):
             raise ValueError(f"Restore {genome} to apply --omit-from to {job.rule.name}")
         if plan.needrun(job):
             raise ValueError(
-                f"Cannot reuse chromosome files. Restore {genome} to rerun "
+                f"Cannot reuse cached calls. Restore {genome} to rerun "
                 f"{job.rule.name} ({plan.reason(job)})"
             )
         # Even with --rerun-triggers mtime, do not label unfiltered calls
@@ -207,23 +223,38 @@ def _check_shard_jobs(paths, archived):
             raise ValueError(f"Restore {genome} to rerun {job.rule.name} with changed inputs or parameters")
 
 
-def ordered_shards(pattern):
+def _checked_call_inputs(pattern, *, shards):
     def inputs(wildcards):
         from snakemake.exceptions import RuleException, WorkflowError
 
         dag = workflow.persistence.dag
         archived = not os.path.isfile(genome)
-        if archived and _until_reference_only(dag):
-            # Concrete files and non-wildcard rules are already targets.
-            # The interval rule itself needs concrete BED paths to expand.
-            if "small_variant_scatter_interval" in dag.untilrules:
-                return [scatter_bed.format(chrom=chrom) for chrom in _scatter_names()]
-            return []
         try:
-            paths = [pattern.format(chrom=chrom, **dict(wildcards.items()))
-                     for chrom in _scatter_names()]
-            _check_shard_jobs(paths, archived)
-            return paths
+            if archived and _until_reference_only(dag):
+                # In Snakemake 7, --omit-from can add the gather back as a
+                # target *after* --until prunes it. Never let that job run
+                # with reference-only inputs and replace existing calls.
+                if dag.omitrules or dag.omitfiles:
+                    raise ValueError("Use reference-only --until separately from --omit-from")
+                _interval_index(wildcards)
+                # Concrete boundaries are already targets. The wildcard
+                # interval rule needs the list of BEDs to expand.
+                if "small_variant_scatter_interval" in dag.untilrules:
+                    return [scatter_bed.format(chrom=chrom) for chrom in _scatter_names()]
+                return []
+
+            if shards:
+                paths = [pattern.format(chrom=chrom, **dict(wildcards.items()))
+                         for chrom in _scatter_names()]
+            else:
+                # The normalized VCF can outlive a failed gather, or predate
+                # a new trio call. Start at the actual input to slivar so
+                # both stages and their incomplete records are checked.
+                if archived and _checkpoint_omitted(dag):
+                    raise ValueError("Cannot reuse cached calls with the scatter checkpoint omitted")
+                paths = [pattern.format(**dict(wildcards.items()))]
+            _check_call_jobs(paths, archived)
+            return paths if shards else paths[0]
         except (ValueError, RuleException, WorkflowError) as error:
             if not archived:
                 raise
@@ -235,12 +266,22 @@ def ordered_shards(pattern):
     return inputs
 
 
+def ordered_shards(pattern):
+    return _checked_call_inputs(pattern, shards=True)
+
+
+def dnm_call_input(caller, pattern):
+    if not small_variant_scatter(caller):
+        return pattern
+    return _checked_call_inputs(pattern, shards=False)
+
+
 scatter_bed = output_dir + "/small_variant_intervals/{chrom}.bed"
 if _scatter_enabled:
     localrules: small_variant_scatter_interval
 
     rule small_variant_scatter_interval:
-        input: fai=genome_fai
+        input: fai=_interval_index
         output: bed=scatter_bed
         params: contigs=calling_contigs
         container: tc_container("utility")

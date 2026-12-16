@@ -20,7 +20,7 @@ _strand_expression = child_strand_expression(config["call_dnm"]["hc"])
 rule call_dnm_dv:
     input:
         coverage_qc=chromosome_coverage_gate,
-        vcf = output_dir +"/glnexus/{fam}.dv_combined.vcf.gz",
+        vcf=dnm_call_input("deepvariant", output_dir + "/glnexus/{fam}.dv_combined.vcf.gz"),
         ped = config["ped_dir"]+"/{fam}.ped",
         interval= config["call_dnm"]["interval"]
     output:
@@ -40,7 +40,7 @@ if _strand_enabled:
     rule gatk_dnm_strand_candidates:
         input:
             coverage_qc=chromosome_coverage_gate,
-            vcf=output_dir + "/gatk_cgp/{fam}.cgp_norm.vcf.gz",
+            vcf=dnm_call_input("gatk_hc", output_dir + "/gatk_cgp/{fam}.cgp_norm.vcf.gz"),
             ped=config["ped_dir"] + "/{fam}.ped"
         output:
             vcf=temp(output_dir + "/slivar/{fam}.pre_strand.vcf")
@@ -82,7 +82,7 @@ else:
     use rule call_dnm_dv as call_dnm_gatk with:
         input:
             coverage_qc=chromosome_coverage_gate,
-            vcf=output_dir+"/gatk_cgp/{fam}.cgp_norm.vcf.gz",
+            vcf=dnm_call_input("gatk_hc", output_dir + "/gatk_cgp/{fam}.cgp_norm.vcf.gz"),
             ped = config["ped_dir"]+"/{fam}.ped",
             interval= config["call_dnm"]["interval"]
         output:

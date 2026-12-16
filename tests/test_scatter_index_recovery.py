@@ -366,6 +366,43 @@ rule gatkhc_cpu_chrom:
         self.assertEqual([bed.read_text() for bed in beds], ["chr1\t0\t3\n", "chr2\t0\t3\n"])
         self.assertFalse((self.work / TARGET).exists())
 
+    def test_detached_until_rejects_incomplete_source_index(self):
+        self.prepare_detached_gather()
+        bed = self.checkpoint.parent / "chr1.bed"
+        bed.unlink()
+        # A syntactically valid partial FAI must never supply interval lengths.
+        self.index.write_text("chr1\t2\t6\t2\t3\n")
+        self.mark_incomplete()
+        for boundary, output in (
+            ("small_variant_scatter_index", self.checkpoint),
+            (str(bed.relative_to(self.work)), bed),
+        ):
+            with self.subTest(boundary=boundary):
+                self.assertEqual(self.run_workflow("--until", boundary, expected_exit=1), [])
+                self.assertFalse(output.exists())
+                self.assertTrue(self.incomplete_marker(self.index.name).exists())
+                self.assertFalse((self.work / TARGET).exists())
+
+    def check_detached_mixed_selection(self, boundary):
+        self.prepare_detached_gather()
+        # Record real inputs for the gather. Snakemake 7 can reselect it when
+        # --omit-from prunes the plain VCF job after --until selects an upstream job.
+        self.assertEqual(self.run_workflow(), ["gather", "tabix"])
+        outputs = (self.work / TARGET, self.work / (TARGET + ".tbi"))
+        before = [(f.read_bytes(), f.stat().st_mtime_ns) for f in outputs]
+        plain = TARGET.removesuffix(".gz")
+        calls = self.run_workflow("--until", boundary, "--omit-from", "gatkhc_cpu_plain_gvcf",
+                                  target=plain, expected_exit=1)
+        self.assertEqual(calls, [])
+        self.assertEqual([(f.read_bytes(), f.stat().st_mtime_ns) for f in outputs], before)
+        self.assertFalse((self.work / plain).exists())
+
+    def test_detached_mixed_selection_preserves_gather_at_checkpoint(self):
+        self.check_detached_mixed_selection("small_variant_scatter_index")
+
+    def test_detached_mixed_selection_preserves_gather_at_interval_rule(self):
+        self.check_detached_mixed_selection("small_variant_scatter_interval")
+
     def check_detached_selection(self, flag, boundary):
         self.prepare_detached_gather()
         self.assertEqual(self.run_workflow(flag, boundary, expected_exit=1), [])

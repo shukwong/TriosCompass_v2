@@ -2,6 +2,7 @@
 
 from base64 import urlsafe_b64encode
 import csv
+import gzip
 import importlib.util
 import os
 from pathlib import Path
@@ -307,21 +308,49 @@ class WorkflowConfigurationTests(unittest.TestCase):
         configfile = self.work / "config.yaml"
         configfile.write_text(self.yaml.safe_dump(self.config))
         programs = {
-            "samtools": r'''test "$1" = faidx
-printf 'chr1\t1000\t6\t1000\t1001\n' > "$2.fai"''',
+            "samtools": r'''if [[ "$1" == faidx ]]; then
+    printf 'chr1\t1000\t6\t1000\t1001\n' > "$2.fai"
+else
+    test "$1" = view
+    while [[ "$1" != -o ]]; do shift; done
+    touch "${2%%##idx##*}" "${2#*##idx##}"
+fi''',
             "gatk": r'''printf '%s %s\n' "$3" "$2" >> invocations
-while [[ "$1" != -O ]]; do shift; done
+alt=T
+input=
+while [[ "$1" != -O ]]; do
+    case "$1" in
+        -I) if [[ "$2" == */mq60/* ]]; then alt=C; fi ;;
+        -V) input="$2" ;;
+    esac
+    shift
+done
 if [[ -e fail-kid && "$2" == */kid.g.vcf.gz ]]; then
     if [[ $(cat fail-kid) == partial ]]; then gzip -c /dev/null > "$2"; fi
     exit 1
 fi
-printf 'chr1\n' | gzip > "$2"
+if [[ -n "$input" ]]; then
+    cp "$input" "$2"
+else
+    {
+        printf '##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n'
+        printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        printf 'chr1\t10\t.\tA\t%s\t99\tPASS\t.\nchr1\t20\t.\tA\tG\t99\tPASS\t.\n' "$alt"
+    } | gzip > "$2"
+fi
 touch "$2.tbi"''',
             "bcftools": r"""case "$1" in
-    concat) cat "${@:5}" > "$4" ;;
+    concat)
+        if [[ -e fail-gather ]]; then exit 1; fi
+        cat "${@:5}" > "$4" ;;
     norm) gzip -dc "${!#}" ;;
     view) if [[ "$2" == -R ]]; then cp "$4" "${!#}"; else cat; fi ;;
-    filter) gzip > "${!#}" ;;
+    filter)
+        if [[ -e fail-normalize ]]; then
+            awk '/^#/ || $2 == 10' | gzip > "${!#}"
+            exit 1
+        fi
+        gzip > "${!#}" ;;
     *) exit 1 ;;
 esac""",
             "slivar": 'echo slivar >> invocations; gzip -dc "$3" > "$8"',
@@ -356,8 +385,11 @@ esac""",
 
     def prepare_cached_trio(self, *, normalize=False, keep_temp=True):
         configfile, target = self.prepare_gatk_programs(scatter=True)
+        self.gather_target = target
+        self.normalized_target = "output/gatk_cgp/FAM1.cgp_norm.vcf.gz"
+        self.dnm_target = "output/slivar/GATK_FAM1.dnm.vcf.gz"
         if normalize:
-            target = "output/gatk_cgp/FAM1.cgp_norm.vcf.gz"
+            target = self.normalized_target
         self.trio_outputs = (self.work / target, self.work / (target + ".tbi"))
         self.trio_command = [
             sys.executable, "-m", "snakemake", "--snakefile", str(REPO / "workflow/Snakefile"),
@@ -376,11 +408,13 @@ esac""",
         for output in self.trio_outputs:
             output.unlink(missing_ok=True)
 
+    def invoke_trio(self, target, *args):
+        return subprocess.run([*self.trio_command, str(target), *args], cwd=self.work, env=self.env,
+                              capture_output=True, text=True, timeout=120)
+
     def run_local_trio(self, *args, expect_success=True, target=None):
         outputs = self.trio_outputs if target is None else [self.work / target]
-        requested = outputs[0].relative_to(self.work)
-        result = subprocess.run([*self.trio_command, str(requested), *args], cwd=self.work, env=self.env,
-                                capture_output=True, text=True, timeout=120)
+        result = self.invoke_trio(outputs[0].relative_to(self.work), *args)
         self.assertEqual(result.returncode, 0 if expect_success else 1, result.stdout + result.stderr)
         if not expect_success and not self.ref.exists():
             self.assertIn("Reference FASTA unavailable", result.stdout + result.stderr)
@@ -415,6 +449,86 @@ esac""",
                 self.run_local_trio(flag, "gatkhc_cpu_chrom", target=target, expect_success=False)
                 self.assertEqual((self.work / "invocations").read_text(), calls)
 
+    def cached_alts(self, path):
+        with gzip.open(self.work / path, "rt") as source:
+            return [row.split("\t")[4] for row in source if not row.startswith("#")]
+
+    def check_dnm_blocked(self, *args):
+        calls = (self.work / "invocations").read_text()
+        result = self.invoke_trio(self.dnm_target, *args)
+        log = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, log)
+        self.assertIn("Reference FASTA unavailable", log)
+        self.assertFalse((self.work / self.dnm_target).exists(), log)
+        self.assertEqual((self.work / "invocations").read_text(), calls, log)
+
+    def test_cached_dnm_rejects_stale_normalization_after_mq60_refresh(self):
+        self.prepare_cached_trio(normalize=True)
+        # Only refresh the trio. The simulated caller emits C for MQ60 inputs
+        # and T for the original alignment, so stale data are distinguishable.
+        self.config["gatk_hc"]["mq60_only"] = True
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        self.run_local_trio(target=self.gather_target)
+        self.assertEqual(self.cached_alts(self.gather_target), ["C", "G"])
+        self.assertEqual(self.cached_alts(self.normalized_target), ["T", "G"])
+        archived = self.ref.rename(self.work / "ref.fa.archived")
+        self.check_dnm_blocked()
+        archived.rename(self.ref)
+        self.run_local_trio(target=self.dnm_target)
+        self.assertEqual(self.cached_alts(self.dnm_target), ["C", "G"])
+
+    def test_cached_dnm_respects_gather_and_normalization_selection(self):
+        self.prepare_cached_trio(normalize=True)
+        self.ref.unlink()
+        for flag, rule in (
+            ("--omit-from", "gatk_trio_gather"),
+            ("--forcerun", "gatk_trio_gather"),
+            ("--omit-from", "gatk_cgp"),
+            ("--forcerun", "gatk_cgp"),
+            ("--omit-from", "small_variant_scatter_index"),
+        ):
+            with self.subTest(rule=rule, flag=flag):
+                for path in (self.work / "output/slivar").glob("GATK_FAM1.*"):
+                    path.unlink()
+                self.check_dnm_blocked(flag, rule)
+
+    def incomplete_markers(self, outputs):
+        return [self.work / ".snakemake/incomplete" / urlsafe_b64encode(path.encode()).decode()
+                for path in outputs]
+
+    def check_failed_trio_stage(self, stage):
+        self.prepare_cached_trio(normalize=True)
+        target = self.gather_target if stage == "gather" else self.normalized_target
+        fail = self.work / ("fail-" + stage)
+        fail.touch()
+        result = self.invoke_trio(target, "--forcerun", target)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        fail.unlink()
+        outputs = (target, target + ".tbi")
+        markers = self.incomplete_markers(outputs)
+        self.assertTrue(all(marker.exists() for marker in markers))
+        self.assertFalse((self.work / outputs[1]).exists())
+        if stage == "gather":
+            self.assertFalse((self.work / target).exists())
+            self.assertEqual(self.cached_alts(self.normalized_target), ["T", "G"])
+        else:
+            # A valid compressed VCF containing only the first record.
+            self.assertEqual(self.cached_alts(target), ["T"])
+        archived = self.ref.rename(self.work / "ref.fa.archived")
+        self.check_dnm_blocked()
+        self.assertTrue(all(marker.exists() for marker in markers))
+        archived.rename(self.ref)
+        self.run_local_trio(target=self.dnm_target)
+        self.assertTrue(all((self.work / path).exists() for path in outputs))
+        self.assertFalse(any(marker.exists() for marker in markers))
+        self.assertEqual(self.cached_alts(self.dnm_target), ["T", "G"])
+
+    def test_cached_dnm_rejects_interrupted_normalization(self):
+        self.check_failed_trio_stage("normalize")
+
+    def test_cached_dnm_rejects_interrupted_gather(self):
+        self.check_failed_trio_stage("gather")
+
     def test_archived_trio_rejects_changed_mq60_inputs(self):
         self.prepare_cached_trio()
         self.ref.unlink()
@@ -447,8 +561,7 @@ esac""",
         self.run_local_trio("--forcerun", shard, expect_success=False)
         fail.unlink()
         outputs = (shard, shard + ".tbi")
-        markers = [self.work / ".snakemake/incomplete" / urlsafe_b64encode(path.encode()).decode()
-                   for path in outputs]
+        markers = self.incomplete_markers(outputs)
         self.assertTrue(all(marker.exists() for marker in markers))
         self.assertEqual((self.work / shard).exists(), partial)
         self.assertFalse((self.work / (shard + ".tbi")).exists())
