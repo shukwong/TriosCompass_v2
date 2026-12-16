@@ -156,6 +156,11 @@ The DNM candidates are jointly called by both *DeepVariant (DV)* and *GATK Haplo
 #### Updated DNM calling
 We observed GQ scores from DeepVariant vary depending on the read depth and genotype, so we refined DNM calling accordingly.  The GQ scores might be improved in the future release of DeepVariant.
 
+The workflow and calibration accept both `X` and `chrX` for the male child
+genotype and allele balance checks and for the child and father depth
+thresholds. The example below uses `chrX`. See the [shared DNM predicates](workflow/scripts/dnm_filter.py)
+for the exact expressions.
+
 ##### New slivar filtering
 ```bash
 "denovo:( \

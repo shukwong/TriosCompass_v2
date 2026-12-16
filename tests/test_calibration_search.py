@@ -127,6 +127,7 @@ class SearchTests(unittest.TestCase):
         x = review("TP", child_ad="0,14", chrom="chrX")
         x.update(dv_child_GT="1", dv_child_PL="50,50,0", dv_father_AD="9,0")
         v = _features(x)
+        self.assertEqual(_features(dict(x, chrom="X")), v)
         self.assertEqual(v["dv.min_dp"], 18)
         self.assertEqual(v["dv.max_dp"], 32)
         self.assertEqual(v["AB"], float("inf"))

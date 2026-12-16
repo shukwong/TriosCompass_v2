@@ -294,6 +294,42 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         self.assertFalse(any(str(older) in paths for paths in inputs), inputs)
         self.assertTrue(any("output/chromosome_coverage/indexes/mom.idx" in paths for paths in inputs), inputs)
 
+    @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
+    def test_regional_mq60_uses_current_bam_and_cram_indexes_without_coverage_qc(self):
+        self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
+        self.config["ref"]["calling_contigs"] = ["chr2"]
+        self.config["deepvariant"] = {"mq60_only": True}
+        self.ref.write_text(">chr1\nAAAAAAAA\n>chr2\nAAAAAAAA\n")
+        subprocess.run(["samtools", "faidx", self.ref], check=True)
+        self.manifest.write_text(self.manifest.read_text().replace("mom.bam", "mom.cram"))
+        original = ("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:8\n@SQ\tSN:chr2\tLN:8\n"
+                    "old\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\n")
+        added = "".join(f"mq{mq}\t0\tchr2\t1\t{mq}\t4M\t*\t0\t0\tAAAA\tIIII\n"
+                        for mq in (59, 60, 61, 255))
+        for name in ("kid.bam", "mom.cram", "dad.bam"):
+            with self.subTest(name=name):
+                sample = name.split(".")[0]
+                source = self.work / name
+                view = ["samtools", "view", "-T", self.ref, "-o", source, "-"]
+                subprocess.run(view, input=original, text=True, check=True)
+                stale = self.work / (name + (".crai" if name.endswith(".cram") else ".csi"))
+                subprocess.run(["samtools", "index", "-c", source, stale], check=True)
+                os.utime(stale, (100, 100))
+                before = stale.read_bytes()
+                subprocess.run(view, input=original + added, text=True, check=True)
+                if sample == "dad":
+                    # The current BAI must win even with an obsolete CSI alongside it.
+                    subprocess.run(["samtools", "index", source], check=True)
+                target = f"output/mq60/{sample}.bam"
+                result = self.run_target(target, cores=1)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                rebuilt = self.work / f"output/chromosome_coverage/indexes/{sample}.idx"
+                self.assertEqual(rebuilt.exists(), sample != "dad")
+                self.assertEqual(stale.read_bytes(), before)
+                reads = subprocess.check_output(["samtools", "view", self.work / target], text=True)
+                self.assertEqual([line.split("\t")[0] for line in reads.splitlines()], ["mq60"])
+                self.assertTrue((self.work / (target + ".bai")).is_file())
+
     @unittest.skipUnless(shutil.which("samtools") and shutil.which("mosdepth"), "samtools and mosdepth are required")
     def test_stale_index_cannot_hide_parental_mismatch(self):
         self.write_trio()

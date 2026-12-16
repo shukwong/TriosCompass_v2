@@ -112,7 +112,13 @@ class WorkflowConfigurationTests(unittest.TestCase):
                 self.assertIn(source, producer_inputs)
                 if reset_rg:
                     self.assertIn("rule replace_rg:", output)
-                    self.assertIn(source + " chr1", output)
+                    index = "output/chromosome_coverage/indexes/kid.idx"
+                    self.assertIn(index, producer_inputs)
+                    self.assertIn("-M -X --write-index", output)
+                    self.assertIn(f"{source} {index} chr1", output)
+                else:
+                    self.assertNotIn("indexes/kid.idx", producer_inputs)
+                    self.assertNotIn("-M -X --write-index", output)
                 for rule, program, enabled in (("deepvariant_pb", "deepvariant", dv),
                                                ("gatkhc_pb", "haplotypecaller", hc)):
                     caller_inputs = output.split(f"rule {rule}:\n", 1)[1].splitlines()[0]
@@ -196,19 +202,28 @@ class WorkflowConfigurationTests(unittest.TestCase):
                     for paths in inputs:
                         self.assertIn("output/chromosome_coverage/parental_sex.pass", paths, rule)
 
-    def test_scattered_deepvariant_checks_every_read_group_before_assigning_sample(self):
+    def test_cpu_deepvariant_checks_every_read_group_before_assigning_sample(self):
         self.configure_scatter_reference()
         self.config["deepvariant"] = {"backend": "cpu"}
-        _, output = self.dryrun(("output/deepvariant_cpu_chrom/chr1/kid.g.vcf.gz",))
-        output = output.split("rule deepvariant_cpu_chrom:\n", 1)[1]
+        for scatter, target in ((True, "output/deepvariant_cpu_chrom/chr1/kid.g.vcf.gz"),
+                                (False, "output/deepvariant_pb/kid.deepvariant.g.vcf.gz")):
+            with self.subTest(scatter=scatter):
+                self.config["small_variants"]["scatter_by_chromosome"] = scatter
+                _, output = self.dryrun((target,))
+                rule = "deepvariant_cpu_chrom" if scatter else "deepvariant_cpu"
+                command = output.split(f"rule {rule}:\n", 1)[1]
+                self.assertIn("--sample_name kid", command)
+                self.check_deepvariant_guard(command)
+
+    def check_deepvariant_guard(self, output):
         # Execute the actual rendered guard, substituting only the header reader.
         match = re.search(r"(?ms)^[^\n]*samtools view -H .*?(?=^\s*scratch=\$\(dirname)", output)
         self.assertIsNotNone(match, output)
         script = 'samtools() { printf "%s" "$HEADER"; }\n' + match.group()
         first = "@RG\tID:lane1\tSM:kid\n"
-        for tags in ("", "\tSM:", "\tSM:other", "\tSM:kid\tSM:kid", "\tSM:kid"):
+        for tags in (None, "", "\tSM:", "\tSM:other", "\tSM:kid\tSM:kid", "\tSM:kid"):
             with self.subTest(tags=tags):
-                header = first + "@RG\tID:lane2" + tags + "\n"
+                header = "@HD\tVN:1.6\n" if tags is None else first + "@RG\tID:lane2" + tags + "\n"
                 check = subprocess.run(["bash", "-euo", "pipefail", "-c", script],
                                        env=dict(self.env, HEADER=header), cwd=self.work,
                                        capture_output=True, text=True, timeout=10)

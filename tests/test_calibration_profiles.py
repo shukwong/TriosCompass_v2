@@ -132,10 +132,10 @@ class ProfileTests(unittest.TestCase):
     def test_production_replay_boundaries_pl_rescue_male_x_and_callable_bed(self):
         p = self.root
         (p / "family.ped").write_text("F\tC\tD\tM\t1\t2\nF\tD\t0\t0\t1\t1\nF\tM\t0\t0\t2\t1\n")
-        (p / "callable.bed").write_text("chr1\t0\t5\nchrX\t0\t1\n")
-        (p / "review.bed").write_text("chr1\t0\t7\nchrX\t0\t1\n")
+        (p / "callable.bed").write_text("chr1\t0\t5\nchrX\t0\t1\nX\t0\t1\n")
+        (p / "review.bed").write_text("chr1\t0\t7\nchrX\t0\t1\nX\t0\t1\n")
         header = ["##fileformat=VCFv4.2", "##contig=<ID=chr1,length=100>", "##contig=<ID=chrX,length=100>",
-                  '##FILTER=<ID=Low,Description="Diagnostic input filter">']
+                  "##contig=<ID=X,length=100>", '##FILTER=<ID=Low,Description="Diagnostic input filter">']
         for name, size, typ in (("GT", "1", "String"), ("GQ", "1", "Integer"), ("AD", "R", "Integer"), ("PL", "G", "Integer")):
             header.append(f'##FORMAT=<ID={name},Number={size},Type={typ},Description="{name}">')
         header.append("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tD\tM\tC")
@@ -148,7 +148,9 @@ class ProfileTests(unittest.TestCase):
             ("chr1", 4, parent, parent, "0/1:50,50:60:30,0,60"),
             ("chr1", 5, parent, parent, "0/1:10,10:19:19,0,19"),
             ("chr1", 6, parent, parent, kid),
-            ("chrX", 1, "0/0:10,0:40:0,50,60", parent, "1/1:0,10:4:40,40,0")]
+            # Both X naming conventions need the male genotype and half-depth gates.
+            ("chrX", 1, "0/0:10,0:40:0,50,60", parent, "1/1:0,10:4:40,40,0"),
+            ("X", 1, "0/0:10,0:40:0,50,60", parent, "1/1:0,10:4:40,40,0")]
         records = [f"{chrom}\t{pos}\t.\tA\tG\t50\tLow\t.\tGT:AD:GQ:PL\t{d}\t{m}\t{c}"
                    for chrom, pos, d, m, c in variants]
         source = p / "original.vcf.gz"
@@ -158,7 +160,8 @@ class ProfileTests(unittest.TestCase):
         subprocess.run(["bcftools", "index", "-t", str(source)], check=True)
         result = replay_family(BASE, dv_vcf=source, hc_vcf=source, ped=p/"family.ped", interval=p/"callable.bed",
                                workdir=p/"replay", regions=p/"review.bed")
-        self.assertEqual([(k[0], k[1]) for k, _ in _records(result["consensus"])], [("chr1", 1), ("chrX", 1)])
+        self.assertEqual([(k[0], k[1]) for k, _ in _records(result["consensus"])],
+                         [("chr1", 1), ("chrX", 1), ("X", 1)])
         for pos, reason in ((2, "child_allele_balance"), (3, "father_alternate_fraction"),
                             (4, "child_depth"), (5, "child_genotype_quality")):
             self.assertIn(reason, result["dv_reasons"][("chr1", pos, "A", "G")])
@@ -166,8 +169,9 @@ class ProfileTests(unittest.TestCase):
         # Only the child has strand counts and only chr1:1 has recoverable evidence.
         # Its matching SOR equals the configured limit (VCF Float round trip).
         ref = p / "ref.fa"
-        ref.write_text(">chr1\n" + "A" * 100 + "\n>chrX\n" + "A" * 100 + "\n")
-        Path(str(ref) + ".fai").write_text("chr1\t100\t6\t100\t101\nchrX\t100\t113\t100\t101\n")
+        ref.write_text("".join(f">{chrom}\n{'A' * 100}\n" for chrom in ("chr1", "chrX", "X")))
+        Path(str(ref) + ".fai").write_text("chr1\t100\t6\t100\t101\nchrX\t100\t113\t100\t101\n"
+                                           "X\t100\t217\t100\t101\n")
         gvcf = p / "C.g.vcf.gz"
         child_header = header[:-1] + ['##FORMAT=<ID=SB,Number=4,Type=Integer,Description="Strand counts">',
                                      header[-1].replace("D\tM\tC", "C")]
@@ -189,7 +193,7 @@ class ProfileTests(unittest.TestCase):
                               workdir=p/"gated", regions=p/"review.bed", child_gvcf=gvcf, child="C", reference=ref)
         self.assertEqual([(k[0], k[1]) for k, _ in _records(gated["consensus"])], [("chr1", 1)])
         self.assertIn("child_strand_bias", gated["hc_reasons"][("chrX", 1, "A", "G")])
-        self.assertEqual(len(list(_records(gated["dv"]))), 2)
+        self.assertEqual(len(list(_records(gated["dv"]))), 3)
 
         # A review list supplied by another caller can have no sites in either
         # pre-slivar input. The empty consensus still carries the merged samples.

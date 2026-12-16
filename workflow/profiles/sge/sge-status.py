@@ -1,69 +1,97 @@
 #!/usr/bin/env python3
+"""Status hook for the optional asynchronous Grid Engine profile (single jobs)."""
+
+from pathlib import Path
 import re
-import subprocess as sp
-import shlex
+import subprocess
 import sys
 import time
-import logging
 
-logger = logging.getLogger("__name__")
-logger.setLevel(40)
 
-STATUS_ATTEMPTS = 20
+# Snakemake 7 polls jobs serially. Let it schedule the next poll instead of
+# sleeping in this process while the accounting log catches up.
+ACCOUNTING_GRACE_SECONDS = 600
+ACCOUNTING_FIELDS = {"jobnumber", "job_number", "pe_taskid", "failed", "exit_status"}
 
-jobid = int(sys.argv[1])
-job_status = "running"
 
-# WARNING this currently has no support for task array jobs
+def accounting_status(text, jobid):
+    """Check the last matching master record in the append-only qacct log."""
+    for block in reversed(re.split(r"(?m)^[ \t]*={3,}[ \t]*$", text)):
+        if not block.strip():
+            continue
+        fields = {}
+        for line in block.splitlines():
+            parts = line.split(None, 1)
+            if not parts or parts[0] not in ACCOUNTING_FIELDS:
+                continue
+            key = parts[0]
+            if key in fields:
+                # Missing record boundary. Never combine two attempts.
+                return None
+            fields[key] = parts[1].strip() if len(parts) == 2 else ""
 
-for i in range(STATUS_ATTEMPTS):
-    # first try qstat to see if job is running
-    # we can use `qstat -s pr -u "*"` to check for all running and pending jobs
+        number = fields.get("jobnumber", fields.get("job_number"))
+        if number is not None and number != str(jobid):
+            continue
+        if fields.get("pe_taskid", "NONE") not in {"NONE", "undefined"}:
+            continue
+
+        # A scheduler failure may include a diagnostic after the numeric code
+        # and can leave the script's exit status at zero or unset.
+        failed = re.fullmatch(r"([0-9]+)(?:\s*:.*)?", fields.get("failed", ""))
+        exited = re.fullmatch(r"([0-9]+)", fields.get("exit_status", ""))
+        if any(code and int(code[1]) != 0 for code in (failed, exited)):
+            return "failed"
+        if failed and exited:
+            return "success"
+        # The newest attempt may still be flushing. An older success is stale.
+        return None
+    return None
+
+
+def query(*args):
+    return subprocess.check_output(args, timeout=30).decode(errors="replace")
+
+
+def job_status(jobid, marker=None):
+    if marker is None:
+        marker = Path(".snakemake") / f"sge-accounting-{jobid}.pending"
     try:
-        qstat_res = sp.check_output(shlex.split(f"qstat -s pr")).decode().strip()
+        listing = query("qstat", "-s", "prs")
+    except (OSError, subprocess.SubprocessError) as exc:
+        # A failed query is not evidence that the worker has terminated.
+        print(f"Cannot query qstat for job {jobid}: {exc}", file=sys.stderr)
+        return "running"
 
-        # skip the header using [2:]
-        res = {
-            int(x.split()[0]) : x.split()[4] for x in qstat_res.splitlines()[2:]
-        }
+    for row in listing.splitlines():
+        columns = row.split()
+        if columns and columns[0] == str(jobid):
+            marker.unlink(missing_ok=True)
+            return "failed" if len(columns) >= 5 and "E" in columns[4] else "running"
 
-        # job is in an unspecified error state
-        if "E" in res[jobid]:
-            job_status = "failed"
-            break
+    try:
+        status = accounting_status(query("qacct", "-j", str(jobid)), jobid)
+    except (OSError, subprocess.SubprocessError):
+        status = None
+    if status is not None:
+        marker.unlink(missing_ok=True)
+        return status
 
-        job_status = "running"
-        break
+    # One timestamp per delayed job, in Snakemake's existing working directory.
+    # Repeated polls must not restart the grace period.
+    try:
+        marker.touch(exist_ok=False)
+    except FileExistsError:
+        if time.time() - marker.stat().st_mtime >= ACCOUNTING_GRACE_SECONDS:
+            marker.unlink()
+            print(f"No complete qacct record for job {jobid} after "
+                  f"{ACCOUNTING_GRACE_SECONDS}s", file=sys.stderr)
+            return "failed"
+    except OSError as exc:
+        print(f"Cannot track accounting delay for job {jobid}: {exc}", file=sys.stderr)
+        return "failed"
+    return "running"
 
-    except sp.CalledProcessError as e:
-        logger.error("qstat process error")
-        logger.error(e)
-    except KeyError as e:
-        # if the job has finished it won't appear in qstat and we should check qacct
-        # this will also provide the exit status (0 on success, 128 + exit_status on fail)
-        # Try getting job with scontrol instead in case sacct is misconfigured
-        try:
-            qacct_res = sp.check_output(shlex.split(f"qacct -j {jobid}"))
 
-            exit_code = int(re.search("exit_status\s*([0-9]+)", qacct_res.decode()).group(1))
-
-            if exit_code == 0:
-                job_status = "success"
-                break
-
-            if exit_code != 0:
-                job_status = "failed"
-                break
-
-        except sp.CalledProcessError as e:
-            logger.warning("qacct process error")
-            logger.warning(e)
-            if i >= STATUS_ATTEMPTS - 1:
-                job_status = "failed"
-                break
-            else:
-                # qacct can be quite slow to update on large servers
-                time.sleep(30)
-        pass
-
-print(job_status)
+if __name__ == "__main__":
+    print(job_status(int(sys.argv[1])))

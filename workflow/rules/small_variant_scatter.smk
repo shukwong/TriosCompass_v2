@@ -22,31 +22,39 @@ if _scatter_enabled and not any(small_variant_scatter(c) for c in ("gatk_hc", "d
 
 
 if _scatter_enabled:
-    # Only chromosome discovery needs a checkpoint. Making genome_faidx
-    # itself a checkpoint also reopens the DAG on ordinary caller workers.
-    _discover_contigs = (not os.path.isfile(genome_fai)
-                         or os.path.getmtime(genome_fai) < os.path.getmtime(genome))
-    if _discover_contigs:
-        localrules: small_variant_scatter_index
+    # Keep the checkpoint off ordinary caller inputs so their workers stay isolated.
+    localrules: small_variant_scatter_index
 
-        checkpoint small_variant_scatter_index:
-            input: fai=genome_fai
-            output: output_dir + "/small_variant_intervals/reference.fai"
-            container: tc_container("utility")
-            shell: "cp {input.fai:q} {output:q}"
+    checkpoint small_variant_scatter_index:
+        input: fai=genome_fai
+        output: output_dir + "/small_variant_intervals/reference.fai"
+        container: tc_container("utility")
+        shell: "cp {input.fai:q} {output:q}"
 
 
 @lru_cache(maxsize=1)
-def _scatter_names(index):
-    return tuple(chromosome_groups(index, calling_contigs))
+def _scatter_names():
+    # Snakemake 7 resolves force requests before expanding inputs, but adds
+    # incomplete files to forcefiles only after that first expansion. Check
+    # both before parsing a potentially truncated index, even if it is new.
+    dag = workflow.persistence.dag
+    # This rule has no wildcards, so its output is already the concrete .fai.
+    faidx = workflow.get_rule("genome_faidx")
+    if not os.path.isfile(genome_fai):
+        # Snakemake can otherwise skip a missing intermediate when an old
+        # checkpoint copy exists. Require the real index before discovery.
+        dag.forcefiles.add(genome_fai)
+    if (faidx in dag.forcerules or genome_fai in dag.forcefiles
+            or os.stat(genome_fai).st_mtime_ns < os.stat(genome).st_mtime_ns
+            or (not dag.ignore_incomplete and workflow.persistence.incomplete(faidx))):
+        checkpoints.small_variant_scatter_index.get()
+    return tuple(chromosome_groups(genome_fai, calling_contigs))
 
 
 def ordered_shards(pattern):
     def inputs(wildcards):
-        index = (str(checkpoints.small_variant_scatter_index.get().output[0])
-                 if _discover_contigs else genome_fai)
         return [pattern.format(chrom=chrom, **dict(wildcards.items()))
-                for chrom in _scatter_names(index)]
+                for chrom in _scatter_names()]
     return inputs
 
 

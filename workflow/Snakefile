@@ -32,6 +32,7 @@ if config["fastq_input"]["enable"]:
     include: "rules/mapping.smk"
 
 include: "rules/bam_qc.smk"
+include: "rules/alignment_index.smk"
 include: "rules/chromosome_coverage.smk"
 include: "rules/small_variant_mq60.smk"
 include: "rules/small_variant_scatter.smk"

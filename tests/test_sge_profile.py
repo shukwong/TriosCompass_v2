@@ -1,12 +1,13 @@
-"""Exercise the SGE submitter with Snakemake job properties and a mocked qsub."""
+"""Exercise the SGE profile with mocked scheduler commands."""
 
 import importlib.util
 import os
 from pathlib import Path
 import runpy
+import subprocess
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "workflow" / "profiles" / "sge"
@@ -89,6 +90,12 @@ class SgeProfileTests(unittest.TestCase):
                                  ["s_vmem=" + expected])
                 self.assertEqual(argv[argv.index("-pe")+1:][:2], ["def_slot", str(slots)])
 
+    def test_gatk_dnm_resources_use_the_workflow_rule_name(self):
+        argv = self.request("call_dnm_gatk", 1)
+        self.assertIn("s_vmem=20000M", argv)
+        self.assertIn("h_rt=24:00:00", argv)
+        self.assertFalse(any(item.startswith("call_dnm_hc:") for item in self.config["set-resources"]))
+
     def test_queue_selection_and_limits(self):
         self.assertIn("ljob", self.request("gatk_combine_gvcf_chrom", 1))
         self.assertNotIn("ljob", self.request("test", 1, runtime=48*60))
@@ -146,3 +153,70 @@ class SgeProfileTests(unittest.TestCase):
         self.assertIn("-pe def_slot 2", output.call_args.args[0])
         submit.assert_not_called()
         mkdir.assert_not_called()
+
+
+class SgeStatusTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("sge_status", PROFILE / "sge-status.py")
+        self.status = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.status)
+
+    def test_both_exit_fields_must_be_zero(self):
+        for text, expected in (
+            ("failed 0\nexit_status 0", "success"),
+            ("failed 37 : qmaster enforced h_rt\nexit_status 0", "failed"),
+            ("failed 0\nexit_status 137", "failed"),
+            ("failed 11 : before job", "failed"),
+            ("", None),
+            ("failed 0", None),
+            ("exit_status 0", None),
+            ("failed ?\nexit_status 0", None),
+            ("failed 0\nexit_status 0x1", None),
+            ("jobnumber 704\nfailed 0\nexit_status 0", None),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.status.accounting_status(text, 42), expected)
+
+    def test_use_latest_matching_master_record(self):
+        success = "========\njobnumber 42\npe_taskid NONE\nfailed 0\nexit_status 0\n"
+        failure = "========\njobnumber 42\nfailed 37\nexit_status 0\n"
+        other_job = success.replace("jobnumber 42", "jobnumber 142")
+        worker = success.replace("pe_taskid NONE", "pe_taskid 1.host")
+        self.assertEqual(self.status.accounting_status(success + failure + worker + other_job, 42),
+                         "failed")
+        self.assertEqual(self.status.accounting_status(failure + success, 42), "success")
+        self.assertIsNone(self.status.accounting_status(success + "========\njobnumber 42\nfailed 0", 42))
+        self.assertIsNone(self.status.accounting_status("failed 0\n========\nexit_status 0", 42))
+
+    def test_live_queue_wins_over_stale_accounting(self):
+        for state, expected in (("r", "running"), ("qw", "running"), ("s", "running"), ("Eqw", "failed")):
+            listing = f"job-ID prior name user state\n-----\n42 0.5 job user {state}\n".encode()
+            with self.subTest(state=state), patch("subprocess.check_output", return_value=listing) as query:
+                self.assertEqual(self.status.job_status(42, Mock()), expected)
+                query.assert_called_once_with(("qstat", "-s", "prs"), timeout=30)
+
+    def test_delayed_accounting_rechecked_without_blocking_other_jobs(self):
+        marker = Mock()
+        with patch("subprocess.check_output", side_effect=[
+                b"", subprocess.CalledProcessError(1, "qacct"),
+                b"", b"failed 0\nexit_status 0\n"]) as query:
+            self.assertEqual(self.status.job_status(42, marker), "running")
+            marker.touch.assert_called_once_with(exist_ok=False)
+            self.assertEqual(self.status.job_status(42, marker), "success")
+            marker.unlink.assert_called_once()
+            self.assertEqual(query.call_args_list, [
+                call(("qstat", "-s", "prs"), timeout=30),
+                call(("qacct", "-j", "42"), timeout=30),
+            ] * 2)
+
+    def test_incomplete_accounting_has_a_finite_grace_period(self):
+        marker = Mock()
+        marker.touch.side_effect = FileExistsError
+        marker.stat.return_value.st_mtime = 1000
+        with patch("subprocess.check_output", side_effect=[
+                b"", b"failed 0", b"", b"exit_status ???"]), \
+                patch("time.time", side_effect=[1001, 1000 + self.status.ACCOUNTING_GRACE_SECONDS]), \
+                patch("sys.stderr"):
+            self.assertEqual(self.status.job_status(42, marker), "running")
+            self.assertEqual(self.status.job_status(42, marker), "failed")
+            marker.unlink.assert_called_once()

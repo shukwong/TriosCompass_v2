@@ -6,6 +6,7 @@ from itertools import combinations, product
 import math
 
 from calibration_profiles import CALLERS, CALLER_CUTOFFS, _eligible, normalize_fp_targets
+from dnm_filter import X_CONTIGS
 
 
 FIELDS = ("AB", "max_err", *(f"{c}.{f}" for c in CALLERS for f in CALLER_CUTOFFS))
@@ -51,7 +52,8 @@ def _features(row, child_strand_bias=False):
     """Decision boundaries in the same units as the production predicates."""
     if any(str(row.get(k)) != "1" for k in ("callable", "dv_present", "hc_present")):
         return None
-    male_x = row["chrom"] == "chrX" and str(row["child_sex"]) == "1"
+    on_x = row["chrom"] in X_CONTIGS
+    male_x = on_x and str(row["child_sex"]) == "1"
     values = {"AB": math.inf, "max_err": 0}
     for caller in CALLERS:
         depths = []
@@ -63,7 +65,7 @@ def _features(row, child_strand_bias=False):
                 return None  # Both callers need complete genotypes and evaluable allelic depths.
             depth = sum(ad)
             fraction = ad[1] / depth
-            halved_depth = row["chrom"] == "chrX" and (role == "father" or (role == "child" and male_x))
+            halved_depth = (role == "father" and on_x) or (role == "child" and male_x)
             depths.append(depth * (2 if halved_depth else 1))
             if role == "child":
                 if male_x and fraction <= 0.98:

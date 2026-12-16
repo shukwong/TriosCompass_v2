@@ -29,35 +29,6 @@ if _coverage_settings.get("enable", True):
     _coverage_script = workflow.source_path("../scripts/chromosome_coverage.py")
     _coverage_python = tc_container("utility", "docker://python:3.11-slim")
     _coverage_samtools = tc_container("samtools", "docker://euformatics/samtools:1.19.2")
-    if _coverage_method != "whole" or _coverage_reference_bases == "acgt":
-        def _sidecars(bam):
-            extensions = [".crai"] if bam.lower().endswith(".cram") else [".csi", ".bai"]
-            return [base + ext for ext in extensions for base in (bam, os.path.splitext(bam)[0])]
-
-        def _coverage_index(w):
-            bam = get_bam_by_subj(w)
-            if not config["fastq_input"]["enable"] and not config["bam_input"]["reset_RG"]:
-                # An older index can silently omit reads added to a replacement BAM or CRAM.
-                indexes = [p for p in _sidecars(bam) if os.path.isfile(p) and os.path.getsize(p) > 0]
-                if indexes and os.path.isfile(bam):
-                    newest = max(indexes, key=lambda p: os.stat(p).st_mtime_ns)
-                    if os.stat(newest).st_mtime_ns >= os.stat(bam).st_mtime_ns:
-                        return newest
-            return _coverage_dir + "/indexes/" + w.subj + ".idx"
-
-        rule chromosome_coverage_index:
-            input: bam=get_bam_by_subj
-            output: _coverage_dir + "/indexes/{subj}.idx"
-            params: candidates=lambda w: _sidecars(get_bam_by_subj(w))
-            resources: mem_mb=1024, runtime=1440
-            conda: None if workflow.use_singularity else "../envs/samtools.yaml"
-            container: _coverage_samtools
-            shell:
-                # Some aligners produce a sidecar as part of writing the new alignment.
-                # Otherwise create an index in the results, even for read-only source BAMs.
-                "for idx in {params.candidates:q}; do "
-                "  if [[ -s \"$idx\" && ! \"$idx\" -ot {input.bam:q} ]]; then cp -- \"$idx\" {output:q}; exit 0; fi; "
-                "done; samtools index -c {input.bam:q} {output:q}"
 
     if _coverage_method == "mosdepth":
         _coverage_threads = _coverage_settings.get("threads", 4)
@@ -88,7 +59,7 @@ if _coverage_settings.get("enable", True):
         rule chromosome_coverage:
             input:
                 script=_native_helper,
-                bam=get_bam_by_subj, idx=_coverage_index, ref=genome,
+                bam=get_bam_by_subj, idx=alignment_index, ref=genome,
                 header=rules.chromosome_mosdepth_header.output[0],
                 refbed=rules.chromosome_mosdepth_reference.output.bed,
                 refterritory=rules.chromosome_mosdepth_reference.output.territory
@@ -115,7 +86,7 @@ if _coverage_settings.get("enable", True):
         rule chromosome_coverage_mosdepth_metrics:
             input:
                 script=workflow.source_path("../scripts/chromosome_mosdepth.py"), helper=_native_helper,
-                bam=get_bam_by_subj, idx=_coverage_index, ref=genome,
+                bam=get_bam_by_subj, idx=alignment_index, ref=genome,
                 summary=rules.chromosome_coverage.output.summary,
                 dist=rules.chromosome_coverage.output.dist,
                 global_dist=rules.chromosome_coverage.output.global_dist,
@@ -143,7 +114,7 @@ if _coverage_settings.get("enable", True):
             input:
                 measure=workflow.source_path("../scripts/chromosome_bedcov.sh"),
                 reducer=workflow.source_path("../scripts/chromosome_acgt_depth.awk"),
-                bam=get_bam_by_subj, idx=_coverage_index, ref=genome, fai=genome_fai
+                bam=get_bam_by_subj, idx=alignment_index, ref=genome, fai=genome_fai
             output: _coverage_dir + "/samples/" + (_acgt_mode if _collector_args else "bedcov") + "/{subj}.tsv"
             params: mode=_collector_args
             resources: mem_mb=_coverage_mem, runtime=_coverage_time

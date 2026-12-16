@@ -27,8 +27,12 @@ any configured mapping or read-group replacement. This excludes MAPQ 255
 (unavailable) and applies no additional read-flag filters. Both enabled callers
 share one temporary indexed BAM per sample under `<output_dir>/mq60/`.
 Snakemake removes it after the callers finish. With `ref.calling_contigs` set,
-the filter reads only those contigs and requires an indexed source alignment.
-Omit the contig setting for whole-genome calling.
+the filter reads only those contigs. It explicitly uses the same alignment
+index as coverage QC, even when QC is disabled. The workflow reuses the newest
+nonempty BAI, CSI or CRAI that is at least as recent as its alignment. If none
+qualifies, it builds an index under `<output_dir>/chromosome_coverage/indexes/`
+and leaves the source files untouched. Whole-genome MQ60 filtering scans the
+alignment directly and does not need a source index.
 
 ### Run small-variant DNMs on CPUs
 
@@ -61,10 +65,16 @@ With Apptainer/Singularity enabled, DeepVariant uses the pinned
 CPU SIF on offline clusters. On Biowulf the installed image is
 `/usr/local/apps/deepvariant/1.6.1/libexec/deepvariant-cpu.sif`.
 GATK uses the existing `gatk4` environment or configured `containers.gatk4`
-image. For native CPU DeepVariant, provide `run_deepvariant`, `python3` and
-`tabix` on the worker `PATH`, plus `samtools` for chromosome jobs. The pinned
-CPU image includes these tools. The CPU thread settings are `threads.deepvariant_cpu` (shards) and
+image. For native CPU DeepVariant, provide `run_deepvariant`, `python3`,
+`tabix` and `samtools` on the worker `PATH`. The pinned CPU image includes
+these tools. The CPU thread settings are `threads.deepvariant_cpu` (shards) and
 `threads.gatkhc_cpu` (PairHMM threads).
+
+CPU DeepVariant requires at least one read group. Every `@RG` must have
+exactly one `SM` tag matching the pedigree sample ID. The workflow checks
+the header before calling and supplies that ID explicitly, so even an empty
+gVCF keeps the correct sample name for GLnexus. This applies with and without
+chromosome splitting.
 
 For an MQ60 comparison, keep both backends fixed, run once with each
 `mq60_only` switch set to `false` and once with both set to `true`, and give
@@ -156,7 +166,10 @@ path remains available. In a site copy, replace `cluster-sync` with
 `cluster: "/absolute/path/to/sge-submit.py --async"`, `cluster-status: sge-status.py`,
 `cluster-cancel: sge-cancel.py` and `cluster-cancel-nargs: 1`. Set a site-approved
 `max-status-checks-per-second`. Review the PE, memory and GPU mappings in
-`cluster.yaml` before using that copy.
+`cluster.yaml` before using that copy. The asynchronous status hook requires
+both `failed` and `exit_status` to be zero in the latest matching master job
+record. It allows up to ten minutes for missing or incomplete accounting
+records before reporting failure.
 
 ### Parallelize CPU calling by chromosome on SGE
 
@@ -189,7 +202,9 @@ gatk_hc:
 ```
 
 With `calling_contigs: []`, the workflow assigns every sequence in the
-reference index to one BED. It builds a missing index before expanding the jobs. For a human
+reference index to one BED. Chromosome discovery waits for a missing or
+outdated index to be built, including when resuming an incomplete indexing
+job or forcing `genome_faidx` to rerun. For a human
 reference, the numbered chromosomes, X, Y and mitochondrial chromosome get
 one job group each. Each auxiliary sequence shares a group with the preceding
 chromosome in reference order (leading sequences share the first group).
@@ -227,11 +242,6 @@ In an SGE profile's `set-resources` list use `deepvariant_cpu_chrom` and
 joint-calling rules are `glnexus_dv_chrom`, `gatk_combine_gvcf_chrom` and
 `gatk_genotype_gvcf_cpu_chrom`. Both callers share the same indexed MQ60 BAM
 per sample when enabled.
-
-The scattered DeepVariant job uses samtools to check the alignment's read-group
-sample ID against the pedigree. It then passes that ID explicitly so a
-chromosome with no calls keeps the correct sample column. The pinned CPU image
-includes samtools.
 
 Per-sample chromosome gVCFs and indexes remain available under
 `{output_dir}/deepvariant_cpu_chrom/{chromosome}/{sample}.g.vcf.gz` and

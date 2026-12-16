@@ -11,32 +11,11 @@ if caller_backend("deepvariant") == "cpu":
         _dv_cpu_outputs = {"gz": _dv_shard, "tbi": _dv_shard + ".tbi"}
         _dv_benchmark = output_dir + "/benchmark/deepvariant_cpu_chrom/{subj}/{chrom}.tsv"
         _dv_regions = lambda w, input: ["--regions", input.bed]
-        # DeepVariant needs an explicit sample for empty shards. Verify that
-        # assigning the pedigree ID preserves the identity in the alignment.
-        _dv_check_sample = """
-            if ! samtools view -H {input.bam:q} | EXPECTED_SM={wildcards.subj:q} awk -F '\\t' '
-                $1 == "@RG" {{
-                    groups++
-                    samples = 0
-                    for (i = 2; i <= NF; i++) {{
-                        if ($i ~ /^SM:/) {{
-                            samples++
-                            if ($i != "SM:" ENVIRON["EXPECTED_SM"]) bad = 1
-                        }}
-                    }}
-                    if (samples != 1) bad = 1
-                }}
-                END {{ exit (!groups || bad) }}'; then
-                printf 'Alignment read-group sample must match pedigree sample %s\\n' {wildcards.subj:q} >&2
-                exit 1
-            fi
-        """
         _dv_plain_output = ""
     else:
         _dv_cpu_outputs = _dv_outputs
         _dv_benchmark = output_dir + "/benchmark/deepvariant_cpu/{subj}.tsv"
         _dv_regions = ["--regions", " ".join(calling_contigs)] if calling_contigs else []
-        _dv_check_sample = ""
         _dv_plain_output = "gzip -dc {output.gz:q} > {output.gvcf:q}"
 
     rule deepvariant_cpu:
@@ -55,10 +34,27 @@ if caller_backend("deepvariant") == "cpu":
             regions=_dv_regions,
             expected_file=lambda w, input: input.bed if _dv_scatter else input.fai,
             requested=[] if _dv_scatter else calling_contigs,
-            # Empty shards otherwise receive the DeepVariant sample name "default".
-            sample=["--sample_name", "{subj}"] if _dv_scatter else []
+            # Empty gVCFs otherwise share the sample name "default" in GLnexus.
+            sample=["--sample_name", "{subj}"]
         shell:
-            _dv_check_sample + """
+            """
+            # Verify every read group before assigning the pedigree ID.
+            if ! samtools view -H {input.bam:q} | EXPECTED_SM={wildcards.subj:q} awk -F '\\t' '
+                $1 == "@RG" {{
+                    groups++
+                    samples = 0
+                    for (i = 2; i <= NF; i++) {{
+                        if ($i ~ /^SM:/) {{
+                            samples++
+                            if ($i != "SM:" ENVIRON["EXPECTED_SM"]) bad = 1
+                        }}
+                    }}
+                    if (samples != 1) bad = 1
+                }}
+                END {{ exit (!groups || bad) }}'; then
+                printf 'Alignment read-group sample must match pedigree sample %s\\n' {wildcards.subj:q} >&2
+                exit 1
+            fi
             scratch=$(dirname {output.gz:q})
             if [[ -n "${{SLURM_JOB_ID:-}}" && -d "/lscratch/$SLURM_JOB_ID" ]]; then
                 scratch="/lscratch/$SLURM_JOB_ID"

@@ -16,6 +16,7 @@ def small_variant_alignment_inputs(caller):
 rule small_variant_mq60_bam:
     input:
         alignment=get_bam_by_subj,
+        idx=alignment_index if calling_contigs else [],
         coverage_qc=chromosome_coverage_gate,
         ref=genome,
         fai=genome_fai
@@ -25,13 +26,18 @@ rule small_variant_mq60_bam:
     threads: config["threads"].get("small_variant_mq60_bam", 4)
     params:
         # Visit contigs in header order so the BAM can be indexed as it is written.
-        multi_region="-M" if calling_contigs else "",
+        multi_region=["-M", "-X"] if calling_contigs else [],
         contigs=calling_contigs
     conda: "../envs/samtools.yaml"
     container: None if workflow.use_conda else tc_container("samtools", "docker://euformatics/samtools:1.19.2")
     shell:
         """
+        idx={input.idx:q}
+        if [[ -n "$idx" && ( ! -s "$idx" || "$idx" -ot {input.alignment:q} ) ]]; then
+            echo "Regional MQ60 input index is empty or older than the alignment: $idx" >&2
+            exit 1
+        fi
         samtools view --no-PG -@ $(({threads} - 1)) -T {input.ref:q} -b -e 'mapq == 60' \
             {params.multi_region} --write-index -o {output.bam:q}##idx##{output.bai:q} \
-            {input.alignment:q} {params.contigs:q}
+            {input.alignment:q} {input.idx:q} {params.contigs:q}
         """

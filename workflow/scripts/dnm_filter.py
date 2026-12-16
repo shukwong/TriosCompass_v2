@@ -4,6 +4,9 @@ import math
 from decimal import Decimal, ROUND_FLOOR
 
 
+X_CONTIGS = ("chrX", "X")
+
+
 def child_strand_expression(hc_cutoffs):
     """Build the optional bcftools gate evaluated after child-specific annotation."""
     if "child_strand_bias" not in hc_cutoffs:
@@ -35,7 +38,8 @@ def child_strand_expression(hc_cutoffs):
 def dnm_predicates(profile, caller):
     """Return ordered, named predicates shared by production and diagnostic replay."""
     cutoffs = profile[caller]
-    male_x = "(variant.CHROM == 'chrX' && kid.sex == 'male')"
+    on_x = "(" + " || ".join(f"variant.CHROM == '{chrom}'" for chrom in X_CONTIGS) + ")"
+    male_x = f"({on_x} && kid.sex == 'male')"
     min_pl = cutoffs["min_PL"]
     child_gq = cutoffs["min_01_gq"]
     parent_gq = cutoffs["min_00_gq"]
@@ -60,7 +64,7 @@ def dnm_predicates(profile, caller):
         predicates[f"{label}_alternate_fraction"] = (
             f"({sample}.AD[1]/({sample}.AD[0]+{sample}.AD[1]) < {profile['max_err']})"
         )
-    divisors = {"child": f"(1+({male_x} ? 1 : 0))", "father": "(1+(variant.CHROM == 'chrX' ? 1 : 0))", "mother": "1"}
+    divisors = {"child": f"(1+({male_x} ? 1 : 0))", "father": f"(1+({on_x} ? 1 : 0))", "mother": "1"}
     for sample, label in (("kid", "child"), ("mom", "mother"), ("dad", "father")):
         depth = f"({sample}.AD[0]+{sample}.AD[1])"
         predicates[f"{label}_depth"] = (
