@@ -93,7 +93,8 @@ class WorkflowConfigurationTests(unittest.TestCase):
     def test_child_strand_rule_uses_ped_child_and_optional_cutoffs(self):
         self.config["call_dnm"]["hc"] = {"child_strand_bias": {"max_sor": 2.5, "min_alt_per_strand": 1}}
         _, output = self.dryrun(targets=("output/dnm_vcf/FAM1.dnm.vcf.gz",))
-        self.assertIn("rule gatk_dnm_strand_candidates:", output)
+        for rule in ("gatk_dnm_strand_candidates", "call_dnm_gatk"):
+            self.assertRegex(output, rf"rule {rule}:\n\s+input: [^\n]*chromosome_coverage/parental_sex\.pass")
         self.assertIn("--gvcf output/gatkhc_pb/kid.gatk.g.vcf.gz --child kid", output)
         self.assertIn("INFO/CHILD_SOR", output)
         self.assertIn("INFO/CHILD_ALT_STRAND_MIN", output)

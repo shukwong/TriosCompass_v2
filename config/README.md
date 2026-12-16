@@ -208,6 +208,64 @@ external dependencies installed. `container` may name a local image or a runtime
 URI; input/reference parents are bound read-only and the attempt directory is
 bound read-write. Additional installation binds go in `runtime_args`.
 
+### Chromosome coverage and parental sex checks
+
+The two checks run by default for human WGS FASTQ input. ONYX reads the original R1/R2 pairs from the alignment PEP and compares each pedigree member with the expected X/Y pattern. Both parents in every family must pass before `fq2bam` or any variant caller starts. Each gate checks the report against every pedigree member. Updating a PED can rerun ONYX checks and downstream FASTQ alignments. After alignment, the workflow measures chromosome depth on the effective BAM or CRAM and generates the coverage report. Callers also depend on that coverage check. Child discrepancies are reported for review.
+
+```yaml
+fastq_input:
+  onyx:
+    enable: true
+    pairs: 50000
+    database: null
+    manifest: null
+bam_qc:
+  chromosome_coverage:
+    enable: true
+    method: mosdepth
+```
+
+**Raw-read check.** The default budget is 50,000 pairs per sample. Sampling uses bounded prefixes of the supplied lane pairs in deterministic order. ONYX compares distinct X and Y marker hits against its human hg38 k=33 preset. A normalized Y marker score of at least 0.26 yields an XY-like pattern. This workflow requires at least 1,000 sampled pairs and 1,000 distinct X marker hits for an interpretable call. A parental mismatch, a conflicting parental PED sex code or an indeterminate parental ONYX result blocks alignment and calling. The report records the measured inputs, scores and decision for each family member. [ONYX](https://github.com/omics-tools/onyx)
+
+The first ONYX run downloads the published `human_hg38_k33_v1` database and checks its SHA-256. For offline runs or shared installations, set `fastq_input.onyx.database` to the extracted preset directory containing `build_info.json` and `kmc/k33/`. The workflow supplies a pinned Conda environment and BioContainers image. Set `containers.onyx` to use a local image. For BAM input, supply `fastq_input.onyx.manifest` to apply the same raw-read gate. It is a tab-separated table with `SAMPLE_ID`, `R1` and `R2` columns, one row per pair of files, with paths absolute or relative to that table. BAM-only runs without such a table use the post-alignment gate.
+
+**Post-alignment check.** By default the workflow runs mosdepth 0.3.3 on each indexed BAM or CRAM. It supplies a BED of contiguous A/C/G/T reference positions on canonical chromosomes, including lowercase bases. The options `-Q 20 -F 3844` exclude low-mapping-quality, unmapped, secondary, supplementary, duplicate and QC-failed alignments. Mosdepth follows internal CIGAR operations and corrects overlapping mates. Set `containers.mosdepth` to use a local image containing mosdepth 0.3.3 and Python 3. The workflow supplies the mask with `--by` and uses `-n` to omit the genome-wide per-base file. It uses the newest nonempty index alongside the BAM or CRAM if the index is at least as recent as the alignment. Otherwise, it builds an index in the output directory. [Mosdepth usage and counting method](https://github.com/brentp/mosdepth/tree/v0.3.3#usage)
+
+For example, with four allocated CPUs, the native measurement for one BAM is equivalent to the following command. The workflow creates `eligible.bed` from the indexed FASTA and checks its contigs against the alignment header.
+
+```sh
+MOSDEPTH_PRECISION=12 mosdepth -n -Q 20 -F 3844 -t 3 -f reference.fa --by eligible.bed HG002 HG002.bam
+```
+
+The median table has one column per sample. The second table contains mean depth, mode, percent uncovered and percent at ≥20×. The mean is the native sum of depths divided by the A/C/G/T base count. The workflow recovers base counts from the native cumulative distribution, written with `MOSDEPTH_PRECISION=12`. The median averages the two middle ranks. If mosdepth omits enough of a sparse or very deep tail to leave a statistic uncertain, the workflow uses native per-base output for that chromosome. Zero-depth positions contribute to mean, median and both percentages. Equal-frequency modes use the lowest positive depth. A wholly uncovered chromosome has median zero and mode `NA`. A chromosome with no eligible positions has undefined depth statistics.
+
+Native files are under `chromosome_coverage/mosdepth/{subj}/`. The `.mosdepth.summary.txt` file reports length, sum of depths, mean, minimum and maximum. Chromosome rows use the full reference span and `_region` rows use the supplied BED. The `.mosdepth.global.dist.txt` and `.mosdepth.region.dist.txt` files give the fraction of bases reaching each depth for those two territories. The indexed `.regions.bed.gz` contains the mean for each A/C/G/T interval. Mosdepth also supports per-base, threshold-count and quantized BED output when requested separately. [Native output formats](https://github.com/brentp/mosdepth/blob/v0.3.3/README.md)
+
+Explicit `method: bedcov` and `method: whole` retain the earlier samtools collectors for reproducing historical reports. The sampled collector uses 32 evenly spaced 1 kb windows per nuclear chromosome and one centered window for MT. The legacy whole-chromosome A/C/G/T report also accepts the optional `mosdepth_table` comparison TSV with sample, chromosome, eligible base count, mean, median, positive mode, uncovered count and uncovered percentage.
+
+The autosomal baseline is the median of the mean depths on chromosomes 1–22. X/A and Y/A use the same measurement territory as that baseline. The mean and breadth used for these checks also respect the reference-base setting. A coverage call requires all 24 nuclear contigs, median autosomal depth ≥5×, median autosomal breadth ≥50% and X breadth ≥25%. A missing nuclear chromosome is reported as `NA`. A measured chromosome with no aligned bases has zero depth.
+
+| Coverage pattern | X/A | Y/A | Additional condition |
+| --- | --- | --- | --- |
+| XX-like | 0.75–1.25 | ≤0.05 | — |
+| XY-like | 0.30–0.70 | 0.08–0.80 | Y breadth ≥5% |
+
+Both checks use PED column 5, or the parent ID in the child’s PED record when a parent's sex code is unknown. A confident parental coverage mismatch or a contradiction between parental role and recorded sex blocks calling. An indeterminate coverage pattern is flagged for review. Coverage patterns depend on the measured reference territory and sequencing design.
+
+| File under the output directory | Contents |
+| --- | --- |
+| `onyx/sex_checks.tsv` | FASTQ sample size, distinct X and Y markers, ONYX scores, expected and observed patterns, and status for each pedigree member. |
+| `chromosome_coverage/samples/mosdepth/{subj}.tsv` | Chromosome statistics derived from native mosdepth output for one sample. |
+| `chromosome_coverage/samples/bedcov/{subj}.tsv` | One row per sampled interval with zero-based, half-open coordinates, contig length, summed depth, covered bases, per-window median and mode, and a histogram of depth and base counts. |
+| `chromosome_coverage/samples/{whole_acgt,bedcov_windows_acgt}/{subj}.tsv` | Counts of eligible reference bases at each depth, per whole chromosome or per sampled interval. |
+| `chromosome_coverage/chromosomes.tsv` | Chromosome length and measurement span, eligible bases for A/C/G/T runs, covered and uncovered counts and percentages, mean depth, median, mode, autosomal baseline and relative depth. The native mosdepth report also includes `pct_ge20x`. |
+| `chromosome_coverage/sex_checks.tsv` | Post-alignment parental and child checks, including X/A, Y/A, status and reason. |
+| `chromosome_coverage/coverage.html` | Offline pedigree report and coverage table. Chromosomes run down the rows and samples across the columns. The default report has a median-depth table, a second table for the other mosdepth metrics, and a pedigree check. |
+
+The minimum-depth control hides depth values strictly below the cutoff, keeps percentages visible, and preserves every row and column. Zero is a measured depth. `NA` indicates an absent contig, no eligible denominator, or an unavailable statistic. Older files with only window totals support a mean-depth table. Prior files with per-window median and mode also supply exact chromosome values for single-window contigs. Rerun sampled coverage to populate the full median and mode table from older data.
+
+Target `onyx_sex_report` to inspect raw-read results, or `onyx_parental_sex_gate` to enforce them. Target `chromosome_coverage_qc` for the post-alignment report, or `parental_sex_gate` to enforce all enabled parental checks. These targets do not start variant callers. Each stage has its own `enable` switch. De novo callers require the enabled checks to pass even when they reuse an existing joint VCF. After correcting sample assignments or pedigree metadata, rerun the original target.
+
 ### Telomerecat and filtered BAM exports
 
 ```yaml
@@ -304,7 +362,7 @@ SciPy 1.11.4 and `libdeflate<1.25`. FastQC defaults to the reference's
 are staged beside their configured destination and published only after the
 commands succeed. GATK normalization also works with hard filtering disabled.
 
-`containers` supports `samtools`, `picard`, `telomerecat`, `hipstr`, `manta`,
+`containers` supports `samtools`, `mosdepth`, `picard`, `telomerecat`, `hipstr`, `manta`,
 `manta_joint` and `multiqc`; replace defaults with locally tested immutable
 images/digests as appropriate. The original HipSTR image still uses `latest`
 because the supplied sandbox did not identify an equivalent public release.
@@ -385,7 +443,7 @@ rufus:
 ```
 
 Configure only the optional branches you enable, plus the common calling tools.
-Existing container tools also accept local images through `samtools`, `picard`,
+Existing container tools also accept local images through `samtools`, `mosdepth`, `picard`,
 `telomerecat`, `hipstr`, `manta`, `manta_joint`, `smoove`, `svimmer`, `monstr`,
 `jigv`, and `multiqc`. FASTQ processing additionally requires `fastp` and, when
 enabled, `fastqc`. BWA is required for FASTQ alignment or RUFUS reference indexing.

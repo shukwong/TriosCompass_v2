@@ -2,6 +2,7 @@ import uuid
 
 rule deepvariant_pb:
     input:
+        coverage_qc=chromosome_coverage_gate,
         bam=get_bam_by_subj,
         ref=genome
     output:
@@ -29,6 +30,7 @@ rule deepvariant_pb:
 
 rule glnexus_dv: 
     input:
+        coverage_qc=chromosome_coverage_gate,
         gvcf=lambda w: expand(output_dir +"/deepvariant_pb/{id}.deepvariant.g.vcf.gz", id=[person.id for person in families[w.fam]]),
         tbi=lambda w: expand(output_dir +"/deepvariant_pb/{id}.deepvariant.g.vcf.gz.tbi", id=[person.id for person in families[w.fam]]),
         ref=genome

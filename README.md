@@ -47,6 +47,7 @@ Zhu W, Yeager M, Dawson ET, Jain K, Hicks B, Dean M, Chanock SJ, Wong WSW (2026)
       - [config/config.yaml](#configconfigyaml)
     - [V. Run TriosCompass](#v-run-trioscompass)
     - [IV. Outputs](#iv-outputs)
+      - [Chromosome coverage and parental sex checks](#chromosome-coverage-and-parental-sex-checks)
       - [MultiQC report](#multiqc-report)
       - [DNM predictions, parental origins and visualizations](#dnm-predictions-parental-origins-and-visualizations)
         - [DNM predictions](#dnm-predictions)
@@ -784,11 +785,23 @@ dnSTR_summary           GATK_DV            manta                  smoove
 ```
 
 
-There are 4 major outputs from TriosCompass:
+TriosCompass produces these outputs.
+
++ Chromosome coverage and parental sex checks
 + MultiQC reports
 + DNM predictions, parental origins and visualizations
 + dnSTR predictions and visulizations
 + dnSV predictions
+
+#### Chromosome coverage and parental sex checks
+
+For human WGS FASTQs, ONYX checks X/Y markers in 50,000 raw read pairs per sample. A mismatch or indeterminate result in either parent stops the workflow before alignment and variant calling. With existing BAMs, supply the optional raw-read manifest to run ONYX on their source FASTQs.
+
+After alignment, mosdepth measures depth across every A/C/G/T position on chromosomes 1–22, X, Y and MT. The HTML report opens with a median-depth table. A second table shows mean, mode, percent uncovered and percent at ≥20×. Only the mode excludes positions at 0×. The same measurements supply the parental X/Y coverage check before variant calling.
+
+Run the Snakemake target `chromosome_coverage_qc` for the reports or `parental_sex_gate` to enforce the checks. Each sample also gets native mosdepth summaries, cumulative depth distributions and indexed interval means. [Configuration, outputs and QC targets](config/README.md#chromosome-coverage-and-parental-sex-checks)
+
+The GIAB 80× example uses the original HG002, HG003 and HG004 alignments with minimum mapping quality 20 and normal mate-overlap correction. [Chromosome coverage report](data/giab80x_chromosome_qc/coverage.html) · [Chromosome depths (TSV)](data/giab80x_chromosome_qc/chromosomes.tsv) · [Post-alignment sex checks (TSV)](data/giab80x_chromosome_qc/sex_checks.tsv)
 
 #### MultiQC report
 The MultiQC report is a colletion of QC metrics of NGS data.
