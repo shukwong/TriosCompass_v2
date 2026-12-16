@@ -14,12 +14,19 @@ if caller_backend("deepvariant") == "cpu":
         # DeepVariant needs an explicit sample for empty shards. Verify that
         # assigning the pedigree ID preserves the identity in the alignment.
         _dv_check_sample = """
-            sample=$(samtools view -H {input.bam:q} | awk -F '\\t' '
+            if ! samtools view -H {input.bam:q} | EXPECTED_SM={wildcards.subj:q} awk -F '\\t' '
                 $1 == "@RG" {{
-                    for (i = 2; i <= NF; i++)
-                        if ($i ~ /^SM:/) print substr($i, 4)
-                }}' | sort -u)
-            if [[ "$sample" != {wildcards.subj:q} ]]; then
+                    groups++
+                    samples = 0
+                    for (i = 2; i <= NF; i++) {{
+                        if ($i ~ /^SM:/) {{
+                            samples++
+                            if ($i != "SM:" ENVIRON["EXPECTED_SM"]) bad = 1
+                        }}
+                    }}
+                    if (samples != 1) bad = 1
+                }}
+                END {{ exit (!groups || bad) }}'; then
                 printf 'Alignment read-group sample must match pedigree sample %s\\n' {wildcards.subj:q} >&2
                 exit 1
             fi

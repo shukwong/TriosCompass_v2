@@ -169,6 +169,27 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.ref.with_suffix(".dict").write_text("@HD\tVN:1.6\n" + "".join(
             f"@SQ\tSN:{chrom}\tLN:1000\n" for chrom in chromosomes))
 
+    def test_scattered_deepvariant_checks_every_read_group_before_assigning_sample(self):
+        self.configure_scatter_reference()
+        self.config["deepvariant"] = {"backend": "cpu"}
+        _, output = self.dryrun(("output/deepvariant_cpu_chrom/chr1/kid.g.vcf.gz",))
+        # Execute the actual rendered guard, substituting only the header reader.
+        match = re.search(r"(?ms)^[^\n]*samtools view -H .*?(?=^\s*scratch=\$\(dirname)", output)
+        self.assertIsNotNone(match, output)
+        script = 'samtools() { printf "%s" "$HEADER"; }\n' + match.group()
+        first = "@RG\tID:lane1\tSM:kid\n"
+        for tags in ("", "\tSM:", "\tSM:other", "\tSM:kid\tSM:kid", "\tSM:kid"):
+            with self.subTest(tags=tags):
+                header = first + "@RG\tID:lane2" + tags + "\n"
+                check = subprocess.run(["bash", "-euo", "pipefail", "-c", script],
+                                       env=dict(self.env, HEADER=header), cwd=self.work,
+                                       capture_output=True, text=True, timeout=10)
+                if tags == "\tSM:kid":
+                    self.assertEqual(check.returncode, 0, check.stderr)
+                else:
+                    self.assertNotEqual(check.returncode, 0)
+                    self.assertIn("must match pedigree sample kid", check.stderr)
+
     def test_cpu_chromosome_jobs_gather_selected_contigs_in_reference_order(self):
         self.configure_scatter_reference()
         self.config["ref"]["calling_contigs"] = ["chr1", "chr2"]
