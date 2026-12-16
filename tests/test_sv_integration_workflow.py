@@ -3,6 +3,8 @@ import csv
 import os
 from pathlib import Path
 import shlex
+import subprocess
+import sys
 import unittest
 
 import test_workflow_configuration as fixtures
@@ -178,6 +180,79 @@ class SVIntegrationWorkflowTests(unittest.TestCase):
         self.assertIn("--bam " + alias, log)
         self.assertIn("--genotype " + alias, log)
         self.assertEqual(values(command(log, "sv_genotype"), "--indexes", 3)[0], str(alternate))
+
+    def test_repointed_bam_uses_target_index_for_coverage_and_callers(self):
+        f = self.f
+        bam = f.work / "dad.bam"
+        archive = f.work / "archive.bam"
+        bam.rename(archive)
+        current = f.work / "archive.bam.bai"
+        current.write_bytes(b"current")
+        stale = f.work / "dad.bam.bai"
+        # The old sidecar postdates the archive but predates the new link.
+        for path, timestamp in ((archive, 100), (current, 110), (stale, 125)):
+            os.utime(path, (timestamp, timestamp))
+        bam.symlink_to(archive)
+        _, log = self.dryrun()
+        self.assertIn(f"measure {bam} {current} ", log)
+        self.assertIn(f"with-index {bam} {current} ", log)
+        self.assertIn(f"ln -s -- {current} ", log)
+        for helper in ("sv_genotype", "run_rufus"):
+            self.assertEqual(values(command(log, helper), "--indexes", 3)[0], str(current))
+        self.assertNotIn(str(stale), log)
+        self.assertNotIn("rule chromosome_coverage_index:", log)
+
+    def test_qc_only_samples_ignore_stale_aliases_even_when_rebuilding(self):
+        f = self.f
+        with f.manifest.open("a", newline="") as table:
+            writer = csv.writer(table)
+            for name in ("indexed", "unindexed"):
+                bam = f.work / (name + ".bam")
+                writer.writerow([name, name, str(bam)])
+                archive = f.work / (name + ".archive.bam")
+                archive.write_bytes(b"fixture")
+                os.utime(archive, (100, 100))
+                stale = f.work / (name + ".bam.bai")
+                stale.write_bytes(b"old")
+                os.utime(stale, (125, 125))
+                bam.symlink_to(archive)
+        current = f.work / "indexed.archive.bam.bai"
+        current.write_bytes(b"index")
+        os.utime(current, (110, 110))
+        _, log = self.dryrun()
+        self.assertIn(f"measure {f.work}/indexed.bam {current} ", log)
+        self.assertIn(f"samtools index -c {f.work}/unindexed.bam output/chromosome_coverage/indexes/unindexed.idx", log)
+        for name in ("indexed", "unindexed"):
+            self.assertNotIn(f"{f.work}/{name}.bam.bai", log)
+
+    def test_coverage_reruns_when_bam_and_index_links_move_to_older_files(self):
+        f = self.f
+        f.config["bam_qc"]["chromosome_coverage"] = {"method": "bedcov"}
+        config = f.work / "config.yaml"
+        config.write_text(f.yaml.safe_dump(f.config))
+        target = "output/chromosome_coverage/samples/bedcov/dad.tsv"
+        (f.work / target).parent.mkdir(parents=True)
+        (f.work / target).touch()
+        cmd = [sys.executable, "-m", "snakemake", "--snakefile", str(fixtures.REPO / "workflow/Snakefile"),
+               "--configfile", str(config), "--cores", "1", "--nolock", target]
+
+        def repoint(archive, timestamp):
+            for suffix in (".bam", ".bam.bai"):
+                path = f.work / (archive + suffix)
+                path.write_bytes(b"fixture")
+                os.utime(path, (timestamp, timestamp))
+                link = f.work / ("dad" + suffix)
+                link.unlink()
+                link.symlink_to(path)
+
+        # The input names stay the same. Only the two resolved paths change.
+        repoint("archive1", 200)
+        subprocess.run([*cmd, "--force", "--touch"], cwd=f.work, env=f.env,
+                       text=True, capture_output=True, check=True, timeout=60)
+        repoint("archive2", 100)
+        changes = subprocess.run([*cmd, "--list-params-changes"], cwd=f.work, env=f.env,
+                                 text=True, capture_output=True, check=True, timeout=60)
+        self.assertIn(target, changes.stdout.splitlines())
 
     def test_duplicate_bam_sample_ids_fail_early(self):
         f = self.f

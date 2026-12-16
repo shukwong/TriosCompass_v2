@@ -54,7 +54,7 @@ sv_integration:
 ```
 
 1. **Choose the PEP and CSV for your input type.** Copy the matching templates below. Set `pepfile` in the dataset YAML and `sample_table` in the PEP. Keep the PEP's sample-name derivation. The PEP may keep its current name, including `fastq_pep.yaml`.
-2. **Fill in the sample CSV.** Use the same `SAMPLE_ID` values in the pedigree and alignments. A prealigned BAM needs a current BAI or CSI. For FASTQs, use a unique sample, flowcell and lane combination for every read pair.
+2. **Fill in the sample CSV.** Use the same `SAMPLE_ID` values in the pedigree and alignments. A prealigned BAM needs a current BAI or CSI. Integrated coverage QC and the SV callers use the same source index. If a BAM symlink changes, an older index beside the link is accepted only if it points to the target’s own index. For FASTQs, use a unique sample, flowcell and lane combination for every read pair.
 3. **Set up the pedigree.** Copy [FAMILY.ped](config/example_ped/FAMILY.ped) into `ped_dir`. Name it after the family ID, for example `FAM01.ped` for `FAM01`. Each file contains exactly one trio. A second child gets a separate trio analysis with a distinct family ID.
 
 | Input | `fastq_input.enable` | PEP and sample CSV templates |
@@ -101,6 +101,11 @@ A **DE_NOVO_CANDIDATE** has a heterozygous child and two reference parents. The 
 | INS, INV | BREAKPOINT1 and BREAKPOINT2 |
 
 `REVIEW` includes discordance, failing filters, missing calls, unresolved representations and ambiguous identities. `REFERENCE`, `PARENT_ONLY` and `FAMILY_SHARED` describe concordant, passing evidence. `NOT_TESTED` marks ready sites outside a requested subset. The aggregate pattern alone is insufficient to declare a de novo event. Examine candidates in a read viewer and validate independently. These are conservative research filters with unmeasured sensitivity and specificity.
+
+When checking a `REVIEW` row, look at `review_reasons` before interpreting the genotypes.
+
+- `INVALID_SITE` can appear even when all required models passed. An additional malformed record may describe this allele. For example, if a record lacks `SVLEN` and its endpoint matches only the 135 bp chr22 deletion, only that deletion is flagged. If its endpoint and length point to two different deletions, both go to review.
+- `ALLELE_MISMATCH` includes a conflicting mate chromosome (`CHR2`) or inversion orientation. For inversions, `STRANDS=++:5,--:0` supports only the `++` junction. Malformed or entirely zero counts go to review.
 
 ## How the workflow preserves competing alleles
 

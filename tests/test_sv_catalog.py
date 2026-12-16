@@ -267,6 +267,25 @@ class CatalogTests(unittest.TestCase):
             site = sv.normalize(self.ref, "chr22", 100, "A", "<DEL>", {"END": "200"})
         self.assertEqual((site.pos, site.ref), (100, "A"))
 
+    def test_inversion_identity_uses_supported_junctions_only(self):
+        def inversion(strands, **flags):
+            return sv.normalize(self.ref, "chr22", 441, "C", "<INV>",
+                                {"END": "576", "STRANDS": strands, **flags})
+
+        plus = inversion("++:5,--:0")
+        minus = inversion("++:0,--:4")
+        both = inversion("++:5,--:4")
+        self.assertEqual((plus.orientation, minus.orientation, both.orientation), ("++", "--", None))
+        self.assertEqual(len({plus.uid, minus.uid, both.uid}), 3)
+        self.assertEqual(plus.uid, inversion("++:5", INV3=True).uid)
+        self.assertEqual(minus.uid, inversion("--").uid)
+        self.assertEqual(plus.uid, inversion("--:0,++:5", INV3=True).uid)
+        with self.assertRaisesRegex(ValueError, "conflicting_orientation"):
+            inversion("++:5,--:0", INV5=True)
+        for invalid in ("++:0", "++:0,--:0", "++:garbage", "--:-1", "++:", "++:1,++:0", "+-:4"):
+            with self.subTest(strands=invalid), self.assertRaises(ValueError):
+                inversion(invalid)
+
     def test_smoove_orientation_survives_coordinate_only_clustering(self):
         def inversion(tags):
             site = sv.normalize(self.ref, "chr22", 441, "C", "<INV>", {"END": "576", **tags})

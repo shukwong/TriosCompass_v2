@@ -13,6 +13,8 @@ from pathlib import Path
 import re
 import sys
 
+from sv_identity import inversion_strands
+
 ROLES = ("father", "mother", "child")
 MODELS = ("AGGREGATED", "BREAKPOINT", "BREAKPOINT1", "BREAKPOINT2", "COVERAGE")
 REQUIRED = {
@@ -25,7 +27,7 @@ FIELDS = ("GT", "GQ", "FT", "AD")
 CATALOG = ("allele_id", "cluster_id", "chrom", "pos", "end", "svtype", "svlen",
            "ref", "alt", "callers", "sources", "status", "reason")
 OPTIONAL_CATALOG = ("junction_sequence", "orientation")
-IDENTITY_INFO = {"SVTYPE", "END", "SVLEN", "OLD_VARIANT_ID", "SVMODEL", "SVSIZE",
+IDENTITY_INFO = {"SVTYPE", "CHR2", "END", "SVLEN", "OLD_VARIANT_ID", "SVMODEL", "SVSIZE",
                  "SVINSSEQ", "INSSEQ", "SEQ", "SVINSLEN", "LEFT_SVINSSEQ", "RIGHT_SVINSSEQ",
                  "INV3", "INV5", "STRANDS"}
 VCF_COLUMNS = "#CHROM POS ID REF ALT QUAL FILTER INFO FORMAT".split()
@@ -36,7 +38,8 @@ def site_key(chrom, pos, svtype, end, svlen):
     pos, length = int(pos), abs(int(svlen))
     svtype = svtype.split(":")[0]
     end = int(end)
-    valid_end = end in (pos, pos + 1) if svtype == "INS" else end > pos
+    # Catalog DEL, DUP and INV lengths are the span between their breakpoints.
+    valid_end = end in (pos, pos + 1) if svtype == "INS" else end == pos + length
     if pos < 1 or not length or not valid_end:
         raise ValueError("Invalid site coordinates")
     return chrom, pos, svtype, None if svtype == "INS" else end, length
@@ -71,6 +74,8 @@ def catalog(path):
 
 def consistent_allele(row, ref, alt, info):
     """An ID or unique coordinate match cannot override contradictory allele evidence."""
+    if info.get("CHR2", row["chrom"]) != row["chrom"]:
+        return False
     kind = row["svtype"].split(":")[0]
     length = str(abs(int(row["svlen"])))
     expected_ref, expected_alt = row["ref"].upper(), row["alt"].upper()
@@ -107,11 +112,48 @@ def consistent_allele(row, ref, alt, info):
         if flag in info and (info[flag] or kind != "INV" or direction != strand):
             return False
     if kind == "INV" and "STRANDS" in info:
-        strands = {part.split(":")[0] for part in info["STRANDS"].split(",")}
+        try:
+            strands = inversion_strands(info["STRANDS"])
+        except ValueError:
+            return False
         # Smoove may describe both junctions of an inversion in a single record.
         if strands != ({"++", "--"} if direction == "." else {direction}):
             return False
     return True
+
+
+def identity_hints(ref, alt, info):
+    """Collect independent type and size claims before trusting a site key."""
+    kinds = {info.get("SVTYPE", "").split(":")[0]}
+    sizes = [info.get("SVLEN", ""), info.get("SVSIZE", "")]
+    if alt.startswith("<") and alt.endswith(">"):
+        kind, *annotations = alt[1:-1].split(":")
+        kinds.add(kind)
+        sizes.extend(tag[7:] for tag in annotations if tag.startswith("SVSIZE="))
+    elif re.fullmatch("[ACGTN]+", alt, re.I) and re.fullmatch("[ACGTN]+", ref, re.I):
+        if len(alt) != len(ref) and (alt.upper().startswith(ref.upper()) or ref.upper().startswith(alt.upper())):
+            kinds.add("INS" if len(alt) > len(ref) else "DEL")
+            sizes.append(str(len(alt) - len(ref)))
+    kinds.intersection_update(REQUIRED)
+    # SVINSLEN on a deletion describes its junction, not the deleted span.
+    if "INS" in kinds:
+        sizes.append(info.get("SVINSLEN", ""))
+        sizes.extend(str(len(info[tag])) for tag in ("SEQ", "INSSEQ", "SVINSSEQ")
+                     if re.fullmatch("[ACGTN]+", info.get(tag, ""), re.I))
+    lengths = {abs(int(n)) for n in sizes if re.fullmatch(r"[+-]?[0-9]+", n)}
+    lengths.discard(0)
+    return kinds, lengths
+
+
+def plausible_site(coords, info, kinds, lengths):
+    """Either the endpoint or a length may be intact in a malformed record."""
+    _, pos, kind, end, length = coords
+    if kinds and kind not in kinds:
+        return False
+    raw_end = info.get("END", ".")
+    if end is not None and raw_end.isdecimal() and int(raw_end) > pos:
+        return end == int(raw_end) or length in lengths
+    return not lengths or length in lengths
 
 
 def calls(path, samples, matches):
@@ -147,27 +189,36 @@ def calls(path, samples, matches):
                 if name in IDENTITY_INFO and name in info:
                     duplicate = True
                 info[name] = value
-            if duplicate:
-                # Neither conflicting value is authoritative. Include any named
-                # alleles and all potential matches at this position.
-                if by_position is None:
-                    by_position = defaultdict(set)
-                    for coords, ids in matches.items():
-                        by_position[coords[:2]].update(ids)
-                originals.update(by_position.get((fields[0], int(fields[1])), ()))
-                for key in originals:
-                    problems[key].add("DUPLICATE_INFO")
-                continue
             original = info.get("OLD_VARIANT_ID", ".")
-            try:
-                if info["SVTYPE"].split(":")[0] not in REQUIRED:
-                    raise ValueError("Unsupported model site")
-                coords = site_key(fields[0], fields[1], info["SVTYPE"],
-                                  info.get("END", "."), info["SVLEN"])
-            except (ValueError, KeyError):
-                # Do not discard malformed or discordant parental evidence.
-                if original in known:
-                    problems[original].add("INVALID_SITE")
+            kind = info.get("SVTYPE", "").split(":")[0]
+            kinds, lengths = identity_hints(fields[3], fields[4], info)
+            conflict = len(kinds) > 1 or len(lengths) > 1
+            coords = None
+            if not duplicate and not conflict and kind in REQUIRED:
+                try:
+                    coords = site_key(fields[0], fields[1], info["SVTYPE"],
+                                      info.get("END", "."), info.get("SVLEN", "."))
+                except ValueError:
+                    pass
+            if coords is None:
+                # An unnamed, malformed parental call still blocks promotion.
+                # With duplicate identity fields neither value is authoritative.
+                if by_position is None:
+                    by_position = defaultdict(list)
+                    for site in matches:
+                        by_position[site[:2]].append(site)
+                try:
+                    pos = int(fields[1])
+                except ValueError:
+                    pos = 0
+                if pos < 1 and not originals:
+                    raise ValueError(f"Unidentifiable GraphTyper2 site at {path}:{line_num}")
+                for site in by_position.get((fields[0], pos), ()):
+                    if duplicate or plausible_site(site, info, kinds, lengths):
+                        originals.update(matches[site])
+                reason = "ALLELE_MISMATCH" if conflict else "INVALID_SITE"
+                for key in originals:
+                    problems[key].add("DUPLICATE_INFO" if duplicate else reason)
                 continue
             ids = matches.get(coords, ())
             # GraphTyper 2.7.7 usually preserves our ID here. Require the

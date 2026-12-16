@@ -79,7 +79,7 @@ def _rufus_protect_inputs():
         check(source)
     if _sv_integration_enabled:
         check(EXCLUDE_BED)
-        for helper in ("sv_catalog.py", "sv_genotype.py", "sv_evidence.py"):
+        for helper in ("sv_catalog.py", "sv_genotype.py", "sv_evidence.py", "sv_identity.py"):
             check(workflow.source_path("../scripts/" + helper))
     for suffix in (".amb", ".ann", ".bwt", ".pac", ".sa"):
         check(genome + suffix)

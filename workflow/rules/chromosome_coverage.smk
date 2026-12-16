@@ -29,6 +29,18 @@ if _coverage_settings.get("enable", True):
     _coverage_script = workflow.source_path("../scripts/chromosome_coverage.py")
     _coverage_python = tc_container("utility", "docker://python:3.11-slim")
     _coverage_samtools = tc_container("samtools", "docker://euformatics/samtools:1.19.2")
+    # Both input links can move to older files without changing their names.
+    # Record the resolved pair for reruns, or just the BAM for unindexed jobs.
+    _coverage_alignment_params = {}
+    _coverage_external_sv = (_sv_integration_enabled and not config["fastq_input"]["enable"]
+                             and not config["bam_input"]["reset_RG"])
+    if _coverage_external_sv:
+        def _coverage_sources(w, input):
+            paths = (input.bam, input.idx) if hasattr(input, "idx") else (input.bam,)
+            return tuple(os.path.realpath(path) for path in paths)
+
+        _coverage_alignment_params["resolved"] = _coverage_sources
+
     if _coverage_method != "whole" or _coverage_reference_bases == "acgt":
         def _sidecars(bam):
             extensions = [".crai"] if bam.lower().endswith(".cram") else [".csi", ".bai"]
@@ -36,10 +48,17 @@ if _coverage_settings.get("enable", True):
 
         def _coverage_index(w):
             bam = get_bam_by_subj(w)
-            if _sv_integration_enabled and (config["fastq_input"]["enable"] or config["bam_input"]["reset_RG"]):
-                # Share the integrated callers' index and wait for its publication.
-                return bam + ".bai"
-            if not config["fastq_input"]["enable"] and not config["bam_input"]["reset_RG"]:
+            if _sv_integration_enabled:
+                if not _coverage_external_sv:
+                    return bam + ".bai"
+                # Use the original index even when discovery stages a symlink pair.
+                if w.subj in _sv_discovery_pairs:
+                    return _sv_discovery_links.get(w.subj, _sv_discovery_pairs[w.subj])[1]
+                # QC also covers manifest samples with no pedigree.
+                current = _sv_current_index(bam) if os.path.isfile(bam) else None
+                if current:
+                    return current
+            elif not config["fastq_input"]["enable"] and not config["bam_input"]["reset_RG"]:
                 # An older index can silently omit reads added to a replacement BAM or CRAM.
                 indexes = [p for p in _sidecars(bam) if os.path.isfile(p) and os.path.getsize(p) > 0]
                 if indexes and os.path.isfile(bam):
@@ -51,7 +70,10 @@ if _coverage_settings.get("enable", True):
         rule chromosome_coverage_index:
             input: bam=get_bam_by_subj
             output: _coverage_dir + "/indexes/{subj}.idx"
-            params: candidates=lambda w: _sidecars(get_bam_by_subj(w))
+            params:
+                # Do not copy sidecars rejected by the integrated selector.
+                candidates=[] if _coverage_external_sv else lambda w: _sidecars(get_bam_by_subj(w)),
+                **_coverage_alignment_params
             resources: mem_mb=1024, runtime=1440
             conda: None if workflow.use_singularity else "../envs/samtools.yaml"
             container: _coverage_samtools
@@ -83,6 +105,7 @@ if _coverage_settings.get("enable", True):
         rule chromosome_mosdepth_header:
             input: bam=get_bam_by_subj, ref=genome
             output: temp(_native_dir + "/header.sam")
+            params: **_coverage_alignment_params
             resources: mem_mb=256, runtime=10
             conda: None if workflow.use_singularity else "../envs/samtools.yaml"
             container: _coverage_samtools
@@ -104,7 +127,8 @@ if _coverage_settings.get("enable", True):
                 bed=_native_dir + "/eligible.bed", territory=_native_dir + "/territory.tsv"
             params:
                 prefix=_native_prefix,
-                decompress=lambda wildcards, threads: threads - 1
+                decompress=lambda wildcards, threads: threads - 1,
+                **_coverage_alignment_params
             threads: _coverage_threads
             resources: mem_mb=_coverage_mem, runtime=_coverage_time
             benchmark: output_dir + "/benchmark/chromosome_coverage/{subj}.tsv"
@@ -126,7 +150,7 @@ if _coverage_settings.get("enable", True):
                 regions_index=rules.chromosome_coverage.output.regions_index,
                 bed=rules.chromosome_coverage.output.bed, territory=rules.chromosome_coverage.output.territory
             output: _coverage_dir + "/samples/mosdepth/{subj}.tsv"
-            params: decompress=lambda wildcards, threads: threads - 1
+            params: decompress=lambda wildcards, threads: threads - 1, **_coverage_alignment_params
             threads: _coverage_threads
             resources: mem_mb=_coverage_mem, runtime=_coverage_time
             conda: None if workflow.use_singularity else "../envs/mosdepth.yaml"
@@ -148,7 +172,7 @@ if _coverage_settings.get("enable", True):
                 reducer=workflow.source_path("../scripts/chromosome_acgt_depth.awk"),
                 bam=get_bam_by_subj, idx=_coverage_index, ref=genome, fai=genome_fai
             output: _coverage_dir + "/samples/" + (_acgt_mode if _collector_args else "bedcov") + "/{subj}.tsv"
-            params: mode=_collector_args
+            params: mode=_collector_args, **_coverage_alignment_params
             resources: mem_mb=_coverage_mem, runtime=_coverage_time
             benchmark: output_dir + "/benchmark/chromosome_coverage/{subj}.tsv"
             conda: None if workflow.use_singularity else "../envs/samtools.yaml"
@@ -158,6 +182,7 @@ if _coverage_settings.get("enable", True):
         rule chromosome_coverage:
             input: bam=get_bam_by_subj, ref=genome, fai=genome_fai
             output: _coverage_dir + "/samples/{subj}.tsv"
+            params: **_coverage_alignment_params
             resources: mem_mb=_coverage_mem, runtime=_coverage_time
             benchmark: output_dir + "/benchmark/chromosome_coverage/{subj}.tsv"
             conda: None if workflow.use_singularity else "../envs/samtools.yaml"

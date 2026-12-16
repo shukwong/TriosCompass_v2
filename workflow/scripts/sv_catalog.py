@@ -21,6 +21,8 @@ from urllib.parse import quote
 
 import pysam
 
+from sv_identity import inversion_strands
+
 
 COLUMNS = (
     "allele_id",
@@ -198,8 +200,8 @@ def check_junction(kind, info, extra, insertion, explicit):
         raise ValueError("conflicting_orientation")
     if kind == "INV" and "STRANDS" in info:
         # A Smoove inversion can carry one junction or support for both.
-        strands = {part.split(":")[0] for part in str(info["STRANDS"]).split(",")}
-        if not strands <= {"++", "--"} or (directions and directions != strands):
+        strands = inversion_strands(info["STRANDS"])
+        if directions and directions != strands:
             raise ValueError("conflicting_orientation")
         if len(strands) == 1:
             extra["INV3" if "++" in strands else "INV5"] = True

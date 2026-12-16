@@ -56,6 +56,7 @@ rule sv_catalog:
     input:
         coverage_qc=chromosome_coverage_gate,
         helper=workflow.source_path("../scripts/sv_catalog.py"),
+        identity=workflow.source_path("../scripts/sv_identity.py"),
         manta=_sv_manta_inputs,
         smoove=output_dir + "/smoove/{fam}/{fam}-smoove.genotyped.vcf.gz",
         rufus=output_dir + "/rufus/{fam}.rufus.vcf",
@@ -117,6 +118,7 @@ rule sv_evidence:
     input:
         coverage_qc=chromosome_coverage_gate,
         helper=workflow.source_path("../scripts/sv_evidence.py"),
+        identity=workflow.source_path("../scripts/sv_identity.py"),
         alleles=rules.sv_catalog.output.alleles,
         calls=rules.sv_genotype.output.calls,
         tbi=rules.sv_genotype.output.tbi

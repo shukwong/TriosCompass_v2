@@ -228,6 +228,86 @@ class EvidenceTests(unittest.TestCase):
         for annotation in ("INV5", "INV3;INV5", "STRANDS=--:7", "INV3;STRANDS=--:2"):
             evaluate(inversion, annotation, False)
 
+    def test_missing_identity_fields_without_id_block_only_plausible_matches(self):
+        short, long = allele(), allele("a297", size=297)
+        paternal = record("BREAKPOINT", short, dad=HET)
+        calls = models(short) + models(long)
+        for missing in ("SVLEN=135;", "END=20360576;", "SVTYPE=DEL;"):
+            with self.subTest(missing=missing):
+                rows, accepted = self.run_report([short, long], calls + [paternal.replace(missing, "")])
+                self.assertEqual(rows[0]["classification"], "REVIEW")
+                self.assertIn("INVALID_SITE", rows[0]["review_reasons"])
+                self.assertEqual([r[2] for r in accepted], ["a297"])
+
+        # With neither END nor length, both deletions at this anchor are plausible.
+        ambiguous = paternal.replace("END=20360576;", "").replace("SVLEN=135;", "SVLEN=.;")
+        rows, accepted = self.run_report([short, long], [ambiguous, *calls])
+        self.assertFalse(accepted)
+        self.assertTrue(all("INVALID_SITE" in row["review_reasons"] for row in rows))
+        other = ambiguous.replace("20360441", "20360442")
+        self.assertEqual(len(self.run_report([short, long], calls + [other])[1]), 2)
+
+    def test_contradictory_site_fields_do_not_hide_parental_support(self):
+        short, long = allele(), allele("a297", size=297)
+        paternal = record("BREAKPOINT", short, dad=HET)
+        calls = models(short) + models(long)
+        for bad in (paternal.replace("SVLEN=135", "SVLEN=136"),
+                    paternal.replace("END=20360576", "END=20360577"),
+                    paternal.replace("SVTYPE=DEL", "SVTYPE=DUP")):
+            with self.subTest(bad=bad):
+                rows, accepted = self.run_report([short, long], calls + [bad])
+                self.assertEqual(rows[0]["classification"], "REVIEW")
+                self.assertEqual([r[2] for r in accepted], ["a297"])
+
+        # The endpoint identifies the shorter deletion, the length the longer.
+        conflict = paternal.replace("SVLEN=135", "SVLEN=297")
+        rows, accepted = self.run_report([short, long], calls + [conflict])
+        self.assertFalse(accepted)
+        self.assertTrue(all("INVALID_SITE" in row["review_reasons"] for row in rows))
+
+    def test_conflicting_insertion_size_sources_block_both_possible_alleles(self):
+        short, long, other = (allele(f"i{n}", kind="INS", size=n) for n in (70, 71, 90))
+        for site in (short, long, other):
+            site[8] = "G" + "A" * site[6]
+        paternal = record("BREAKPOINT1", long, dad=HET)
+        calls = models(short) + models(long) + models(other)
+        for bad in (paternal.replace("<INS>", "<INS:SVSIZE=70:BREAKPOINT1>"),
+                    paternal.replace("<INS>", short[8]),
+                    *(paternal.replace("SVTYPE=", tag + ";SVTYPE=")
+                      for tag in ("SVSIZE=70", "SVINSLEN=70", "SEQ=" + "A" * 70,
+                                  "INSSEQ=" + "A" * 70, "SVINSSEQ=" + "A" * 70))):
+            with self.subTest(bad=bad):
+                rows, accepted = self.run_report([short, long, other], calls + [bad])
+                self.assertEqual([r[2] for r in accepted], ["i90"])
+                self.assertTrue(all("ALLELE_MISMATCH" in r["review_reasons"] for r in rows[:2]))
+
+    def test_mate_chromosome_must_agree_even_with_original_id(self):
+        for tag, reason in (("CHR2=chr22", None), ("CHR2=chr7", "ALLELE_MISMATCH"),
+                            ("CHR2=chr7;CHR2=chr22", "DUPLICATE_INFO")):
+            for original in ("", "OLD_VARIANT_ID=a135;"):
+                with self.subTest(tag=tag, original=original):
+                    calls = models()
+                    calls[1] = calls[1].replace("SVTYPE=", original + tag + ";SVTYPE=")
+                    rows, accepted = self.run_report([allele()], calls)
+                    self.assertEqual(bool(accepted), reason is None)
+                    if reason:
+                        self.assertIn(reason, rows[0]["review_reasons"])
+
+    def test_inversion_strand_counts_must_support_catalog_orientation(self):
+        for direction, strands, valid in (
+                ("++", "++:5,--:0", True), ("--", "++:0,--:4", True),
+                (".", "++:5,--:4", True), (".", "++:5,--:0", False),
+                ("++", "++:0,--:4", False), ("++", "++:0", False),
+                ("++", "++:garbage", False), (".", "++:0,--:0", False)):
+            with self.subTest(direction=direction, strands=strands):
+                site = allele(kind="INV") + [".", direction]
+                calls = models(site)
+                calls[1] = calls[1].replace("SVTYPE=", f"STRANDS={strands};SVTYPE=")
+                rows, accepted = self.run_report([site], calls)
+                self.assertEqual(bool(accepted), valid)
+                if not valid:
+                    self.assertIn("ALLELE_MISMATCH", rows[0]["review_reasons"])
+
     def test_malformed_matching_record_does_not_hide_parental_support(self):
         site = allele("x", kind="INS", size=60)
         extra = record("BREAKPOINT1", site, dad=HET).replace("SVLEN=60;", "OLD_VARIANT_ID=x;")
