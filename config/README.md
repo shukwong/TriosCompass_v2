@@ -61,8 +61,9 @@ With Apptainer/Singularity enabled, DeepVariant uses the pinned
 CPU SIF on offline clusters. On Biowulf the installed image is
 `/usr/local/apps/deepvariant/1.6.1/libexec/deepvariant-cpu.sif`.
 GATK uses the existing `gatk4` environment or configured `containers.gatk4`
-image. Without container deployment, supply `run_deepvariant` on the worker
-`PATH`. The CPU thread settings are `threads.deepvariant_cpu` (shards) and
+image. For native CPU DeepVariant, provide `run_deepvariant`, `python3` and
+`tabix` on the worker `PATH`, plus `samtools` for chromosome jobs. The pinned
+CPU image includes these tools. The CPU thread settings are `threads.deepvariant_cpu` (shards) and
 `threads.gatkhc_cpu` (PairHMM threads).
 
 For an MQ60 comparison, keep both backends fixed, run once with each
@@ -100,15 +101,22 @@ gatk_hc:
   mq60_only: true
 ```
 
-An empty `calling_contigs` list covers the entire reference using its `.fai`.
-The workflow can build a missing index before expanding the jobs. For a human
+With `calling_contigs: []`, the workflow assigns every sequence in the
+reference index to one BED. It builds a missing index before expanding the jobs. For a human
 reference, the numbered chromosomes, X, Y and mitochondrial chromosome get
 one job group each. Each auxiliary sequence shares a group with the preceding
-chromosome in reference order (leading sequences share the first group). This
-keeps alternate loci and decoys in scope without submitting thousands of jobs.
-For an explicit list such as `[chr5, chr14]`, each named contig gets its own
-group and only those contigs are called. The BED under `call_dnm.interval`
+chromosome in reference order (leading sequences share the first group).
+For an explicit list such as `[chr5, chr14]`, the workflow requests only the
+listed contigs and assigns each its own job. The BED under `call_dnm.interval`
 limits the final DNM candidates independently.
+
+DeepVariant 1.6.1 excludes some human contigs internally, including
+`chr1_KI270706v1_random`. Each CPU DeepVariant job checks its gVCF index
+against the requested contigs and warns in the job's stderr if any have
+no records. Reference blocks count as records. The warning gives the count
+and up to five names. The job can finish with an empty shard, but a DNM that
+requires agreement between both callers cannot be reported on a contig
+absent from the DeepVariant gVCF. This check detects missing contigs only.
 
 Using the shell variables from your SGE pilot, save the overlay as
 `$PILOT/wgs.yaml` and run from the original analysis working directory:
@@ -121,8 +129,16 @@ snakemake "$target" --snakefile "$REPO/workflow/Snakefile" \
 ```
 
 Remove `--dry-run` to submit. Here `--jobs 12` is an example cap on concurrent
-SGE jobs. Set it to fit your queue and memory allowance. Use the new checkout's
-SGE profile or apply the new rule-specific settings to your site's profile copy.
+SGE jobs. Set it to fit your queue and memory allowance. Use the checkout's
+`workflow/profiles/sge` or merge `config.yaml`, `cluster.yaml` and
+`sge-submit.py` together into your site profile, preserving site settings.
+The profile checks one job every two seconds across all jobs. Set
+`max-status-checks-per-second` to your site's permitted rate. The submitter
+converts Snakemake `runtime` minutes to Grid Engine wall time. An explicit
+`h_rt` takes priority, with a ten-hour fallback in `cluster.yaml`. The
+submitter only sets a per-file size limit when explicitly requested with
+`h_fsize` or `file_size`.
+
 The calling jobs inherit `threads.deepvariant_cpu` and `threads.gatkhc_cpu`.
 In an SGE profile's `set-resources` list use `deepvariant_cpu_chrom` and
 `gatkhc_cpu_chrom` for per-job memory and `h_rt` overrides. The chromosome
@@ -141,6 +157,9 @@ Per-sample chromosome gVCFs and indexes remain available under
 are under `{output_dir}/gatk_combine_gvcf_chrom/{family}/`. To also materialize
 whole-genome sample gVCFs or a combined GATK family gVCF, request the existing
 `deepvariant_pb`, `gatkhc_pb` or `gatk_combine_gvcf` output paths as targets.
+Chromosome gathers write compressed, indexed files by default. To obtain a
+plain sample gVCF or genotyped GATK trio VCF, request its existing path with
+the final `.gz` removed. The workflow decompresses the gathered file on demand.
 
 Three configure files are required:
 1. *Profile yaml file*: workflow/profiles/<PROFILE_NAME>/config.yaml

@@ -215,6 +215,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
             self.assertNotIn(f"rule {rule}:", output)
         self.assertIn("rule dnm_vcf:", output)
         self.assertNotIn("gpu=1", output)
+        self.assertNotIn("rule gatk_trio_plain_vcf:", output)
 
         targets = ("output/deepvariant_pb/kid.deepvariant.g.vcf.gz.tbi",
                    "output/gatkhc_pb/kid.gatk.g.vcf.gz.tbi")
@@ -223,6 +224,64 @@ class WorkflowConfigurationTests(unittest.TestCase):
             inputs = re.search(rf"^rule {caller}_gather:\n\s+input: (.+)$", sample_output, re.MULTILINE).group(1)
             chroms = re.findall(rf"{caller}_chrom/(chr\d+)/kid\.g\.vcf\.gz(?=,|$)", inputs)
             self.assertEqual(chroms, ["chr2", "chr1"])
+            self.assertNotIn(f"rule {caller}_plain_gvcf:", sample_output)
+
+        plain = ("output/deepvariant_pb/kid.deepvariant.g.vcf", "output/gatkhc_pb/kid.gatk.g.vcf",
+                 "output/gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf")
+        _, plain_output = self.dryrun(plain)
+        for path in plain:
+            self.assertIn(f"gzip -dc {path}.gz > {path}", plain_output)
+
+    def run_gatk_workers(self, scatter, create_index=False):
+        # Run real Snakemake worker processes locally. A controller dry-run
+        # cannot detect a worker rerunning its dependencies with a lower heap.
+        self.config["small_variants"] = {"scatter_by_chromosome": scatter}
+        self.config["gatk_hc"] = {"backend": "cpu"}
+        self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
+        self.config["threads"] = {"gatkhc_cpu": 1, "gatk_combine_gvcf": 1}
+        if create_index:
+            Path(str(self.ref) + ".fai").unlink()
+        configfile = self.work / "config.yaml"
+        configfile.write_text(self.yaml.safe_dump(self.config))
+        programs = {
+            "samtools": r'''test "$1" = faidx
+printf 'chr1\t1000\t6\t1000\t1001\n' > "$2.fai"''',
+            "gatk": r'''printf '%s %s\n' "$3" "$2" >> invocations
+while [[ "$1" != -O ]]; do shift; done
+printf 'chr1\n' | gzip > "$2"
+touch "$2.tbi"''',
+            "bcftools": 'test "$1" = concat && cat "${@:5}" > "$4"',
+            "tabix": 'touch "${!#}.tbi"',
+        }
+        for program, script in programs.items():
+            path = self.work / program
+            path.write_text("#!/bin/bash\nset -eu\n" + script + "\n")
+            path.chmod(0o700)
+        self.env["PATH"] = str(self.work) + os.pathsep + self.env["PATH"]
+        profile = REPO / "workflow/profiles/sge"
+        settings = self.yaml.safe_load((profile / "config.yaml").read_text())
+        target = "output/gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf.gz"
+        command = [sys.executable, "-m", "snakemake", target, "--snakefile", str(REPO / "workflow/Snakefile"),
+                   "--configfile", str(configfile), "--cluster-sync", "/bin/bash", "--jobs", "1",
+                   "--jobscript", str(profile / "sge-jobscript.sh"), "--scheduler", "greedy",
+                   "--default-resources", *settings["default-resources"], "--set-resources", *settings["set-resources"]]
+        result = subprocess.run(command, cwd=self.work, env=self.env, capture_output=True, text=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.work / (target + ".tbi")).exists())
+        self.assertEqual((self.work / target).with_suffix("").exists(), not scatter)
+        calls = (self.work / "invocations").read_text().splitlines()
+        self.assertEqual([call.split()[0] for call in calls],
+                         ["HaplotypeCaller"] * 3 + ["CombineGVCFs", "GenotypeGVCFs"], calls)
+        self.assertIn("-Xmx75904m", calls[3])
+
+    def test_scattered_gatk_workers_execute_each_stage_once(self):
+        self.run_gatk_workers(scatter=True)
+
+    def test_scattered_gatk_workers_create_missing_index_once(self):
+        self.run_gatk_workers(scatter=True, create_index=True)
+
+    def test_unsplit_gatk_workers_execute_each_stage_once(self):
+        self.run_gatk_workers(scatter=False)
 
     def test_whole_reference_scatter_applies_only_to_cpu_caller(self):
         self.configure_scatter_reference()

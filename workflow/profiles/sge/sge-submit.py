@@ -76,11 +76,12 @@ RESOURCE_MAPPING = {
     # "mem_mb" is a default snakemake resource name which will be passed in
     "h_vmem"           : ("h_vmem", "mem", "memory", "virtual_memory"),
     "s_fsize"          : ("s_fsize", "soft_file_size"),
-    # "disk_mb" is a default snakemake resource name which will be passed in
-    "h_fsize"          : ("h_fsize", "disk_mb", "file_size"),
+    "h_fsize"          : ("h_fsize", "file_size"),
 }
 
-IGNORED_RESOURCES = ["mem_mib", "disk_mib"]
+# Snakemake estimates total working space. SGE h_fsize limits each file and
+# can truncate a decompressed VCF when based on the compressed input size.
+IGNORED_RESOURCES = {"mem_mib", "disk_mb", "disk_mib"}
 
 NONREQUESTABLE_RESOURCES = ["tmpdir"]
 
@@ -137,23 +138,16 @@ def parse_qsub_settings(source, resource_mapping=RESOURCE_MAPPING, option_mappin
     job_options = { "options" : {}, "resources" : {}}
 
     for skey, sval in source.items():
+        if skey in IGNORED_RESOURCES:
+            continue
         found = False
         for rkey, rval in resource_mapping.items():
-            if skey in IGNORED_RESOURCES:
-                found = True
-                break
             if skey in rval:
                 found = True
-                # Snakemake resources can only be defined as integers, but SGE interprets
-                # plain integers for memory as bytes. This hack means we interpret memory
-                # requests as megabytes which maps to the snakemake resources "mem_mb"
-                # and "disk_mb".
-                if (rkey == 's_vmem') or (rkey == 'h_vmem'):
-                    job_options["resources"].update({rkey : str(sval) + 'M'})
-                elif (rkey == 's_fsize') or (rkey == 'h_fsize'):
-                    job_options["resources"].update({rkey : str(sval) + 'M'})
-                else:
-                    job_options["resources"].update({rkey : sval})
+                # Bare size requests use MB. Preserve explicit SGE units.
+                if rkey in ("s_vmem", "h_vmem", "s_fsize", "h_fsize") and str(sval).isdigit():
+                    sval = f"{sval}M"
+                job_options["resources"][rkey] = sval
                 break
         if found: continue
         for okey, oval in option_mapping.items():
@@ -246,10 +240,14 @@ update_double_dict(qsub_settings, parse_qsub_settings(parse_qsub_defaults(QSUB_D
 update_double_dict(qsub_settings, parse_qsub_settings(cluster_config["__default__"]))
 
 
-# resources defined in the snakemake file (note that these must be integer)
-# we pass an empty dictionary for option_mapping because options should not be
-# specified in the snakemake file
-update_double_dict(qsub_settings, parse_qsub_settings(job_properties.get("resources", {}), option_mapping={}))
+# Snakemake passes runtime in minutes. Explicit SGE overrides take precedence
+# regardless of the order in which the job properties were serialized.
+rule_resources = job_properties.get("resources", {}).copy()
+runtime = rule_resources.pop("runtime", None)
+if runtime is not None and "h_rt" not in rule_resources:
+    hours, minutes = divmod(int(runtime), 60)
+    rule_resources["h_rt"] = f"{hours:02d}:{minutes:02d}:00"
+update_double_dict(qsub_settings, parse_qsub_settings(rule_resources, option_mapping={}))
 
 # get any rule specific options/resources from the default cluster config
 update_double_dict(qsub_settings, parse_qsub_settings(cluster_config.get(job_properties.get("rule"), {})))

@@ -28,34 +28,6 @@ def rule_shell(source, name):
     return ast.literal_eval(literal)
 
 
-class GatkMemoryTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        scope = {}
-        source = (RULES / "gatk_hc.smk").read_text().split("\n_gatk_setup =", 1)[0]
-        exec(compile(source, "gatk_hc.smk", "exec"), scope)
-        cls.heap = staticmethod(scope["_gatk_java_heap_mb"])
-
-    def test_heap_fits_small_and_large_allocations(self):
-        for mem_mb in (512, 1024, 4096, 16000, 64000):
-            with self.subTest(mem_mb=mem_mb):
-                heap_mb = self.heap(None, SimpleNamespace(mem_mb=mem_mb))
-                self.assertGreater(heap_mb, 0)
-                self.assertLess(heap_mb, mem_mb)
-                self.assertGreaterEqual(mem_mb - heap_mb, 256)
-
-    def test_missing_memory_has_a_bounded_default(self):
-        heap_mb = self.heap(None, SimpleNamespace())
-        self.assertGreater(heap_mb, 0)
-        self.assertLess(heap_mb, 16000)
-
-    def test_insufficient_memory_fails_clearly(self):
-        for mem_mb in (-1, 0, 256, 511):
-            with self.subTest(mem_mb=mem_mb):
-                with self.assertRaisesRegex(ValueError, "at least 512 MB"):
-                    self.heap(None, SimpleNamespace(mem_mb=mem_mb))
-
-
 class HipstrStagingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -1,13 +1,16 @@
-def _gatk_java_heap_mb(wildcards, resources):
-    mem_mb = int(getattr(resources, "mem_mb", 16000))
-    if mem_mb < 512:
-        raise ValueError("GATK requires at least 512 MB of memory")
-    # Reserve memory for the JVM and native libraries, including small jobs.
-    reserve_mb = min(4096, max(256, mem_mb // 5))
-    return mem_mb - reserve_mb
-
-
+# Compute the heap at execution time. A checkpoint-dependent gather worker
+# can see a lower resource cap when inspecting the completed caller jobs.
+# Storing that cap in params would invalidate their outputs.
 _gatk_setup = """
+        mem_mb={resources.mem_mb}
+        if (( mem_mb < 512 )); then
+            echo 'GATK requires at least 512 MB of memory' >&2
+            exit 1
+        fi
+        reserve_mb=$((mem_mb / 5))
+        if (( reserve_mb < 256 )); then reserve_mb=256; fi
+        if (( reserve_mb > 4096 )); then reserve_mb=4096; fi
+        java_heap_mb=$((mem_mb - reserve_mb))
         unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS
         gatk_cmd=gatk
         if {params.use_conda}; then
@@ -74,11 +77,10 @@ if caller_backend("gatk_hc") == "cpu":
             os.path.join(output_dir, "benchmark", _hc_sample_job, _hc_sample_benchmark)
         params:
             intervals=_hc_intervals,
-            java_heap_mb=_gatk_java_heap_mb,
             use_conda="true" if workflow.use_conda else "false"
         shell:
             _gatk_setup + """
-            "$gatk_cmd" --java-options "-Xmx{params.java_heap_mb}m -XX:ActiveProcessorCount={threads}" HaplotypeCaller \
+            "$gatk_cmd" --java-options "-Xmx${{java_heap_mb}}m -XX:ActiveProcessorCount={threads}" HaplotypeCaller \
                 -R {input.ref:q} -I {input.bam:q} -ERC GVCF -A StrandBiasBySample \
                 --native-pair-hmm-threads {threads} {params.intervals:q} \
                 --create-output-variant-index true -O {output.gz:q}
@@ -134,11 +136,10 @@ rule gatk_combine_gvcf:
     params: 
         variants=lambda w, input: [arg for vcf in input.vcfs for arg in ("-V", vcf)],
         intervals=_hc_intervals if _hc_scatter else [],
-        java_heap_mb=_gatk_java_heap_mb,
         use_conda="true" if workflow.use_conda else "false"
     shell:
         _gatk_setup + """
-        "$gatk_cmd" --java-options "-Xmx{params.java_heap_mb}m -XX:ActiveProcessorCount={threads}" CombineGVCFs \
+        "$gatk_cmd" --java-options "-Xmx${{java_heap_mb}}m -XX:ActiveProcessorCount={threads}" CombineGVCFs \
             {params.variants:q} \
             -R {input.ref:q} {params.intervals:q} \
             --create-output-variant-index true -O {output.gvcf:q}
@@ -163,11 +164,10 @@ if caller_backend("gatk_hc") == "cpu":
             os.path.join(output_dir, "benchmark", _hc_genotype_job, _hc_family_benchmark)
         params:
             intervals=_hc_intervals,
-            java_heap_mb=_gatk_java_heap_mb,
             use_conda="true" if workflow.use_conda else "false"
         shell:
             _gatk_setup + """
-            "$gatk_cmd" --java-options "-Xmx{params.java_heap_mb}m -XX:ActiveProcessorCount={threads}" GenotypeGVCFs \
+            "$gatk_cmd" --java-options "-Xmx${{java_heap_mb}}m -XX:ActiveProcessorCount={threads}" GenotypeGVCFs \
                 -R {input.ref:q} -V {input.gvcf:q} {params.intervals:q} \
                 --create-output-variant-index true -O {output.gz:q}
             """ + ("" if _hc_scatter else "gzip -dc {output.gz:q} > {output.vcf:q}")
