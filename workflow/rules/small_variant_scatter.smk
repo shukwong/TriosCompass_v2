@@ -2,7 +2,7 @@ from functools import lru_cache
 import sys
 
 sys.path.insert(0, os.path.dirname(workflow.source_path("../scripts/small_variant_intervals.py")))
-from small_variant_intervals import chromosome_groups
+from small_variant_intervals import chromosome_groups, fasta_group_names
 
 
 _scatter_config = config.get("small_variants", {})
@@ -33,19 +33,52 @@ if _scatter_enabled:
 
 
 @lru_cache(maxsize=1)
+def _index_needs_build(dag):
+    # genome_faidx has just one external input (the FASTA). Plan that rule
+    # alone so Snakemake applies its own mtime, checksum and provenance checks
+    # before we read the index. No jobs are executed by DAG.init().
+    from snakemake.dag import DAG
+
+    faidx = workflow.get_rule("genome_faidx")
+    if faidx not in dag.rules:  # a worker restricted to its assigned rule
+        return False
+    plan = DAG(
+        workflow, rules=[faidx], targetrules=[faidx], targetfiles=set(),
+        dryrun=dag.dryrun, forcerules=dag.forcerules, forcefiles=dag.forcefiles,
+        force_incomplete=dag.force_incomplete, ignore_incomplete=dag.ignore_incomplete,
+    )
+    plan.init()
+    return any(plan.needrun_jobs())
+
+
+@lru_cache(maxsize=1)
+def _needs_initial_shards(dag):
+    # Decide once, before this run starts creating its own job markers.
+    if dag.untilrules or dag.untilfiles or dag.omitrules or dag.omitfiles:
+        return True
+    if dag.ignore_incomplete:
+        return False
+    # Snakemake 7 stores interrupted jobs under its persistence directory.
+    # A failed overwrite can retain successful checksums, so even a rebuilt
+    # index need not invalidate its shard. Check for markers without decoding
+    # paths or enumerating the full metadata tree.
+    with os.scandir(os.path.join(workflow.persistence.path, "incomplete")) as markers:
+        return next(markers, None) is not None
+
+
+@lru_cache(maxsize=1)
 def _scatter_names():
-    # Defer the first expansion until Snakemake has decided which jobs need
-    # to run. Only Snakemake knows all rebuild triggers, including provenance.
+    # Snakemake 7 checks incomplete outputs and applies --until/--omit-from
+    # only on the initial DAG. Expose all shards then if the index is ready.
     dag = workflow.persistence.dag
-    if not os.path.isfile(genome_fai):
-        # Snakemake can otherwise skip a missing intermediate when an old
-        # checkpoint copy exists. Require the real index before discovery.
-        dag.forcefiles.add(genome_fai)
-    # Snakemake 7 sets future_output after the initial DAG pass. A prebuilt
-    # index can then expand the complete plan even during a dry run. If faidx
-    # is pending, wait for its downstream checkpoint before reading any rows.
-    if checkpoints.future_output is None or any(
-            job.rule.name == "genome_faidx" for job in dag.needrun_jobs()):
+    if _index_needs_build(dag):
+        if not os.path.isfile(genome_fai):
+            # An old checkpoint copy can otherwise hide a missing intermediate.
+            dag.forcefiles.add(genome_fai)
+        if _needs_initial_shards(dag):
+            # A checkpoint would hide jobs from the initial checks. Read only
+            # the names from the FASTA, never from the index being replaced.
+            return fasta_group_names(genome, calling_contigs)
         checkpoints.small_variant_scatter_index.get()
     return tuple(chromosome_groups(genome_fai, calling_contigs))
 

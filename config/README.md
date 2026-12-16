@@ -204,11 +204,18 @@ gatk_hc:
 ```
 
 With `calling_contigs: []`, the workflow assigns every sequence in the
-reference index to one BED. Chromosome discovery waits for any
-`genome_faidx` job Snakemake schedules, including rebuilds triggered by a
-changed samtools image, a symlink timestamp or an interrupted indexing job.
-A dry run can show all chromosome jobs when the index is already current.
-When a rebuild is pending, the chromosome list is determined after it finishes.
+reference index to one BED. With a current index, Snakemake sees the chromosome
+jobs during initial planning. This lets it rerun interrupted shards before
+gathering and apply `--until` and `--omit-from` to the chromosome rules.
+
+If the index is missing or needs rebuilding (for example, after a changed
+samtools image, a symlink timestamp change or an interrupted indexing job),
+ordinary runs wait for `genome_faidx` before discovering chromosomes.
+When a rebuild coincides with incomplete job markers, `--until` or
+`--omit-from`, Snakemake needs the chromosome jobs during initial planning.
+In that case the workflow scans the FASTA once for sequence names in order,
+even for a dry run. The BEDs still use the rebuilt index for lengths.
+
 For a human reference, the numbered chromosomes, X, Y and mitochondrial
 chromosome get one job group each. Each auxiliary sequence shares a group with the preceding
 chromosome in reference order (leading sequences share the first group).

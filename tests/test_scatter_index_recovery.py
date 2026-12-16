@@ -51,7 +51,14 @@ include: "{RULES}/small_variant_scatter.smk"
 rule gatkhc_cpu_chrom:
     input: bed=scatter_bed, fai=genome_fai
     output: "output/gatkhc_cpu_chrom/{{chrom}}/{{subj}}.g.vcf.gz"
-    shell: "echo {{wildcards.chrom}} >> calls && gzip -c {{input.bed:q}} > {{output:q}}"
+    shell: '''
+        echo {{wildcards.chrom}} >> calls
+        if [[ {{wildcards.chrom:q}} == chr2 && -e fail-chr2 ]]; then
+            gzip -c /dev/null > {{output:q}}
+            exit 1
+        fi
+        gzip -c {{input.bed:q}} > {{output:q}}
+    '''
 """)
         programs = {
             "samtools": 'test "$1" = faidx && echo faidx >> calls && cp full.fai "$2.fai"',
@@ -63,13 +70,16 @@ rule gatkhc_cpu_chrom:
             path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
             path.chmod(0o700)
 
+    def incomplete_marker(self, path):
+        return self.work / ".snakemake/incomplete" / urlsafe_b64encode(path.encode()).decode()
+
     def mark_incomplete(self):
         # Model a killed faidx job using Snakemake 7's retained output marker.
-        marker = self.work / ".snakemake/incomplete" / urlsafe_b64encode(self.index.name.encode()).decode()
+        marker = self.incomplete_marker(self.index.name)
         marker.parent.mkdir(parents=True)
         marker.write_text('{"external_jobid": null}')
 
-    def run_workflow(self, *args, target=TARGET, workers=False):
+    def run_workflow(self, *args, target=TARGET, workers=False, expected_exit=0):
         calls = self.work / "calls"
         calls.write_text("")
         env = dict(os.environ, XDG_CACHE_HOME=str(self.work / "cache"), TMPDIR=str(self.work))
@@ -80,7 +90,7 @@ rule gatkhc_cpu_chrom:
             command.extend(["--cluster-sync", "/bin/bash", "--jobs", "1"])
         result = subprocess.run([*command, *args], cwd=self.work, env=env, capture_output=True,
                                 text=True, timeout=180)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
         return calls.read_text().splitlines()
 
     def check_recovery(self, *args, workers=False):
@@ -138,3 +148,76 @@ rule gatkhc_cpu_chrom:
         self.mark_incomplete()
         self.check_recovery()
         self.assertEqual(self.run_workflow(), [])
+
+    def use_prebuilt_index(self):
+        self.index.write_text(FULL_INDEX)
+        self.checkpoint.unlink()
+
+    def test_resume_reruns_failed_chromosome_before_gather(self):
+        self.use_prebuilt_index()
+        # Fail after writing readable gzip data. Only Snakemake's incomplete
+        # marker distinguishes this shard from a successful, empty call.
+        failure = self.work / "fail-chr2"
+        failure.touch()
+        self.assertCountEqual(self.run_workflow("--keep-going", expected_exit=1), ["chr1", "chr2"])
+        shard = "output/gatkhc_cpu_chrom/chr2/kid.g.vcf.gz"
+        marker = self.incomplete_marker(shard)
+        self.assertTrue(marker.is_file())
+        with gzip.open(self.work / shard, "rt") as partial:
+            self.assertEqual(partial.read(), "")
+        self.assertFalse((self.work / TARGET).exists())
+
+        failure.unlink()
+        self.assertEqual(self.run_workflow(), ["chr2", "gather", "tabix"])
+        self.assertFalse(marker.exists())
+        with gzip.open(self.work / TARGET, "rt") as gathered:
+            self.assertEqual(gathered.read(), "chr1\t0\t3\nchr2\t0\t3\n")
+        self.assertEqual(self.run_workflow(), [])
+
+    def test_until_chromosome_caller_runs_both_shards_without_gather(self):
+        self.use_prebuilt_index()
+        calls = self.run_workflow("--until", "gatkhc_cpu_chrom")
+        self.assertCountEqual(calls, ["chr1", "chr2"])
+        self.assertFalse((self.work / TARGET).exists())
+
+    def test_omit_from_chromosome_caller_stops_after_intervals(self):
+        self.use_prebuilt_index()
+        self.assertEqual(self.run_workflow("--omit-from", "gatkhc_cpu_chrom"), [])
+        beds = [bed.stem for bed in self.checkpoint.parent.glob("*.bed")]
+        self.assertCountEqual(beds, ["chr1", "chr2"])
+        self.assertFalse((self.work / TARGET).exists())
+
+    def test_until_caller_with_missing_index_builds_both_shards(self):
+        self.index.unlink()
+        calls = self.run_workflow("--until", "gatkhc_cpu_chrom")
+        self.assertCountEqual(calls, ["faidx", "chr1", "chr2"])
+        self.assertFalse((self.work / TARGET).exists())
+
+    def test_omit_caller_with_incomplete_index_uses_all_reference_headers(self):
+        self.mark_incomplete()
+        self.assertEqual(self.run_workflow("--omit-from", "gatkhc_cpu_chrom"), ["faidx"])
+        beds = [bed.stem for bed in self.checkpoint.parent.glob("*.bed")]
+        self.assertCountEqual(beds, ["chr1", "chr2"])
+        self.assertFalse((self.work / TARGET).exists())
+
+    def test_failed_overwrite_is_retried_even_if_rebuilt_index_has_same_checksum(self):
+        self.use_prebuilt_index()
+        self.run_workflow()
+        shard = "output/gatkhc_cpu_chrom/chr2/kid.g.vcf.gz"
+        # A failed overwrite can leave both a new incomplete marker and the
+        # old successful job's input checksums. Rebuilding the identical FAI
+        # alone does not invalidate those checksums.
+        failure = self.work / "fail-chr2"
+        failure.touch()
+        self.assertEqual(self.run_workflow("--forcerun", shard, expected_exit=1), ["chr2"])
+        self.assertTrue(self.incomplete_marker(shard).exists())
+        failure.unlink()
+
+        calls = self.run_workflow("--forcerun", "genome_faidx")
+        # Forcing the index can also invalidate the successful sibling.
+        self.assertEqual(calls[0], "faidx")
+        self.assertEqual(calls.count("chr2"), 1)
+        self.assertEqual(calls[-2:], ["gather", "tabix"])
+        self.assertFalse(self.incomplete_marker(shard).exists())
+        with gzip.open(self.work / TARGET, "rt") as gathered:
+            self.assertEqual(gathered.read(), "chr1\t0\t3\nchr2\t0\t3\n")
