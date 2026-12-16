@@ -40,7 +40,7 @@ config.update(fastq_input=dict(enable=False), small_variants=dict(scatter_by_chr
 TC_CONTAINER_ONLY = True
 tc_container = lambda name, *args: config.get("samtools_image") if name == "samtools" else None
 caller_backend = lambda name: "cpu" if name == "gatk_hc" else "parabricks"
-calling_contigs = []
+calling_contigs = config.get("calling_contigs", [])
 chromosome_coverage_gate = []
 output_dir = "output"
 genome = "ref.fa"
@@ -298,3 +298,46 @@ rule gatkhc_cpu_chrom:
                 calls = self.run_workflow(flag, "gatkhc_cpu_chrom", expected_exit=1)
                 self.assertEqual(calls, [])
                 self.assertFalse((self.work / TARGET).exists())
+
+    def test_detached_gather_checks_group_membership_even_when_shard_names_match(self):
+        # Both plans use chr1 and chr2 shards, but whole-reference chr1 also
+        # contains chrUn. Record real Snakemake metadata for the restricted run.
+        (self.work / "ref.fa").write_text(">chr1\nAAA\n>chrUn\nCCC\n>chr2\nAAA\n")
+        self.index.write_text(FIRST_ROW + "chrUn\t3\t17\t3\t4\nchr2\t3\t27\t3\t4\n")
+        restricted = ("--config", "calling_contigs=[chr1,chr2]")
+        calls = self.run_workflow(*restricted, "--until", "gatkhc_cpu_chrom")
+        self.assertCountEqual(calls, ["chr1", "chr2"])
+        (self.work / "ref.fa").unlink()
+        self.assertEqual(self.run_workflow(*restricted), ["gather", "tabix"])
+        with gzip.open(self.work / TARGET, "rt") as gathered:
+            self.assertEqual(gathered.read(), "chr1\t0\t3\nchr2\t0\t3\n")
+
+        (self.work / TARGET).unlink()
+        (self.work / (TARGET + ".tbi")).unlink()
+        self.assertEqual(self.run_workflow(expected_exit=1), [])
+        self.assertFalse((self.work / TARGET).exists())
+
+    def test_detached_gather_rejects_mismatched_prebuilt_bed_without_metadata(self):
+        self.prepare_detached_gather()
+        # Simulate an older prebuilt interval, keeping the same timestamps.
+        bed = self.checkpoint.parent / "chr1.bed"
+        previous = bed.stat()
+        bed.write_text("chr1\t0\t3\nchrUn\t0\t3\n")
+        os.utime(bed, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        self.assertEqual(self.run_workflow(expected_exit=1), [])
+        self.assertFalse((self.work / TARGET).exists())
+
+    def check_detached_selection(self, flag, boundary):
+        self.prepare_detached_gather()
+        self.assertEqual(self.run_workflow(flag, boundary, expected_exit=1), [])
+        self.assertFalse((self.work / TARGET).exists())
+        self.assertFalse((self.work / (TARGET + ".tbi")).exists())
+
+    def test_detached_gather_rejects_omitted_index_rule(self):
+        self.check_detached_selection("--omit-from", "genome_faidx")
+
+    def test_detached_gather_rejects_omitted_interval_file(self):
+        self.check_detached_selection("--omit-from", "output/small_variant_intervals/chr1.bed")
+
+    def test_detached_gather_rejects_forced_interval_rule(self):
+        self.check_detached_selection("--forcerun", "small_variant_scatter_interval")

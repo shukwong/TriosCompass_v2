@@ -1,5 +1,6 @@
 """Dry-run the complete workflow using synthetic pedigree and input manifests."""
 
+from base64 import urlsafe_b64encode
 import csv
 import importlib.util
 import os
@@ -296,9 +297,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
         for path in plain:
             self.assertIn(f"gzip -dc {path}.gz > {path}", plain_output)
 
-    def run_gatk_workers(self, scatter, create_index=False):
-        # Run real Snakemake worker processes locally. A controller dry-run
-        # cannot detect a worker rerunning its dependencies with a lower heap.
+    def prepare_gatk_programs(self, scatter, create_index=False):
         self.config["small_variants"] = {"scatter_by_chromosome": scatter}
         self.config["gatk_hc"] = {"backend": "cpu"}
         self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
@@ -312,6 +311,10 @@ class WorkflowConfigurationTests(unittest.TestCase):
 printf 'chr1\t1000\t6\t1000\t1001\n' > "$2.fai"''',
             "gatk": r'''printf '%s %s\n' "$3" "$2" >> invocations
 while [[ "$1" != -O ]]; do shift; done
+if [[ -e fail-kid && "$2" == */kid.g.vcf.gz ]]; then
+    gzip -c /dev/null > "$2"
+    exit 1
+fi
 printf 'chr1\n' | gzip > "$2"
 touch "$2.tbi"''',
             "bcftools": 'test "$1" = concat && cat "${@:5}" > "$4"',
@@ -322,9 +325,14 @@ touch "$2.tbi"''',
             path.write_text("#!/bin/bash\nset -eu\n" + script + "\n")
             path.chmod(0o700)
         self.env["PATH"] = str(self.work) + os.pathsep + self.env["PATH"]
+        return configfile, "output/gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf.gz"
+
+    def run_gatk_workers(self, scatter, create_index=False):
+        # Run real Snakemake worker processes locally. A controller dry-run
+        # cannot detect a worker rerunning its dependencies with a lower heap.
+        configfile, target = self.prepare_gatk_programs(scatter, create_index)
         profile = REPO / "workflow/profiles/sge"
         settings = self.yaml.safe_load((profile / "config.yaml").read_text())
-        target = "output/gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf.gz"
         command = [sys.executable, "-m", "snakemake", target, "--snakefile", str(REPO / "workflow/Snakefile"),
                    "--configfile", str(configfile), "--cluster-sync", "/bin/bash", "--jobs", "1",
                    "--jobscript", str(profile / "sge-jobscript.sh"), "--scheduler", "greedy",
@@ -337,6 +345,71 @@ touch "$2.tbi"''',
         self.assertEqual([call.split()[0] for call in calls],
                          ["HaplotypeCaller"] * 3 + ["CombineGVCFs", "GenotypeGVCFs"], calls)
         self.assertIn("-Xmx75904m", calls[3])
+
+    def prepare_cached_trio(self):
+        configfile, target = self.prepare_gatk_programs(scatter=True)
+        self.trio_outputs = (self.work / target, self.work / (target + ".tbi"))
+        self.trio_command = [
+            sys.executable, "-m", "snakemake", target, "--snakefile", str(REPO / "workflow/Snakefile"),
+            "--configfile", str(configfile), "--cores", "1", "--scheduler", "greedy",
+            "--notemp", "--rerun-incomplete", "--keep-incomplete", "--latency-wait", "1",
+        ]
+        self.run_local_trio()
+        self.assertTrue((self.work / "output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz").exists())
+        self.remove_trio_gather()
+
+    def remove_trio_gather(self):
+        for output in self.trio_outputs:
+            output.unlink(missing_ok=True)
+
+    def run_local_trio(self, *args, expect_success=True):
+        result = subprocess.run([*self.trio_command, *args], cwd=self.work, env=self.env,
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0 if expect_success else 1, result.stdout + result.stderr)
+        for output in self.trio_outputs:
+            self.assertEqual(output.exists(), expect_success, output)
+
+    def test_archived_trio_rejects_changed_mq60_inputs(self):
+        self.prepare_cached_trio()
+        self.ref.unlink()
+        # Unchanged upstream calls must still be reusable without the FASTA.
+        calls = (self.work / "invocations").read_text()
+        self.run_local_trio()
+        self.assertEqual((self.work / "invocations").read_text(), calls)
+
+        self.remove_trio_gather()
+        self.config["gatk_hc"]["mq60_only"] = True
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        self.run_local_trio(expect_success=False)
+        self.run_local_trio("--rerun-triggers", "mtime", expect_success=False)
+
+    def test_archived_trio_cannot_ignore_upstream_caller_selection(self):
+        self.prepare_cached_trio()
+        self.ref.unlink()
+        for flag in ("--forcerun", "--omit-from"):
+            with self.subTest(flag=flag):
+                self.remove_trio_gather()
+                self.run_local_trio(flag, "gatkhc_cpu_chrom", expect_success=False)
+
+    def test_archived_trio_rejects_interrupted_sample_behind_cached_genotypes(self):
+        self.prepare_cached_trio()
+        # Fail a sample overwrite after a successful trio run. The genotype
+        # shard itself still looks complete and has no incomplete marker.
+        shard = "output/gatkhc_cpu_chrom/chr1/kid.g.vcf.gz"
+        fail = self.work / "fail-kid"
+        fail.touch()
+        self.run_local_trio("--forcerun", shard, expect_success=False)
+        fail.unlink()
+        marker = self.work / ".snakemake/incomplete" / urlsafe_b64encode(shard.encode()).decode()
+        self.assertTrue(marker.exists())
+        self.assertTrue((self.work / shard).exists())
+        self.assertTrue((self.work / "output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz").exists())
+        archived = self.ref.rename(self.work / "ref.fa.archived")
+        self.run_local_trio(expect_success=False)
+        self.assertTrue(marker.exists())
+        archived.rename(self.ref)
+        self.run_local_trio()
+        self.assertFalse(marker.exists())
 
     def test_scattered_gatk_workers_execute_each_stage_once(self):
         self.run_gatk_workers(scatter=True)

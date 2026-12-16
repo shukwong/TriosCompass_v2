@@ -98,24 +98,59 @@ def _scatter_names():
             # the names from the FASTA, never from the index being replaced.
             return fasta_group_names(genome, calling_contigs)
         discovery.get()
-    return tuple(chromosome_groups(genome_fai, calling_contigs))
+    groups = chromosome_groups(genome_fai, calling_contigs)
+    if not os.path.isfile(genome):
+        # A prebuilt BED may have no Snakemake metadata. The same shard name
+        # can cover different auxiliary contigs under a new calling_contigs.
+        for chrom, contigs in groups.items():
+            path = scatter_bed.format(chrom=chrom)
+            if os.path.isfile(path):
+                with open(path) as bed:
+                    if bed.read() != "".join(f"{name}\t0\t{length}\n" for name, length in contigs):
+                        raise ValueError(f"Restore {genome} to rebuild {path} for the requested contigs")
+    return tuple(groups)
 
 
 def _check_existing_shards(paths):
-    # Without the reference Snakemake may discard a shard's producer and
-    # reuse the file as an external input. Check before that happens.
+    from snakemake.common import Mode
+    from snakemake.dag import DAG
+
+    if workflow.mode in (Mode.cluster, Mode.subprocess):
+        return  # The controller already checked these inputs before dispatch.
+
+    class ArchivedDAG(DAG):
+        def collect_potential_dependencies(self, job, known_producers):
+            # Snakemake normally drops a producer if its FASTA is unavailable
+            # and its output exists. Keep every producer in this read-only
+            # plan, skipping only unavailable external leaves. job.input still
+            # contains their paths for comparison with recorded inputs.
+            for dep in super().collect_potential_dependencies(job, known_producers):
+                if dep.jobs or dep.file.exists:
+                    yield dep
+
     dag = workflow.persistence.dag
-    if workflow.get_rule("genome_faidx") not in dag.rules:
-        return  # restricted gather worker, already checked by the controller
-    for path in paths:
-        if not os.path.isfile(path):
-            raise ValueError(f"Cannot rebuild missing shard {path} without {genome}")
-        for job in dag.file2jobs(path):
-            if dag.in_omitfrom(job):
-                raise ValueError(f"Restore {genome} to apply --omit-from to {job.rule.name}")
-            forced = job.rule in dag.forcerules or not dag.forcefiles.isdisjoint(job.output)
-            if forced or (not dag.ignore_incomplete and workflow.persistence.incomplete(job)):
-                raise ValueError(f"Cannot rebuild {path} without the reference FASTA {genome}")
+    plan = ArchivedDAG(
+        workflow, rules=workflow.rules, targetfiles=set(paths), targetrules=set(),
+        dryrun=True, forcerules=dag.forcerules, forcefiles=dag.forcefiles,
+        force_incomplete=dag.force_incomplete, ignore_incomplete=dag.ignore_incomplete,
+    )
+    plan.init()
+    # Check omissions against the full graph before any selection can prune
+    # upstream jobs. A sample caller can sit several steps behind a trio VCF.
+    for job in plan.jobs:
+        if dag.in_omitfrom(job):
+            raise ValueError(f"Restore {genome} to apply --omit-from to {job.rule.name}")
+        if plan.needrun(job):
+            raise ValueError(
+                f"Cannot reuse chromosome files. Restore {genome} to rerun "
+                f"{job.rule.name} ({plan.reason(job)})"
+            )
+        # Even with --rerun-triggers mtime, do not label unfiltered calls
+        # as MQ60 or reuse a different set of reference intervals.
+        triggers = workflow.rerun_triggers
+        if (("input" not in triggers and any(workflow.persistence.input_changed(job)))
+                or ("params" not in triggers and any(workflow.persistence.params_changed(job)))):
+            raise ValueError(f"Restore {genome} to rerun {job.rule.name} with changed inputs or parameters")
 
 
 def ordered_shards(pattern):

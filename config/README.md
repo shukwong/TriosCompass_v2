@@ -222,9 +222,18 @@ even for a dry run. This scan skips empty records that `samtools faidx`
 omits. The BEDs still use the rebuilt index for lengths.
 
 If the reference FASTA has been archived, a gather can still concatenate
-existing chromosome files using a complete `.fai`. Restore the FASTA before
-rebuilding the index, regenerating chromosome files or applying `--omit-from`
-to the rule that produced those files.
+unchanged chromosome files using a complete `.fai`. Keep the interval BEDs and
+`.snakemake` directory with the results. The workflow checks the BEDs and
+traces dependencies from each chromosome file back through the sample calls
+and reference index. It stops before gathering if an upstream job needs to
+rerun or if `--omit-from` excludes it. Restore the FASTA before retrying an
+interrupted call, forcing upstream work or changing `mq60_only` or
+`ref.calling_contigs`.
+
+The workflow checks recorded inputs and parameters even with
+`--rerun-triggers mtime`. For files supplied without Snakemake metadata,
+verify the original MQ60 setting yourself. The filenames alone cannot
+distinguish filtered and unfiltered calls.
 
 For a human reference, the numbered chromosomes, X, Y and mitochondrial
 chromosome get one job group each. Each auxiliary sequence shares a group with the preceding
