@@ -128,6 +128,7 @@ _cal_use_strand = _cal_child_strand or any(
 )
 
 _cal_source_stats = []
+_cal_colocated = []
 for _run_id, _rows in _cal_grouped.items():
     _run = _cal_runs[_run_id]
     _ref = _run["ref"]["sequence"]
@@ -141,10 +142,11 @@ for _run_id, _rows in _cal_grouped.items():
         _has_vcfs = all(p.is_file() for p in _vcfs if p.name.endswith(".vcf.gz"))
         if _missing and (_cal_manifest or _cal_ped_manifest or "source_dir" in _cal or _has_vcfs):
             raise ValueError("Incomplete calibration archive. Missing " + ", ".join(map(str, _missing)))
-        # Co-located saved calls are the comparison standard. Track changes as params
-        # so a changed calling rule cannot regenerate them in the calibration DAG.
+        # An audit alone must preserve saved decisions. Combined runs need the
+        # exact paths used by the producing rules, even for absolute manifest paths.
         if not _missing and Path(_run["output_dir"]).resolve() == Path(output_dir).resolve():
             for _path in _vcfs:
+                _cal_colocated.append(str(Path(output_dir) / _path.relative_to(_run["output_dir"])))
                 _stat = _path.stat()
                 _cal_source_stats.append((str(_path), _stat.st_size, _stat.st_mtime_ns))
         else:
@@ -164,9 +166,23 @@ for _path in _cal_protected:
         raise ValueError(f"Calibration input {_path} is inside the calibration output directory {_cal_dir}")
 
 
+def _calibration_call_inputs(wildcards):
+    if not _cal_colocated:
+        return []
+    # Snakemake 7 exposes the resolved targets when it evaluates input functions.
+    # Include implicit all, explicit rule/file combinations and cluster jobs.
+    dag = workflow.persistence.dag
+    names = {rule.name for rule in dag.targetrules} | dag.target_jobs_rules
+    audit_only = names <= {"calibrate_small_variants"} and all(
+        Path(target).resolve() == _cal_destination for target in dag.targetfiles
+    )
+    return [] if audit_only else list(dict.fromkeys(_cal_colocated))
+
+
 rule calibrate_small_variants:
     input:
         sources=list(dict.fromkeys(_cal_files)),
+        calls=_calibration_call_inputs,
         driver=workflow.source_path("../scripts/calibrate_small_variants.py"),
         helpers=_cal_helpers
     output:
@@ -174,7 +190,7 @@ rule calibrate_small_variants:
     params:
         source_args=lambda w: _cal_source_args,
         args=_cal_args,
-        archive_stats=lambda w: _cal_source_stats
+        archive_stats=lambda w, input: [] if input.calls else _cal_source_stats
     resources:
         mem_mb=4000,
         runtime=240

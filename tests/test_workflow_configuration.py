@@ -100,7 +100,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.assertIn("INFO/CHILD_ALT_STRAND_MIN", output)
         self.assertIn("FORMAT/SB --pair-logic exact -a output/slivar/GATK_FAM1.dnm.vcf.gz", output)
 
-    def test_calibrate_an_archived_run_without_scheduling_callers(self):
+    def calibration_archive(self):
         archived = self.work / "archived"
         for name in ("glnexus/FAM1.dv_combined.vcf.gz", "gatk_cgp/FAM1.cgp_norm.vcf.gz",
                      "gatk_genotype_gvcf_pb/FAM1.genotype_gvcf.g.vcf.gz", "slivar/DV_FAM1.dnm.vcf.gz",
@@ -115,6 +115,10 @@ class WorkflowConfigurationTests(unittest.TestCase):
                           "FAM1\tkid\tchr1\t105\tA\tC\tuncertain\n")
         self.config["calibration"] = {"enable": True, "reviews": str(review), "tp": None, "fp": "",
                                       "source_dir": str(archived), "reference_build": "toy"}
+        return archived
+
+    def test_calibrate_an_archived_run_without_scheduling_callers(self):
+        archived = self.calibration_archive()
         _, output = self.dryrun(targets=("calibrate_small_variants",))
         self.assertIn("rule calibrate_small_variants:", output)
         self.assertIn("--reviews", output)
@@ -128,6 +132,24 @@ class WorkflowConfigurationTests(unittest.TestCase):
         _, output = self.dryrun(targets=("calibrate_small_variants",), extra_args=("--forcerun", "call_dnm_dv", "--"))
         self.assertIn("rule calibrate_small_variants:", output)
         self.assertNotIn("rule call_dnm_dv:", output)
+
+    def test_calibration_waits_for_regenerated_calls_in_combined_runs(self):
+        archived = self.calibration_archive()
+        self.config["output_dir"] = str(archived)
+        del self.config["calibration"]["source_dir"]
+        # Make the original decision files older than the callable interval.
+        for path in (archived / "slivar").glob("*.vcf.gz"):
+            os.utime(path, (100, 100))
+        for targets in (("all",), ("calibrate_small_variants", str(archived / "dnm_vcf/FAM1.dnm.vcf.gz"))):
+            with self.subTest(targets=targets):
+                _, output = self.dryrun(targets=targets)
+                self.assertIn("rule call_dnm_dv:", output)
+                self.assertIn("rule call_dnm_gatk:", output)
+                job = output.split("rule calibrate_small_variants:", 1)[1].splitlines()
+                sources = next(line for line in job if line.strip().startswith("input:"))
+                for name in ("slivar/DV_FAM1.dnm.vcf.gz", "slivar/GATK_FAM1.dnm.vcf.gz",
+                             "GATK_DV/D_and_G.FAM1.dnm.vcf.gz"):
+                    self.assertIn(str(archived / name), sources)
 
     def test_manifest_uses_each_archive_and_pedigree(self):
         # FAM2 exists only in the second archived run, outside the controller PED directory.
