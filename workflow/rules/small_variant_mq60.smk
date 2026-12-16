@@ -24,7 +24,6 @@ rule small_variant_mq60_bam:
         bai=temp(_mq60_bam + ".bai")
     threads: config["threads"].get("small_variant_mq60_bam", 4)
     params:
-        workers=lambda w, threads: threads - 1,
         # Visit contigs in header order so the BAM can be indexed as it is written.
         multi_region="-M" if calling_contigs else "",
         contigs=calling_contigs
@@ -32,7 +31,7 @@ rule small_variant_mq60_bam:
     container: None if workflow.use_conda else tc_container("samtools", "docker://euformatics/samtools:1.19.2")
     shell:
         """
-        samtools view --no-PG -@ {params.workers} -T {input.ref:q} -b -e 'mapq == 60' \
+        samtools view --no-PG -@ $(({threads} - 1)) -T {input.ref:q} -b -e 'mapq == 60' \
             {params.multi_region} --write-index -o {output.bam:q}##idx##{output.bai:q} \
             {input.alignment:q} {params.contigs:q}
         """

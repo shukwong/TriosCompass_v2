@@ -24,13 +24,14 @@ if config["bam_input"]["reset_RG"]:
             output: output_dir + "/fixed-rg/{subj}.bam"
             threads: config["threads"]["replace_rg"]
             resources: mem_mb=16000
-            params: heap_mb=lambda w, resources: max(1, int(resources.mem_mb * 0.8))
             benchmark: output_dir + "/benchmark/replace_rg/{subj}.tsv"
             container: tc_container("picard", "docker://quay.io/biocontainers/picard:2.27.3--hdfd78af_0")
             shell:
                 """
                 unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS
-                picard -Xms1m -Xmx{params.heap_mb}m -XX:+UseSerialGC \
+                heap_mb=$(({resources.mem_mb} * 4 / 5))
+                if (( heap_mb < 1 )); then heap_mb=1; fi
+                picard -Xms1m -Xmx${{heap_mb}}m -XX:+UseSerialGC \
                     AddOrReplaceReadGroups I={input:q} O={output:q} \
                     RGLB=lib1 RGPL=illumina RGPU={wildcards.subj:q} \
                     RGSM={wildcards.subj:q} CREATE_INDEX=true

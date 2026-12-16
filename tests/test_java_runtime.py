@@ -91,7 +91,7 @@ with open(os.environ["TOOL_TRACE"], "a") as handle:
     handle.write(json.dumps({"tool": "java", "executable": sys.argv[0]}) + "\n")
 ''')
 
-    def run_gatk(self, use_conda):
+    def run_gatk(self, use_conda, mem_mb=16000):
         block = rule_block("gatk_hc.smk", "gatk_combine_gvcf")
         source = (RULES / "gatk_hc.smk").read_text()
         setup = ast.literal_eval(re.search(r'(?ms)^_gatk_setup = (""".*?""")', source).group(1))
@@ -100,8 +100,8 @@ with open(os.environ["TOOL_TRACE"], "a") as handle:
         selector = eval(expression, {"workflow": SimpleNamespace(use_conda=use_conda)})
         command = ShellFormatter().format(
             shell_from(block, {"_gatk_setup": setup}),
-            params=SimpleNamespace(use_conda=selector, java_heap_mb=12800, variants=["-V", "input.g.vcf.gz"],
-                                   intervals=[]),
+            params=SimpleNamespace(use_conda=selector, variants=["-V", "input.g.vcf.gz"], intervals=[]),
+            resources=SimpleNamespace(mem_mb=mem_mb),
             input=SimpleNamespace(ref="ref.fa"), output=SimpleNamespace(gvcf=str(self.output)), threads=2,
         )
         return subprocess.run(["bash", "-euo", "pipefail", "-c", command], cwd=self.work,
@@ -124,6 +124,24 @@ with open(os.environ["TOOL_TRACE"], "a") as handle:
         gatk = self.install_gatk(self.bindir)
         java = self.install_java(self.bindir)
         self.assert_gatk(self.run_gatk(False), gatk, java)
+
+    def test_gatk_heap_uses_the_executing_jobs_memory(self):
+        self.install_gatk(self.bindir)
+        self.install_java(self.bindir)
+        for memory, heap in ((512, 256), (1024, 768), (4096, 3277), (16000, 12800),
+                             (64000, 59904), (80000, 75904)):
+            with self.subTest(mem_mb=memory):
+                result = self.run_gatk(False, memory)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                call = json.loads(self.trace.read_text().splitlines()[-2])
+                self.assertIn(f"-Xmx{heap}m ", call["args"][1])
+
+    def test_gatk_rejects_insufficient_memory_before_launch(self):
+        for memory in (-1, 0, 256, 511):
+            with self.subTest(mem_mb=memory):
+                result = self.run_gatk(False, memory)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("at least 512 MB", result.stderr)
 
     def test_native_runtime_preserves_its_configured_java_home(self):
         gatk = self.install_gatk(self.bindir)
@@ -171,10 +189,13 @@ with open(os.environ["TOOL_TRACE"], "a") as handle:
             for allocation in (256, 1024, 16000):
                 with self.subTest(rule=name, mem_mb=allocation):
                     block = rule_block(filename, name)
-                    expression = re.search(r"(?m)\bheap_mb=(lambda .*)$", block).group(1)
-                    heap = eval(expression)(None, SimpleNamespace(mem_mb=allocation))
+                    resources = SimpleNamespace(mem_mb=allocation)
+                    params = SimpleNamespace(interval_arg=[])
+                    if name == "collectwgsmetrics":
+                        expression = re.search(r"(?m)\bheap_mb=(lambda .*)$", block).group(1)
+                        params.heap_mb = eval(expression.rstrip(","))(None, resources)
                     command = ShellFormatter().format(
-                        shell_from(block), params=SimpleNamespace(heap_mb=heap),
+                        shell_from(block), params=params, resources=resources,
                         input=(SimpleNamespace(bam="input reads.bam", ref="reference genome.fa")
                                if name == "collectwgsmetrics" else "input reads.bam"),
                         output=str(self.output), wildcards=SimpleNamespace(subj="sample"),
@@ -186,7 +207,7 @@ with open(os.environ["TOOL_TRACE"], "a") as handle:
                     call = json.loads(self.trace.read_text().splitlines()[-1])
                     self.assertEqual(call["program_args"][0], program)
                     self.assertIn("I=input reads.bam", call["program_args"])
-                    self.assertEqual(call["max_heap_bytes"], heap * 1024 ** 2)
+                    self.assertEqual(call["max_heap_bytes"], (allocation * 4 // 5) * 1024 ** 2)
                     self.assertLess(call["max_heap_bytes"], allocation * 1024 ** 2)
                     self.assertEqual(call["initial_heap_bytes"], 1024 ** 2)
                     self.assertLessEqual(call["initial_heap_bytes"], call["max_heap_bytes"])

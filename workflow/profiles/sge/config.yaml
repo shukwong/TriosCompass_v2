@@ -5,7 +5,8 @@ cluster-status: "sge-status.py"
 cluster-cancel: "sge-cancel.py"
 cluster-cancel-nargs: 20
 max-jobs-per-second: 0.1
-max-status-checks-per-second: 0.017
+# Snakemake shares this limit across all active jobs.
+max-status-checks-per-second: 0.5
 latency-wait: 180
 local-cores: 1
 
@@ -78,7 +79,6 @@ set-resources:
   - monstr_filter:mem_mb=20000
   - hipstr_recall:mem_mb=10000
 
-# Pass HH:MM:SS to Grid Engine's h_rt resource.
+# cluster.yaml supplies the fallback wall time when a rule has no time request.
 default-resources:
   - mem_mb=2000
-  - h_rt="10:00:00"

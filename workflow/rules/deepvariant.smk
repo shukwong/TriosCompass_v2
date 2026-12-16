@@ -44,7 +44,8 @@ if caller_backend("deepvariant") == "cpu":
         input:
             **_dv_inputs,
             ref=genome,
-            fai=genome_fai
+            fai=genome_fai,
+            check_contigs=workflow.source_path("../scripts/deepvariant_contigs.py")
         output: **_dv_cpu_outputs
         threads: config["threads"]["deepvariant_cpu"]
         resources: mem_mb=32000
@@ -52,6 +53,8 @@ if caller_backend("deepvariant") == "cpu":
         container: tc_container("deepvariant_cpu")
         params:
             regions=_dv_regions,
+            expected_file=lambda w, input: input.bed if _dv_scatter else input.fai,
+            requested=[] if _dv_scatter else calling_contigs,
             # Empty shards otherwise receive the DeepVariant sample name "default".
             sample=["--sample_name", "{subj}"] if _dv_scatter else []
         shell:
@@ -71,6 +74,7 @@ if caller_backend("deepvariant") == "cpu":
                 --num_shards {threads} {params.regions:q} {params.sample:q} --novcf_stats_report \
                 --intermediate_results_dir "$work" --output_vcf "$work/variants.vcf" \
                 --output_gvcf {output.gz:q}
+            python3 {input.check_contigs:q} {output.gz:q} {params.expected_file:q} {params.requested:q}
             """ + _dv_plain_output
 else:
     rule deepvariant_pb:
