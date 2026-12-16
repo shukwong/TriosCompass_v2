@@ -317,14 +317,53 @@ rule gatkhc_cpu_chrom:
         self.assertEqual(self.run_workflow(expected_exit=1), [])
         self.assertFalse((self.work / TARGET).exists())
 
+    def replace_prebuilt_bed(self, chrom, content):
+        # Exercise interval validation independently of mtime-based reruns.
+        bed = self.checkpoint.parent / f"{chrom}.bed"
+        previous = bed.stat()
+        bed.write_text(content)
+        os.utime(bed, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+
+    def test_detached_gather_accepts_equivalent_prebuilt_beds(self):
+        self.prepare_detached_gather()
+        self.replace_prebuilt_bed("chr1", "chr1\t0\t3\tregion1\n")
+        self.replace_prebuilt_bed("chr2", "chr2\t0\t3")
+        self.assertEqual(self.run_workflow(), ["gather", "tabix"])
+        with gzip.open(self.work / TARGET, "rt") as gathered:
+            self.assertEqual(gathered.read(), "chr1\t0\t3\nchr2\t0\t3\n")
+
     def test_detached_gather_rejects_mismatched_prebuilt_bed_without_metadata(self):
         self.prepare_detached_gather()
-        # Simulate an older prebuilt interval, keeping the same timestamps.
+        for content in ("chr1\t0\t3\nchrUn\t0\t3\n", "chr1\t1\t3\n", "chr1\t0\t2\tregion1\n"):
+            with self.subTest(content=content):
+                self.replace_prebuilt_bed("chr1", content)
+                self.assertEqual(self.run_workflow(expected_exit=1), [])
+                self.assertFalse((self.work / TARGET).exists())
+
+    def test_detached_until_ignores_stale_bed_outside_requested_jobs(self):
+        self.prepare_detached_gather()
         bed = self.checkpoint.parent / "chr1.bed"
-        previous = bed.stat()
-        bed.write_text("chr1\t0\t3\nchrUn\t0\t3\n")
-        os.utime(bed, ns=(previous.st_atime_ns, previous.st_mtime_ns))
-        self.assertEqual(self.run_workflow(expected_exit=1), [])
+        bed.unlink()
+        self.replace_prebuilt_bed("chr2", "chr2\t0\t2\n")
+        for boundary, output, expected in (
+            ("small_variant_scatter_index", self.checkpoint, FULL_INDEX),
+            (str(bed.relative_to(self.work)), bed, "chr1\t0\t3\n"),
+        ):
+            with self.subTest(boundary=boundary):
+                self.assertFalse(output.exists())
+                self.assertEqual(self.run_workflow("--until", boundary), [])
+                self.assertEqual(output.read_text(), expected)
+                self.assertEqual((bed.parent / "chr2.bed").read_text(), "chr2\t0\t2\n")
+                self.assertFalse((self.work / TARGET).exists())
+                self.assertFalse((self.work / (TARGET + ".tbi")).exists())
+
+    def test_detached_until_interval_rule_builds_beds_without_calling(self):
+        self.prepare_detached_gather()
+        beds = [self.checkpoint.parent / f"{chrom}.bed" for chrom in ("chr1", "chr2")]
+        for bed in beds:
+            bed.unlink()
+        self.assertEqual(self.run_workflow("--until", "small_variant_scatter_interval"), [])
+        self.assertEqual([bed.read_text() for bed in beds], ["chr1\t0\t3\n", "chr2\t0\t3\n"])
         self.assertFalse((self.work / TARGET).exists())
 
     def check_detached_selection(self, flag, boundary):

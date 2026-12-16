@@ -68,6 +68,11 @@ def _needs_initial_shards(dag):
     # Decide once, before this run starts creating its own job markers.
     if dag.untilrules or dag.untilfiles or dag.omitrules or dag.omitfiles:
         return True
+    return _has_incomplete_markers(dag)
+
+
+@lru_cache(maxsize=1)
+def _has_incomplete_markers(dag):
     if dag.ignore_incomplete:
         return False
     # Snakemake 7 stores interrupted jobs under its persistence directory.
@@ -76,6 +81,26 @@ def _needs_initial_shards(dag):
     # paths or enumerating the full metadata tree.
     with os.scandir(os.path.join(workflow.persistence.path, "incomplete")) as markers:
         return next(markers, None) is not None
+
+
+@lru_cache(maxsize=1)
+def _until_reference_only(dag):
+    # Snakemake expands input functions before pruning jobs for --until.
+    # Skip caller validation only if *all* boundaries precede the callers.
+    if not (dag.untilrules or dag.untilfiles):
+        return False
+    names = {"genome_faidx", "small_variant_scatter_index", "small_variant_scatter_interval"}
+    return dag.untilrules <= names and all(
+        any(workflow.get_rule(name).is_producer(path) for name in names)
+        for path in dag.untilfiles
+    )
+
+
+def _bed_matches(path, contigs):
+    # BED annotations and the final newline do not affect the intervals.
+    with open(path) as bed:
+        rows = [line.split()[:3] for line in bed if line.strip() and not line.startswith("#")]
+    return rows == [[name, "0", str(length)] for name, length in contigs]
 
 
 @lru_cache(maxsize=1)
@@ -99,26 +124,28 @@ def _scatter_names():
             return fasta_group_names(genome, calling_contigs)
         discovery.get()
     groups = chromosome_groups(genome_fai, calling_contigs)
-    if not os.path.isfile(genome):
+    if not os.path.isfile(genome) and not _until_reference_only(dag):
         # A prebuilt BED may have no Snakemake metadata. The same shard name
         # can cover different auxiliary contigs under a new calling_contigs.
         for chrom, contigs in groups.items():
             path = scatter_bed.format(chrom=chrom)
-            if os.path.isfile(path):
-                with open(path) as bed:
-                    if bed.read() != "".join(f"{name}\t0\t{length}\n" for name, length in contigs):
-                        raise ValueError(f"Restore {genome} to rebuild {path} for the requested contigs")
+            if os.path.isfile(path) and not _bed_matches(path, contigs):
+                raise ValueError(f"Restore {genome} to rebuild {path} for the requested contigs")
     return tuple(groups)
 
 
-def _check_existing_shards(paths):
+def _check_shard_jobs(paths, archived):
     from snakemake.common import Mode
     from snakemake.dag import DAG
 
     if workflow.mode in (Mode.cluster, Mode.subprocess):
         return  # The controller already checked these inputs before dispatch.
 
-    class ArchivedDAG(DAG):
+    dag = workflow.persistence.dag
+    if not archived and not _has_incomplete_markers(dag):
+        return
+
+    class ShardDAG(DAG):
         def collect_potential_dependencies(self, job, known_producers):
             # Snakemake normally drops a producer if its FASTA is unavailable
             # and its output exists. Keep every producer in this read-only
@@ -128,16 +155,43 @@ def _check_existing_shards(paths):
                 if dep.jobs or dep.file.exists:
                     yield dep
 
-    dag = workflow.persistence.dag
-    plan = ArchivedDAG(
-        workflow, rules=workflow.rules, targetfiles=set(paths), targetrules=set(),
+    plan = ShardDAG(
+        workflow, rules=workflow.rules, targetfiles=set(), targetrules=set(),
         dryrun=True, forcerules=dag.forcerules, forcefiles=dag.forcefiles,
         force_incomplete=dag.force_incomplete, ignore_incomplete=dag.ignore_incomplete,
     )
-    plan.init()
+    for path in paths:
+        job = plan.update(plan.file2jobs(path), file=path)
+        plan.targetjobs.add(job)
+        # A cached downstream result can outlive temp() trio VCFs. Still
+        # inspect their ancestors, but leave actual file needs to Snakemake.
+        if path not in job.temp_output:
+            plan.targetfiles.add(path)
+
+    if _has_incomplete_markers(dag):
+        # Snakemake 7 only checks markers for files that exist. A failed
+        # overwrite can remove every output before producing the first one.
+        persistence = workflow.persistence
+        for job in plan.jobs:
+            for output in job.output:
+                if not output.exists and persistence._exists_record(persistence._incomplete_path, output):
+                    if archived:
+                        raise ValueError(f"Restore {genome} to retry interrupted {job.rule.name} ({output})")
+                    if not dag.force_incomplete:
+                        raise FileNotFoundError(f"Interrupted output {output}. Retry with --rerun-incomplete")
+                    dag.forcefiles.add(output)
+
+    if not archived:
+        return
+    # Match DAG.init() when comparing saved software environments. These
+    # calls register the environment definitions without installing anything.
+    plan.check_incomplete()
+    plan.update_container_imgs()
+    plan.update_conda_envs()
+    plan.update_needrun()
     # Check omissions against the full graph before any selection can prune
-    # upstream jobs. A sample caller can sit several steps behind a trio VCF.
-    for job in plan.jobs:
+    # upstream jobs. Report the root cause before any downstream reruns.
+    for job in reversed(plan.jobs):
         if dag.in_omitfrom(job):
             raise ValueError(f"Restore {genome} to apply --omit-from to {job.rule.name}")
         if plan.needrun(job):
@@ -155,11 +209,29 @@ def _check_existing_shards(paths):
 
 def ordered_shards(pattern):
     def inputs(wildcards):
-        paths = [pattern.format(chrom=chrom, **dict(wildcards.items()))
-                 for chrom in _scatter_names()]
-        if not os.path.isfile(genome):
-            _check_existing_shards(paths)
-        return paths
+        from snakemake.exceptions import RuleException, WorkflowError
+
+        dag = workflow.persistence.dag
+        archived = not os.path.isfile(genome)
+        if archived and _until_reference_only(dag):
+            # Concrete files and non-wildcard rules are already targets.
+            # The interval rule itself needs concrete BED paths to expand.
+            if "small_variant_scatter_interval" in dag.untilrules:
+                return [scatter_bed.format(chrom=chrom) for chrom in _scatter_names()]
+            return []
+        try:
+            paths = [pattern.format(chrom=chrom, **dict(wildcards.items()))
+                     for chrom in _scatter_names()]
+            _check_shard_jobs(paths, archived)
+            return paths
+        except (ValueError, RuleException, WorkflowError) as error:
+            if not archived:
+                raise
+            # Snakemake 7 can discard a producer with an input-function
+            # error when a downstream file already exists (e.g. gatk_cgp).
+            # Report the unavailable FASTA as a missing file so the error
+            # propagates even through a cached normalized VCF.
+            raise FileNotFoundError(f"Reference FASTA unavailable ({genome}). {error}") from error
     return inputs
 
 

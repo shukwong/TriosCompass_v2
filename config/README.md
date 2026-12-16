@@ -225,10 +225,22 @@ If the reference FASTA has been archived, a gather can still concatenate
 unchanged chromosome files using a complete `.fai`. Keep the interval BEDs and
 `.snakemake` directory with the results. The workflow checks the BEDs and
 traces dependencies from each chromosome file back through the sample calls
-and reference index. It stops before gathering if an upstream job needs to
-rerun or if `--omit-from` excludes it. Restore the FASTA before retrying an
-interrupted call, forcing upstream work or changing `mq60_only` or
+and reference index. These checks also apply when a downstream DNM job
+can use a previously normalized VCF. If an upstream job needs to rerun or
+`--omit-from` excludes it, the workflow stops before producing new calls.
+Restore the FASTA before forcing upstream work or changing `mq60_only` or
 `ref.calling_contigs`.
+
+For an interrupted call, restore the FASTA and use `--rerun-incomplete`
+(enabled in the SGE profile). Keep the incomplete markers even if the
+caller failed before writing the gVCF or its index. The workflow can then
+retry the affected sample before gathering. Ordinary cleanup of temporary
+files leaves no such markers.
+
+An archived BED must match the requested contigs and coordinates in order.
+Extra annotation columns and a missing final newline are accepted. You can
+still use `--until small_variant_scatter_index` or `--until` with a specific
+interval BED to prepare those files without validating unrelated BEDs.
 
 The workflow checks recorded inputs and parameters even with
 `--rerun-triggers mtime`. For files supplied without Snakemake metadata,
