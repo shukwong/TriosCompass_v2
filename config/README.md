@@ -224,7 +224,10 @@ omits. The BEDs still use the rebuilt index for lengths.
 With the FASTA archived, keep the complete `.fai`, interval BEDs and
 `.snakemake` directory with the results. If all GLnexus chromosome VCFs
 are ready, the DeepVariant DNM target can build or refresh the combined
-trio VCF and run slivar in one invocation.
+trio VCF and run slivar in one invocation. If you restrict the controller
+with `--allowed-rules`, include `deepvariant_trio_gather` to permit a refresh.
+With only `call_dnm_dv` allowed, the workflow can reuse a current combined
+VCF but stops if it needs rebuilding, even when the FASTA is available.
 
 For GATK, use `--until gatk_trio_gather` or `--until` with the specific
 gathered trio VCF to stop before normalization. This leaves any incomplete

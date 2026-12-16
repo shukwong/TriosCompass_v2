@@ -153,7 +153,7 @@ def _scatter_names():
     return tuple(groups)
 
 
-def _check_call_jobs(paths, archived):
+def _check_call_jobs(paths, archived, caller):
     from snakemake.common import Mode
     from snakemake.dag import DAG
 
@@ -161,7 +161,13 @@ def _check_call_jobs(paths, archived):
         return  # The controller already checked these inputs before dispatch.
 
     dag = workflow.persistence.dag
-    if not archived and not _has_incomplete_markers(dag):
+    # The validation plan sees all rules. A restricted controller may
+    # treat the combined VCF as an external input even with the FASTA online.
+    gather_excluded = (
+        caller == "deepvariant" and workflow.get_rule("deepvariant_trio_gather") not in dag.rules
+    )
+    check_cache = archived or gather_excluded
+    if not check_cache and not _has_incomplete_markers(dag):
         return
 
     class CallDAG(DAG):
@@ -194,13 +200,17 @@ def _check_call_jobs(paths, archived):
         for job in plan.jobs:
             for output in job.output:
                 if not output.exists and persistence._exists_record(persistence._incomplete_path, output):
+                    if gather_excluded:
+                        raise FileNotFoundError(
+                            f"Interrupted {job.rule.name} ({output}). Remove --allowed-rules to retry"
+                        )
                     if archived:
                         raise ValueError(f"Restore {genome} to retry interrupted {job.rule.name} ({output})")
                     if not dag.force_incomplete:
                         raise FileNotFoundError(f"Interrupted output {output}. Retry with --rerun-incomplete")
                     dag.forcefiles.add(output)
 
-    if not archived:
+    if not check_cache:
         return
     # Match DAG.init() when comparing saved software environments. These
     # calls register the environment definitions without installing anything.
@@ -208,6 +218,13 @@ def _check_call_jobs(paths, archived):
     plan.update_container_imgs()
     plan.update_conda_envs()
     plan.update_needrun()
+    if gather_excluded and any(plan.needrun(job) for job in plan.targetjobs):
+        raise FileNotFoundError(
+            f"Cannot refresh {paths[0]}. Remove --allowed-rules or include deepvariant_trio_gather"
+        )
+    if not archived:
+        return
+
     # Check omissions against the full graph before any selection can prune
     # upstream jobs. Report the root cause before any downstream reruns.
     for job in reversed(plan.jobs):
@@ -278,7 +295,7 @@ def _checked_call_inputs(pattern, *, caller=None):
                 if archived and _checkpoint_omitted(dag):
                     raise ValueError("Cannot reuse cached calls with the scatter checkpoint omitted")
                 paths = [pattern.format(**dict(wildcards.items()))]
-            _check_call_jobs(paths, archived)
+            _check_call_jobs(paths, archived, caller)
             return paths if shards else paths[0]
         except (ValueError, RuleException, WorkflowError) as error:
             if not archived:

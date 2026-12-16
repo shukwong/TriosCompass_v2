@@ -456,12 +456,12 @@ esac""",
         with gzip.open(self.work / path, "rt") as source:
             return [row.split("\t")[4] for row in source if not row.startswith("#")]
 
-    def check_dnm_blocked(self, *args):
+    def check_dnm_blocked(self, *args, expected_error="Reference FASTA unavailable"):
         calls = (self.work / "invocations").read_text()
         result = self.invoke_trio(self.dnm_target, *args)
         log = result.stdout + result.stderr
         self.assertEqual(result.returncode, 1, log)
-        self.assertIn("Reference FASTA unavailable", log)
+        self.assertIn(expected_error, log)
         self.assertFalse((self.work / self.dnm_target).exists(), log)
         self.assertEqual((self.work / "invocations").read_text(), calls, log)
 
@@ -577,7 +577,7 @@ esac""",
         self.check_archived_until_gather(["T", "G"])
         self.assertTrue(all(marker.exists() for marker in markers))
 
-    def prepare_archived_dv_chromosome(self):
+    def prepare_dv_chromosome(self, *, archive=True):
         configfile, _ = self.prepare_gatk_programs(scatter=True)
         self.config["deepvariant"] = {"backend": "cpu"}
         configfile.write_text(self.yaml.safe_dump(self.config))
@@ -598,25 +598,57 @@ esac""",
                           "chr1\t10\t.\tA\tC\t99\tPASS\t.\n")
             (self.work / (path + ".tbi")).touch()
         (self.work / "invocations").touch()
-        self.ref.unlink()
+        if archive:
+            self.ref.unlink()
 
     def test_archived_dv_dnm_gathers_complete_chromosomes(self):
-        self.prepare_archived_dv_chromosome()
+        self.prepare_dv_chromosome()
         self.run_local_trio(target=self.dnm_target)
         self.assertEqual(self.cached_alts(self.gather_target), ["C"])
         self.assertTrue((self.work / (self.gather_target + ".tbi")).exists())
         self.assertEqual(self.cached_alts(self.dnm_target), ["C"])
 
     def test_archived_dv_dnm_refreshes_updated_joint_chromosome(self):
-        self.prepare_archived_dv_chromosome()
+        self.prepare_dv_chromosome()
         self.run_local_trio(target=self.gather_target)
         self.update_shard_alt("output/glnexus_dv_chrom/FAM1/chr1.vcf.gz", "C", "G")
         self.run_local_trio(target=self.dnm_target)
         self.assertEqual(self.cached_alts(self.gather_target), ["G"])
         self.assertEqual(self.cached_alts(self.dnm_target), ["G"])
 
+    def check_restricted_stale_gather(self, *, archive):
+        self.prepare_dv_chromosome(archive=archive)
+        self.run_local_trio(target=self.gather_target)
+        self.update_shard_alt("output/glnexus_dv_chrom/FAM1/chr1.vcf.gz", "C", "G")
+        # The validation plan sees the pending gather, but the controller
+        # cannot run it. Never let slivar consume the old C allele.
+        self.check_dnm_blocked("--allowed-rules", "call_dnm_dv",
+                               expected_error="Remove --allowed-rules or include deepvariant_trio_gather")
+        self.assertEqual(self.cached_alts(self.gather_target), ["C"])
+
+    def test_archived_dv_restricted_controller_blocks_stale_gather(self):
+        self.check_restricted_stale_gather(archive=True)
+
+    def test_dv_restricted_controller_blocks_stale_gather_with_reference(self):
+        self.check_restricted_stale_gather(archive=False)
+
+    def test_archived_dv_restricted_controller_reuses_current_gather(self):
+        self.prepare_dv_chromosome()
+        self.run_local_trio(target=self.gather_target)
+        self.run_local_trio("--allowed-rules", "call_dnm_dv", target=self.dnm_target)
+        self.assertEqual(self.cached_alts(self.dnm_target), ["C"])
+
+    def test_archived_dv_restricted_controller_can_refresh_gather(self):
+        self.prepare_dv_chromosome()
+        self.run_local_trio(target=self.gather_target)
+        self.update_shard_alt("output/glnexus_dv_chrom/FAM1/chr1.vcf.gz", "C", "G")
+        self.run_local_trio("--allowed-rules", "call_dnm_dv", "deepvariant_trio_gather",
+                            target=self.dnm_target)
+        self.assertEqual(self.cached_alts(self.gather_target), ["G"])
+        self.assertEqual(self.cached_alts(self.dnm_target), ["G"])
+
     def test_archived_dv_dnm_rejects_selected_or_interrupted_gather(self):
-        self.prepare_archived_dv_chromosome()
+        self.prepare_dv_chromosome()
         for flag in ("--omit-from", "--forcerun"):
             self.check_dnm_blocked(flag, "deepvariant_trio_gather")
         fail = self.work / "fail-gather"
@@ -627,6 +659,8 @@ esac""",
         markers = self.incomplete_markers((self.gather_target, self.gather_target + ".tbi"))
         self.assertTrue(all(marker.exists() for marker in markers))
         self.check_dnm_blocked()
+        self.check_dnm_blocked("--allowed-rules", "call_dnm_dv",
+                               expected_error="Interrupted deepvariant_trio_gather")
         self.assertTrue(all(marker.exists() for marker in markers))
 
     def test_archived_trio_rejects_changed_mq60_inputs(self):
