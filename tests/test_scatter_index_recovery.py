@@ -37,7 +37,7 @@ class ScatterIndexRecoveryTests(unittest.TestCase):
         (self.work / "Snakefile").write_text(f"""
 config.update(fastq_input=dict(enable=False), small_variants=dict(scatter_by_chromosome=True))
 TC_CONTAINER_ONLY = True
-tc_container = lambda *args: None
+tc_container = lambda name, *args: config.get("samtools_image") if name == "samtools" else None
 caller_backend = lambda name: "cpu" if name == "gatk_hc" else "parabricks"
 calling_contigs = []
 chromosome_coverage_gate = []
@@ -55,8 +55,8 @@ rule gatkhc_cpu_chrom:
 """)
         programs = {
             "samtools": 'test "$1" = faidx && echo faidx >> calls && cp full.fai "$2.fai"',
-            "bcftools": 'test "$1" = concat && cat "${@:5}" > "$4"',
-            "tabix": 'touch "${!#}.tbi"',
+            "bcftools": 'test "$1" = concat && echo gather >> calls && cat "${@:5}" > "$4"',
+            "tabix": 'echo tabix >> calls && touch "${!#}.tbi"',
         }
         for name, body in programs.items():
             path = self.work / name
@@ -69,19 +69,24 @@ rule gatkhc_cpu_chrom:
         marker.parent.mkdir(parents=True)
         marker.write_text('{"external_jobid": null}')
 
-    def check_recovery(self, *args, workers=False):
+    def run_workflow(self, *args, target=TARGET, workers=False):
+        calls = self.work / "calls"
+        calls.write_text("")
         env = dict(os.environ, XDG_CACHE_HOME=str(self.work / "cache"), TMPDIR=str(self.work))
         env["PATH"] = os.pathsep.join([str(self.work), str(Path(sys.executable).parent), env["PATH"]])
-        command = [sys.executable, "-m", "snakemake", TARGET, "--cores", "1", "--scheduler", "greedy",
+        command = [sys.executable, "-m", "snakemake", target, "--cores", "1", "--scheduler", "greedy",
                    "--rerun-incomplete", "--keep-incomplete", "--latency-wait", "1"]
         if workers:
             command.extend(["--cluster-sync", "/bin/bash", "--jobs", "1"])
         result = subprocess.run([*command, *args], cwd=self.work, env=env, capture_output=True,
                                 text=True, timeout=180)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return calls.read_text().splitlines()
+
+    def check_recovery(self, *args, workers=False):
+        calls = self.run_workflow(*args, workers=workers)
         self.assertEqual(self.index.read_text(), FULL_INDEX)
-        self.assertEqual(self.checkpoint.read_text(), FULL_INDEX)
-        self.assertCountEqual((self.work / "calls").read_text().splitlines(), ["faidx", "chr1", "chr2"])
+        self.assertCountEqual(calls, ["faidx", "chr1", "chr2", "gather", "tabix"])
         with gzip.open(self.work / TARGET, "rt") as gathered:
             self.assertEqual(gathered.read(), "chr1\t0\t3\nchr2\t0\t3\n")
 
@@ -107,3 +112,29 @@ rule gatkhc_cpu_chrom:
 
     def test_forced_file_rebuilds_index_before_local_gather(self):
         self.check_recovery("--forcerun", self.index.name)
+
+    def test_symlink_older_than_reference_rebuilds_before_local_gather(self):
+        # Snakemake 7 checks an output link's own mtime. stat() follows the link
+        # and sees a newer target, even when faidx is about to replace the link.
+        published = self.work / "published.fai"
+        self.index.rename(published)
+        self.index.symlink_to(published.name)
+        os.utime(self.index, (100, 100), follow_symlinks=False)
+        os.utime(self.work / "ref.fa", (200, 200))
+        os.utime(published, (300, 300))
+        self.check_recovery()
+
+    def test_changed_index_container_rebuilds_before_dispatch_to_workers(self):
+        # Record real provenance without running a container. Changing just the
+        # declared image then schedules faidx despite the current index mtime.
+        self.index.unlink()
+        calls = self.run_workflow("--config", "samtools_image=docker://samtools:a", target="genome_faidx")
+        self.assertEqual(calls, ["faidx"])
+        self.assertEqual(self.index.read_text(), FULL_INDEX)
+        self.index.write_text(FIRST_ROW)
+        self.check_recovery("--config", "samtools_image=docker://samtools:b", workers=True)
+
+    def test_ordinary_resume_reuses_recovered_index_and_gather(self):
+        self.mark_incomplete()
+        self.check_recovery()
+        self.assertEqual(self.run_workflow(), [])

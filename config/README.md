@@ -168,8 +168,10 @@ path remains available. In a site copy, replace `cluster-sync` with
 `max-status-checks-per-second`. Review the PE, memory and GPU mappings in
 `cluster.yaml` before using that copy. The asynchronous status hook requires
 both `failed` and `exit_status` to be zero in the latest matching master job
-record. It allows up to ten minutes for missing or incomplete accounting
-records before reporting failure.
+record. If the job leaves `qstat` during migration or rescheduling
+(`qacct` field `failed` equal to 24 or 25), the hook waits for the next
+attempt. It allows up to ten minutes for a final accounting record to
+appear before reporting failure. This does not change synchronous submission.
 
 ### Parallelize CPU calling by chromosome on SGE
 
@@ -202,11 +204,13 @@ gatk_hc:
 ```
 
 With `calling_contigs: []`, the workflow assigns every sequence in the
-reference index to one BED. Chromosome discovery waits for a missing or
-outdated index to be built, including when resuming an incomplete indexing
-job or forcing `genome_faidx` to rerun. For a human
-reference, the numbered chromosomes, X, Y and mitochondrial chromosome get
-one job group each. Each auxiliary sequence shares a group with the preceding
+reference index to one BED. Chromosome discovery waits for any
+`genome_faidx` job Snakemake schedules, including rebuilds triggered by a
+changed samtools image, a symlink timestamp or an interrupted indexing job.
+A dry run can show all chromosome jobs when the index is already current.
+When a rebuild is pending, the chromosome list is determined after it finishes.
+For a human reference, the numbered chromosomes, X, Y and mitochondrial
+chromosome get one job group each. Each auxiliary sequence shares a group with the preceding
 chromosome in reference order (leading sequences share the first group).
 For an explicit list such as `[chr5, chr14]`, the workflow requests only the
 listed contigs and assigns each its own job. The BED under `call_dnm.interval`

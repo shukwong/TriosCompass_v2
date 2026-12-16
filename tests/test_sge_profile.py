@@ -166,6 +166,7 @@ class SgeStatusTests(unittest.TestCase):
             ("failed 0\nexit_status 0", "success"),
             ("failed 37 : qmaster enforced h_rt\nexit_status 0", "failed"),
             ("failed 0\nexit_status 137", "failed"),
+            ("failed 0\nexit_status 25", "failed"),
             ("failed 11 : before job", "failed"),
             ("", None),
             ("failed 0", None),
@@ -208,6 +209,35 @@ class SgeStatusTests(unittest.TestCase):
                 call(("qstat", "-s", "prs"), timeout=30),
                 call(("qacct", "-j", "42"), timeout=30),
             ] * 2)
+
+    def test_migration_and_rescheduling_wait_for_the_final_attempt(self):
+        master = b"========\njobnumber 42\npe_taskid NONE\n"
+        success = master + b"failed 0\nexit_status 0\n"
+        for transition, final, expected in (
+            (b"failed 24 : Migrating\nexit_status 0\n", success, "success"),
+            (b"failed 25 : Rescheduling\nexit_status 99\n",
+             master + b"failed 37\nexit_status 0\n", "failed"),
+        ):
+            pending = success + master + transition
+            marker = Mock()
+            with self.subTest(transition=transition), patch("subprocess.check_output", side_effect=[
+                    b"", pending, b"", pending + final]):
+                self.assertEqual(self.status.job_status(42, marker), "running")
+                marker.touch.assert_called_once_with(exist_ok=False)
+                marker.unlink.assert_not_called()
+                self.assertEqual(self.status.job_status(42, marker), expected)
+                marker.unlink.assert_called_once()
+
+    def test_stalled_rescheduling_expires_after_the_accounting_grace_period(self):
+        marker = Mock()
+        marker.touch.side_effect = FileExistsError
+        marker.stat.return_value.st_mtime = 1000
+        with patch("subprocess.check_output", side_effect=[b"", b"failed 25\nexit_status 0"]), \
+                patch("time.time", return_value=1000 + self.status.ACCOUNTING_GRACE_SECONDS), \
+                patch("sys.stderr"):
+            self.assertEqual(self.status.job_status(42, marker), "failed")
+            marker.touch.assert_called_once_with(exist_ok=False)
+            marker.unlink.assert_called_once()
 
     def test_incomplete_accounting_has_a_finite_grace_period(self):
         marker = Mock()

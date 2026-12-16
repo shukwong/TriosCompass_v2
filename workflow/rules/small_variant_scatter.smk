@@ -34,19 +34,18 @@ if _scatter_enabled:
 
 @lru_cache(maxsize=1)
 def _scatter_names():
-    # Snakemake 7 resolves force requests before expanding inputs, but adds
-    # incomplete files to forcefiles only after that first expansion. Check
-    # both before parsing a potentially truncated index, even if it is new.
+    # Defer the first expansion until Snakemake has decided which jobs need
+    # to run. Only Snakemake knows all rebuild triggers, including provenance.
     dag = workflow.persistence.dag
-    # This rule has no wildcards, so its output is already the concrete .fai.
-    faidx = workflow.get_rule("genome_faidx")
     if not os.path.isfile(genome_fai):
         # Snakemake can otherwise skip a missing intermediate when an old
         # checkpoint copy exists. Require the real index before discovery.
         dag.forcefiles.add(genome_fai)
-    if (faidx in dag.forcerules or genome_fai in dag.forcefiles
-            or os.stat(genome_fai).st_mtime_ns < os.stat(genome).st_mtime_ns
-            or (not dag.ignore_incomplete and workflow.persistence.incomplete(faidx))):
+    # Snakemake 7 sets future_output after the initial DAG pass. A prebuilt
+    # index can then expand the complete plan even during a dry run. If faidx
+    # is pending, wait for its downstream checkpoint before reading any rows.
+    if checkpoints.future_output is None or any(
+            job.rule.name == "genome_faidx" for job in dag.needrun_jobs()):
         checkpoints.small_variant_scatter_index.get()
     return tuple(chromosome_groups(genome_fai, calling_contigs))
 

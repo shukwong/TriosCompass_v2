@@ -39,6 +39,10 @@ def accounting_status(text, jobid):
         # A scheduler failure may include a diagnostic after the numeric code
         # and can leave the script's exit status at zero or unset.
         failed = re.fullmatch(r"([0-9]+)(?:\s*:.*)?", fields.get("failed", ""))
+        # Migration (24) and rescheduling (25) signal another attempt.
+        # Ignore that attempt's exit status while the next record is pending.
+        if failed and int(failed[1]) in (24, 25):
+            return None
         exited = re.fullmatch(r"([0-9]+)", fields.get("exit_status", ""))
         if any(code and int(code[1]) != 0 for code in (failed, exited)):
             return "failed"
@@ -84,7 +88,7 @@ def job_status(jobid, marker=None):
     except FileExistsError:
         if time.time() - marker.stat().st_mtime >= ACCOUNTING_GRACE_SECONDS:
             marker.unlink()
-            print(f"No complete qacct record for job {jobid} after "
+            print(f"No terminal qacct record for job {jobid} after "
                   f"{ACCOUNTING_GRACE_SECONDS}s", file=sys.stderr)
             return "failed"
     except OSError as exc:
