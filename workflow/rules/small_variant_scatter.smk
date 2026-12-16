@@ -254,6 +254,39 @@ def _check_call_jobs(paths, archived, excluded):
             raise ValueError(f"Restore {genome} to rerun {job.rule.name} with changed inputs or parameters")
 
 
+def _gatk_until_inputs(dag, fam):
+    # Snakemake 7 evaluates the DNM input before pruning jobs for --until.
+    # Only bypass normalization when every stop is upstream and --omit-from
+    # cannot reselect downstream jobs. Keep excluded producers out of the plan.
+    if not (dag.untilfiles or dag.untilrules) or dag.omitrules or dag.omitfiles:
+        return None
+    upstream = {
+        "genome_faidx", "genome_dict", "small_variant_scatter_index",
+        "small_variant_scatter_interval", "gatk_trio_gather",
+        _hc_sample_job, _hc_combine_job, _hc_genotype_job,
+        "gatkhc_pb", "gatk_genotype_gvcf_pb",
+    }
+    allowed = upstream.intersection(producer.name for producer in dag.rules)
+    if not _until_only(dag, allowed):
+        return None
+
+    # Concrete files and non-wildcard rules are already independent targets.
+    # A wildcard rule needs one real dependency per matching job, even if
+    # --allowed-rules has hidden the intermediate gather or normalization.
+    paths = []
+    for name in sorted(dag.untilrules):
+        producer = workflow.get_rule(name)
+        if not producer.has_wildcards():
+            continue
+        values = {"fam": fam}
+        if "subj" in producer.wildcard_names:
+            values["subj"] = [person.id for person in families[fam]]
+        if "chrom" in producer.wildcard_names:
+            values["chrom"] = _scatter_names()
+        paths.extend(expand(str(producer.output[0]), **values))
+    return paths
+
+
 def _checked_call_inputs(pattern, *, stages=(), scatter=True):
     shards = not stages
 
@@ -264,6 +297,11 @@ def _checked_call_inputs(pattern, *, stages=(), scatter=True):
         archived = not os.path.isfile(genome)
         excluded = {name for name in stages if workflow.get_rule(name) not in dag.rules}
         try:
+            if excluded and not archived and "gatk_cgp" in stages:
+                selected = _gatk_until_inputs(dag, wildcards.fam)
+                if selected is not None:
+                    return selected
+
             if not scatter:
                 # Unsplit GATK also normalizes the trio, but has no scatter
                 # checkpoint. Leave normal runs to Snakemake.
@@ -285,8 +323,7 @@ def _checked_call_inputs(pattern, *, stages=(), scatter=True):
                     return [scatter_bed.format(chrom=chrom) for chrom in _scatter_names()]
                 return []
 
-            if ("gatk_trio_gather" in stages and "gatk_trio_gather" not in excluded
-                    and (archived or "gatk_cgp" in excluded)
+            if (archived and "gatk_trio_gather" in stages and "gatk_trio_gather" not in excluded
                     and not (dag.omitrules or dag.omitfiles)
                     and _until_only(dag, {"gatk_trio_gather"})):
                 # Concrete files are already targets. A rule boundary needs

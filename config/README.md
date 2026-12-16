@@ -235,6 +235,14 @@ it with the reference FASTA. If chromosome calls have changed, also allow
 `gatk_trio_gather` to rebuild the trio first. Removing `--allowed-rules`
 lets Snakemake run all required steps.
 
+With the FASTA available, a restricted GATK run can stop at a reference
+index, interval BED, or chromosome call even if normalization is stale.
+For example, use `--until gatk_genotype_gvcf_cpu_chrom` for all selected
+chromosomes or `--until` with a chromosome VCF path for just that file.
+Allow the requested rules and any prerequisites that need rebuilding.
+If you also request a DNM output in `--until` or use `--omit-from`, the
+workflow retains the full checks for stale calls.
+
 Use `--until gatk_trio_gather` or `--until` with the specific
 gathered trio VCF to stop before normalization. This leaves any incomplete
 normalization records in place for a later retry. A full DNM run still

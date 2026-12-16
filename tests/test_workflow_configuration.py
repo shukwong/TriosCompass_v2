@@ -596,6 +596,76 @@ esac""",
         self.assertEqual(self.cached_alts(self.normalized_target), ["T", "G"])
         self.assertFalse((self.work / self.dnm_target).exists())
 
+    def check_gatk_restricted_until(self, target, rule, *, by_rule=False, scatter=True):
+        self.prepare_cached_trio(normalize=True, scatter=scatter)
+        self.update_shard_alt(self.gather_target, "T", "C")
+
+        # The stale normalization and its index must survive an upstream stop.
+        def downstream():
+            return [(path.read_bytes(), path.stat().st_mtime_ns) for path in self.trio_outputs]
+
+        before = downstream()
+        output = self.work / target
+        output.unlink(missing_ok=True)  # The checkpoint copy may never have been needed.
+        result = self.invoke_trio(self.dnm_target, "--until", rule if by_rule else target,
+                                  "--allowed-rules", "call_dnm_gatk", rule)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertGreater(output.stat().st_size, 0)
+        self.assertEqual(downstream(), before)
+        self.assertFalse((self.work / self.dnm_target).exists())
+        return output
+
+    def test_gatk_restricted_until_chromosome_vcf(self):
+        shard = self.check_gatk_restricted_until("output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz",
+                                                "gatk_genotype_gvcf_cpu_chrom")
+        self.assertEqual(self.cached_alts(shard), ["T", "G"])
+        self.assertEqual(self.cached_alts(self.gather_target), ["C", "G"])
+
+    def test_gatk_restricted_until_interval_bed(self):
+        bed = self.check_gatk_restricted_until("output/small_variant_intervals/chr1.bed",
+                                              "small_variant_scatter_interval")
+        self.assertEqual(bed.read_text().split(), ["chr1", "0", "1000"])
+
+    def test_gatk_restricted_until_scatter_index(self):
+        index = self.check_gatk_restricted_until("output/small_variant_intervals/reference.fai",
+                                                "small_variant_scatter_index")
+        self.assertEqual(index.read_bytes(), Path(str(self.ref) + ".fai").read_bytes())
+
+    def test_gatk_restricted_until_chromosome_rule(self):
+        shard = self.check_gatk_restricted_until("output/gatkhc_cpu_chrom/chr1/kid.g.vcf.gz",
+                                                "gatkhc_cpu_chrom", by_rule=True)
+        self.assertEqual(self.cached_alts(shard), ["T", "G"])
+
+    def test_gatk_restricted_until_genotype_rule_restores_selected_chromosomes(self):
+        self.configure_scatter_reference()
+        self.config["ref"]["calling_contigs"] = ["chr1", "chr2"]
+        self.prepare_cached_trio(normalize=True, keep_temp=False)
+        self.update_shard_alt(self.gather_target, "T", "C")
+        directory = self.work / "output/gatk_genotype_gvcf_cpu_chrom/FAM1"
+        self.assertFalse(list(directory.glob("*.vcf.gz")))
+        rule = "gatk_genotype_gvcf_cpu_chrom"
+        result = self.invoke_trio(self.dnm_target, "--until", rule,
+                                  "--allowed-rules", "call_dnm_gatk", rule)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertCountEqual([p.name for p in directory.glob("*.vcf.gz")], ["chr1.vcf.gz", "chr2.vcf.gz"])
+        self.assertEqual(self.cached_alts(self.gather_target), ["C", "G", "C", "G"])
+        self.assertEqual(self.cached_alts(self.normalized_target), ["T", "G", "T", "G"])
+        self.assertFalse((self.work / self.dnm_target).exists())
+
+    def test_gatk_restricted_until_unsplit_combine(self):
+        trio = self.check_gatk_restricted_until("output/gatk_combine_gvcf/FAM1.combine_gvcf.g.vcf.gz",
+                                               "gatk_combine_gvcf", scatter=False)
+        self.assertEqual(self.cached_alts(trio), ["T", "G"])
+
+    def test_gatk_restricted_until_keeps_downstream_checks(self):
+        self.prepare_cached_trio(normalize=True)
+        self.update_shard_alt(self.gather_target, "T", "C")
+        bed = "output/small_variant_intervals/chr1.bed"
+        for extra in ((self.dnm_target,), ("--omit-from", "call_dnm_gatk")):
+            with self.subTest(extra=extra):
+                self.check_dnm_blocked("--until", bed, *extra, "--allowed-rules", "call_dnm_gatk",
+                                       "small_variant_scatter_interval", expected_error="include gatk_cgp")
+
     def test_gatk_restricted_controller_retries_only_interrupted_normalization(self):
         _, markers = self.interrupt_trio_stage("normalize")
         self.check_dnm_blocked("--allowed-rules", "call_dnm_gatk",
