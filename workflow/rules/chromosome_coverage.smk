@@ -37,12 +37,12 @@ if _coverage_settings.get("enable", True):
         def _coverage_index(w):
             bam = get_bam_by_subj(w)
             if not config["fastq_input"]["enable"] and not config["bam_input"]["reset_RG"]:
-                # Archives may preserve index and alignment with different copy times.
-                # Prefer the most recently updated usable sidecar. HTSlib emits its
-                # usual warning if an external index predates the alignment.
+                # An older index can silently omit reads added to a replacement BAM or CRAM.
                 indexes = [p for p in _sidecars(bam) if os.path.isfile(p) and os.path.getsize(p) > 0]
-                if indexes:
-                    return max(indexes, key=os.path.getmtime)
+                if indexes and os.path.isfile(bam):
+                    newest = max(indexes, key=lambda p: os.stat(p).st_mtime_ns)
+                    if os.stat(newest).st_mtime_ns >= os.stat(bam).st_mtime_ns:
+                        return newest
             return _coverage_dir + "/indexes/" + w.subj + ".idx"
 
         rule chromosome_coverage_index:
@@ -192,11 +192,11 @@ if _coverage_settings.get("enable", True):
         input:
             script=_coverage_script,
             reader=workflow.source_path("../scripts/trio_pedigree.py"),
-            checks=rules.chromosome_coverage_report.output.sex_checks,
+            checks=rules.chromosome_coverage_report.output.sex_checks, peds=ped_files,
             fastq=onyx_gate
         output: _coverage_dir + "/parental_sex.pass"
         container: _coverage_python
-        shell: "python3 {input.script:q} gate --sex-checks {input.checks:q} --output {output:q}"
+        shell: "python3 {input.script:q} gate --ped {input.peds:q} --sex-checks {input.checks:q} --output {output:q}"
 
     rule chromosome_coverage_qc:
         input: rules.chromosome_coverage_report.output

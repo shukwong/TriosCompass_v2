@@ -13,7 +13,7 @@ from statistics import median
 from typing import Optional, Tuple
 from urllib.parse import quote
 
-from trio_pedigree import read_members
+from trio_pedigree import read_members, validate_check_members
 
 
 AUTOSOMES = tuple(str(i) for i in range(1, 23))
@@ -632,6 +632,7 @@ def gate(args):
         checks = list(reader)
     if not checks or any(r["status"] not in BLOCKING | NONBLOCKING for r in checks):
         raise ValueError("Empty sex checks table or unrecognized status")
+    validate_check_members(args.ped, checks, allow_unassigned=True)
     blocked, reviews = [], []
     for row in checks:
         detail = "{family}/{sample} ({role}): {status}: {reason}".format(**row)
@@ -657,6 +658,7 @@ def main():
         rep.add_argument("--" + arg, required=True)
     rep.add_argument("--mosdepth-table", help="Display precomputed whole-chromosome A/C/G/T mosdepth statistics")
     check = sub.add_parser("gate")
+    check.add_argument("--ped", nargs="+", required=True)
     check.add_argument("--sex-checks", required=True)
     check.add_argument("--output", required=True)
     args = parser.parse_args()

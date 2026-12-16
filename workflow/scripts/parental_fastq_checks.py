@@ -3,7 +3,7 @@ import argparse
 import csv
 from pathlib import Path
 
-from trio_pedigree import read_members
+from trio_pedigree import read_members, validate_check_members
 
 
 def paired_reads(rows, base=None):
@@ -75,15 +75,13 @@ def report(peds, results, output):
                              *(call[k] for k in columns[1:]), status])
 
 
-def enforce(checks, output):
+def enforce(checks, output, peds):
     marker = Path(output)
     marker.unlink(missing_ok=True)
     with open(checks, newline="") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
+    validate_check_members(peds, rows)
     families = {r["family"] for r in rows}
-    if not families or any({r["role"] for r in rows if r["family"] == family} !=
-                           {"father", "mother", "child"} for family in families):
-        raise ValueError(f"Incomplete ONYX pedigree check in {checks}")
     blocked = [f"{r['family']}/{r['sample']} ({r['role']}): {r['status']} "
                f"(expected {r['expected_pattern']}, observed {r['inferred_pattern']})"
                for r in rows if r["role"] in ("father", "mother") and r["status"] != "MATCH"]
@@ -100,6 +98,7 @@ if __name__ == "__main__":
     reporting.add_argument("--results", nargs="+", required=True)
     reporting.add_argument("--output", required=True)
     gate = actions.add_parser("gate")
+    gate.add_argument("--ped", nargs="+", required=True)
     gate.add_argument("--checks", required=True)
     gate.add_argument("--output", required=True)
     args = parser.parse_args()
@@ -107,6 +106,6 @@ if __name__ == "__main__":
         if args.action == "report":
             report(args.ped, args.results, args.output)
         else:
-            enforce(args.checks, args.output)
+            enforce(args.checks, args.output, args.ped)
     except (ValueError, OSError, KeyError) as error:
         parser.exit(1, f"{error}\n")

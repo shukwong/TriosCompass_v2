@@ -20,6 +20,7 @@ jobs:
           create-args: >-
             python=3.11
             pip
+            mosdepth=0.3.3
             samtools=1.19
             -c conda-forge -c bioconda
           cache-environment: true

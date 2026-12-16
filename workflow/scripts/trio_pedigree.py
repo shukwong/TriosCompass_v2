@@ -55,3 +55,20 @@ def read_members(paths):
     if not members:
         raise ValueError("No pedigree records supplied")
     return list(members.values())
+
+
+def validate_check_members(paths, rows, *, allow_unassigned=False):
+    """Require one result per PED member before issuing a parental pass marker."""
+    remaining = set(read_members(paths))
+    for row in rows:
+        if None in row or None in row.values() or not row.get("status"):
+            raise ValueError("Incomplete pedigree check row")
+        if allow_unassigned and row["family"] == "NA" and row["role"] == "unassigned":
+            continue
+        member = (row["family"], row["sample"], row["role"], row["ped_sex"])
+        if member not in remaining:
+            raise ValueError(f"Unexpected or duplicate pedigree check for {member[0]}/{member[1]}")
+        remaining.remove(member)
+    if remaining:
+        missing = ", ".join(f"{family}/{sample}" for family, sample, _, _ in sorted(remaining))
+        raise ValueError(f"Missing pedigree checks for {missing}")

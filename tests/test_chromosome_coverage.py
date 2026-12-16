@@ -134,6 +134,15 @@ class ChromosomeCoverageTests(unittest.TestCase):
                 qc.gate(args)
             self.assertIn("F/kid", warnings.getvalue())
             self.assertIn("CHILD_MISMATCH", args.output.read_text())
+            # A truncated file may retain a complete first family and lose the second.
+            lines = args.sex_checks.read_text().splitlines(keepends=True)
+            for corrupted, reason in ((lines[:2], "Missing pedigree checks"),
+                                      (lines[:4], "Missing pedigree checks"),
+                                      (lines + [lines[1]], "duplicate pedigree check")):
+                args.sex_checks.write_text("".join(corrupted))
+                with self.assertRaisesRegex(ValueError, reason):
+                    qc.gate(args)
+                self.assertFalse(args.output.exists())
             args.coverage[0] = female_path
             qc.report(args)
             with redirect_stderr(io.StringIO()), self.assertRaisesRegex(ValueError, "F/dad"):

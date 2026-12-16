@@ -68,10 +68,12 @@ if _onyx.get("enable", True) and (config["fastq_input"]["enable"] or _onyx_manif
             "python3 {input.script:q} report --results {input.results:q} --ped {input.peds:q} --output {output:q}"
 
     rule onyx_parental_sex_gate:
-        input: script=_onyx_report, reader=workflow.source_path("../scripts/trio_pedigree.py"), checks=rules.onyx_sex_report.output[0]
+        input:
+            script=_onyx_report, reader=workflow.source_path("../scripts/trio_pedigree.py"),
+            checks=rules.onyx_sex_report.output[0], peds=ped_files
         output: _onyx_dir + "/parental_sex.pass"
         container: _onyx_python
-        shell: "python3 {input.script:q} gate --checks {input.checks:q} --output {output:q}"
+        shell: "python3 {input.script:q} gate --ped {input.peds:q} --checks {input.checks:q} --output {output:q}"
 
     onyx_gate = [rules.onyx_parental_sex_gate.output[0]]
     optional_output.extend([rules.onyx_sex_report.output[0], *onyx_gate])

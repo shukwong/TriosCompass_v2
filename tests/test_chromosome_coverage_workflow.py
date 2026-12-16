@@ -94,6 +94,18 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
             checks = {row["sample"]: row["status"] for row in csv.DictReader(handle, delimiter="\t")}
         self.assertEqual(checks, {"dad": "MATCH", "mom": "MATCH", "kid": "CHILD_MISMATCH"})
 
+        # Refresh a passing marker after a PED edit. The missing alignment
+        # still has to run, even when all the trimmed FASTQs already exist.
+        pedigree = self.ped / "FAM1.ped"
+        original = pedigree.read_text()
+        pedigree.write_text(original.replace("kid dad mom 1", "kid dad mom 2"))
+        alignment = self.run_target("output/fq2bam/kid.bam", allowed)
+        self.assertNotEqual(alignment.returncode, 0, "The alignment probe should exit 99")
+        started = self.work / "parabricks_started"
+        self.assertIn("pbrun fq2bam", started.read_text())
+        started.unlink()
+        pedigree.write_text(original)
+
         for mismatch, dad, mom in (("dad", "XX-like", "XX-like"), ("mom", "XY-like", "XY-like")):
             with self.subTest(parent=mismatch):
                 self.write_onyx_result("dad", dad)
@@ -270,6 +282,29 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         self.assertTrue(any(str(newer) in paths for paths in inputs), inputs)
         self.assertFalse(any(str(older) in paths for paths in inputs), inputs)
         self.assertTrue(any("output/chromosome_coverage/indexes/mom.idx" in paths for paths in inputs), inputs)
+
+    @unittest.skipUnless(shutil.which("samtools") and shutil.which("mosdepth"), "samtools and mosdepth are required")
+    def test_stale_index_cannot_hide_parental_mismatch(self):
+        self.write_trio()
+        # The original maternal BAM has no Y reads. Replace it with an XY sample
+        # while leaving its older index next to the new alignment.
+        bam = self.work / "mom.bam"
+        subprocess.run(["samtools", "index", str(bam)], check=True)
+        stale = self.work / "mom.bam.bai"
+        os.utime(stale, (100, 100))
+        original = stale.read_bytes()
+        self.write_bam("mom", xy=True)
+
+        result = self.run_target("chromosome_coverage_qc")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        qc = self.work / "output/chromosome_coverage"
+        self.assertTrue((qc / "indexes/mom.idx").is_file())
+        self.assertEqual(stale.read_bytes(), original)
+        with (qc / "chromosomes.tsv").open() as stream:
+            y = next(r for r in csv.DictReader(stream, delimiter="\t")
+                     if r["sample"] == "mom" and r["chromosome"] == "Y")
+        self.assertEqual(float(y["mean_depth"]), 15)
+        self.assertEqual(self.checks()["mom"]["status"], "PARENT_MISMATCH")
 
     def test_disabled_coverage_keeps_pedigree_validation(self):
         self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
