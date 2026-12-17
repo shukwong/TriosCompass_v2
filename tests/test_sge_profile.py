@@ -77,7 +77,9 @@ class SgeProfileTests(unittest.TestCase):
 
     def test_shirokane_memory_is_per_slot(self):
         for rule, slots, overrides, expected in (
-            ("deepvariant_cpu_chrom", 8, {"mem_mb": 32000}, "4000M"),
+            ("small_variant_mq60_bam", 4, {}, "2048M"),
+            ("deepvariant_cpu_chrom", 8, {}, "8192M"),
+            ("deepvariant_cpu", 8, {"mem_mb": 32000}, "4000M"),
             ("gatkhc_cpu_chrom", 4, {"mem_mb": 16000}, "4000M"),
             ("glnexus_dv_chrom", 8, {}, "10000M"),
             ("replace_rg", 4, {}, "15000M"),
@@ -89,6 +91,20 @@ class SgeProfileTests(unittest.TestCase):
                 self.assertEqual([arg for arg in argv if arg.startswith("s_vmem=")],
                                  ["s_vmem=" + expected])
                 self.assertEqual(argv[argv.index("-pe")+1:][:2], ["def_slot", str(slots)])
+
+    def test_worker_starts_with_single_threaded_math_libraries(self):
+        template = (PROFILE / self.config["jobscript"]).read_text()
+        script = template.format(properties="{}", exec_job="/usr/bin/env")
+        names = ("OPENBLAS_NUM_THREADS", "GOTO_NUM_THREADS", "OMP_NUM_THREADS",
+                 "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS")
+        for inherited in ({}, dict.fromkeys(names, "16")):
+            with self.subTest(inherited=inherited):
+                output = subprocess.check_output(
+                    ["/bin/bash", "-c", script], text=True, env={"NSLOTS": "4", **inherited}
+                )
+                env = dict(line.split("=", 1) for line in output.splitlines())
+                self.assertEqual({key: env.get(key) for key in names}, dict.fromkeys(names, "1"))
+                self.assertEqual(env["NSLOTS"], "4")
 
     def test_gatk_dnm_resources_use_the_workflow_rule_name(self):
         argv = self.request("call_dnm_gatk", 1)

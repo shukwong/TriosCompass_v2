@@ -121,11 +121,11 @@ your checkout. The following example only previews a command.
 ```bash
 PROFILE="$REPO/workflow/profiles/sge"
 "$PROFILE/sge-submit.py" --preview /dev/stdin <<'EOF'
-# properties = {"type":"single","rule":"deepvariant_cpu_chrom","threads":8,"jobid":1,"resources":{"mem_mb":32000,"runtime":90}}
+# properties = {"type":"single","rule":"deepvariant_cpu_chrom","threads":8,"jobid":1,"resources":{"mem_mb":65536}}
 EOF
 ```
 
-Expect `-pe def_slot 8`, `-l s_vmem=4000M`, `-l h_rt=01:30:00` and no GPU.
+Expect `-pe def_slot 8`, `-l s_vmem=8192M`, `-l h_rt=10:00:00` and no GPU.
 A Snakemake dry run shows job totals, without invoking the submitter.
 
 **One-time site check.** [Snakemake's synchronous executor](https://github.com/snakemake/snakemake/blob/v7.32.4/snakemake/executors/__init__.py)
@@ -168,6 +168,15 @@ Synchronous mode does not use the asynchronous cancellation hook.
   The profile rounds `mem_mb / threads` up to whole `M` units. An explicit
   `s_vmem` is a per-slot override. Remove old overrides that repeat job totals.
   `disk_mb` never becomes a file-size cap. Use `h_fsize` only when intentional.
+- The worker template limits math libraries to one thread while Python
+  loads the workflow. Snakemake sets thread counts for each shell command.
+  The MQ60 BAM filter requests 8192 MB total, or `s_vmem=2048M` per slot
+  with its default four threads.
+- Each `deepvariant_cpu_chrom` job requests 64 GiB total for all its
+  processes, including the parallel example generators. The default eight
+  slots receive `s_vmem=8192M` each. Check `maxvmem` in `qreport -j JOB_ID`
+  against the job total when diagnosing a worker that received SIGXCPU.
+  Grid Engine can send this signal for excess virtual memory or CPU time.
 - An explicit `h_rt` in `HH:MM:SS` takes priority over `runtime` in minutes.
   With neither, the fallback is 10 hours. The profile requests `ljob` for
   CPU jobs over 48 hours and `lmem` instead when rounded memory exceeds

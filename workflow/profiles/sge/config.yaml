@@ -22,6 +22,7 @@ use-singularity: True
 # mem_mb is total memory for a job. The submitter converts it to per-slot s_vmem.
 # GPU rules already declare gpu=1. Select a model in cluster.yaml or SHIROKANE_GPU.
 set-resources:
+  - small_variant_mq60_bam:mem_mb=8192
   - bwa_index:mem_mb=16000
   - fastp:mem_mb=40000
   - fastqc:mem_mb=10000
@@ -44,6 +45,7 @@ set-resources:
   - gatk_cgp:h_rt=24:00:00
   - gatk_genotype_gvcf_pb:h_rt=24:00:00
   - gatk_genotype_gvcf_pb:mem_mb=80000
+  - deepvariant_cpu_chrom:mem_mb=65536
   - deepvariant_pb:mem_mb=180000
   - deepvariant_pb:h_rt=24:00:00
   - glnexus_dv:mem_mb=80000
