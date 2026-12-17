@@ -1,0 +1,98 @@
+#!/bin/bash
+#$ -S /bin/bash
+#$ -cwd
+#$ -N tc_dv_check
+#$ -j y
+#$ -pe def_slot 1
+#$ -l s_vmem=8G
+#$ -l h_rt=00:30:00
+# Run from MQ60_experiment after the controller and workers have exited.
+# qsub TriosCompass_v2/scripts/recover_chr5_00801.sge
+# Only if run_deepvariant succeeded and the post-call script alone failed, use
+# qsub TriosCompass_v2/scripts/recover_chr5_00801.sge recover
+# This revalidates, then updates Snakemake metadata and output timestamps for
+# this one existing pair. Use a normal rerun if the inputs or call settings changed.
+work=$PWD
+exec >"$work/dv-check.${JOB_ID:?Submit this script with qsub}.log" 2>&1 || exit 1
+type module >/dev/null 2>&1 || source /etc/profile
+set -eo pipefail
+cd "$work"
+miniconda=${TC_MINICONDA:-"$work/../miniconda3"}
+source "$miniconda/etc/profile.d/conda.sh"
+conda activate "$miniconda/envs/TriosCompassV2_mq60"
+module use /usr/local/package/modulefiles/
+module load apptainer
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+set -u
+unset SNAKEMAKE_PROFILE
+mode=${1:-check}
+if (( $# > 1 )) || [[ "$mode" != check && "$mode" != recover ]]; then
+    echo "Usage: qsub TriosCompass_v2/scripts/recover_chr5_00801.sge [check|recover]" >&2
+    exit 2
+fi
+image="$work/images/deepvariant-1.6.1.sandbox"
+repo="$work/TriosCompass_v2"
+helper="$repo/workflow/scripts/deepvariant_contigs.py"
+g=output_mq60/deepvariant_cpu_chrom/chr5/00801.g.vcf.gz
+bed=output_mq60/small_variant_intervals/chr5.bed
+bam=output_mq60/mq60/00801.bam
+fail() { echo "STOP: $*" >&2; exit 1; }
+[[ -d "$image" && -r "$helper" ]] || fail "Check the sandbox and repository paths"
+for f in "$g" "$g.tbi" "$bed"; do
+    [[ -s "$f" && ! -L "$f" ]] || fail "Missing, empty or linked file: $f"
+done
+[[ ! -e "$g.csi" ]] || fail "Unexpected second index"
+[[ ! -e output_mq60/benchmark/deepvariant_cpu_chrom/00801/chr5.tsv ]] || fail "Benchmark exists. Recheck job state."
+# Require the standard BGZF terminator. A whole missing block can evade gzip -t.
+python - "$g" <<'PY'
+import sys
+end = bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")
+with open(sys.argv[1], "rb") as f:
+    f.seek(-len(end), 2)
+    if f.read() != end:
+        sys.exit("STOP: missing BGZF end marker")
+PY
+before=$(sha256sum "$g" "$g.tbi")
+# Run in the sandbox with Snakemake's home mapping. A warning alone cannot validate an empty shard.
+singularity exec --cleanenv --home "$work" --bind /share "$image" bash -euo pipefail -c '
+    g=$1; bed=$2; checker=$3
+    python3 "$checker" "$g" "$bed"
+    [[ $(tabix -l "$g") == chr5 ]] || { echo "Unexpected indexed contigs"; exit 1; }
+    [[ $(tabix -H "$g" | tail -1 | cut -f10-) == 00801 ]] || { echo "Unexpected sample"; exit 1; }
+    sequential=$(gzip -dc "$g" | grep -v "^#" | sha256sum)
+    indexed=$(tabix "$g" chr5 | sha256sum)
+    [[ "$sequential" == "$indexed" ]] || { echo "Indexed and sequential records differ"; exit 1; }
+' bash "$g" "$bed" "$helper"
+echo "Verified sample 00801, chr5 records, gzip stream, contig checker and tabix access"
+echo "$before"
+if [[ "$mode" == check ]]; then
+    echo "Check only. Workflow completion state unchanged."
+    exit 0
+fi
+
+# Only the failed rule can run, with this one file target. Never submit other jobs or delete intermediates.
+ref=${TC_REFERENCE:-"$work/../RERF_test_run/ref/Homo_sapiens_assembly38.fasta"}
+for f in "$bam" "$bam.bai" "$bed" "$ref" "$ref.fai" config/{common.yaml,mq60.yaml,pep.yaml,samples.csv}; do
+    [[ -s "$f" && ! "$f" -nt "$g" ]] || fail "Input missing or newer than the call: $f"
+done
+[[ $(python -m snakemake --version) == 7.32.4 ]] || fail "Expected Snakemake 7.32.4"
+# Render the original eight-thread plan. Dry-run and touch never execute the caller.
+args=("$g" --snakefile "$repo/workflow/Snakefile" --configfile config/common.yaml config/mq60.yaml
+      --cores 8 --notemp --keep-incomplete --rerun-incomplete --nocolor
+      --set-resources deepvariant_cpu_chrom:mem_mb=65536 --allowed-rules deepvariant_cpu_chrom)
+plan=$(python -m snakemake "${args[@]}" --dry-run --printshellcmds 2>&1) || fail "$plan"
+[[ $(grep -Ec '^(local)?rule ' <<<"$plan") == 1 && "$plan" == *"rule deepvariant_cpu_chrom:"* ]] ||
+    fail "Expected exactly one pending DeepVariant chromosome job. Check the normal dry run."
+[[ "$plan" == *"--reads $bam "* && "$plan" == *"--regions $bed "* && "$plan" == *"--sample_name 00801 "* &&
+   "$plan" == *"--output_gvcf $g"* && "$plan" == *"/deepvariant_contigs.py $g $bed"* ]] ||
+    fail "Unexpected sample, input, output or validator path. Check that the workflow is patched."
+planned_helper=$(awk '$1=="python3" && /deepvariant_contigs[.]py/ {print $2}' <<<"$plan")
+[[ "$planned_helper" -ef "$helper" && "$planned_helper" != *"/source-cache/"* ]] ||
+    fail "The workflow must use the shared contig checker. Update TriosCompass_v2 first."
+planned_ref=$(awk '/run_deepvariant --model_type WGS/ {for(i=1;i<NF;i++) if($i=="--ref") print $(i+1)}' <<<"$plan")
+[[ "$planned_ref" -ef "$ref" ]] || fail "Reference differs from the original call"
+[[ "$before" == "$(sha256sum "$g" "$g.tbi")" ]] || fail "Files changed during validation"
+[[ ! -e output_mq60/benchmark/deepvariant_cpu_chrom/00801/chr5.tsv ]] || fail "The benchmark appeared during the check"
+python -m snakemake "${args[@]}" --touch
+[[ "$before" == "$(sha256sum "$g" "$g.tbi")" ]] || fail "Output content changed"
+echo "Recorded only 00801 chr5 as complete. The gVCF and index contents are unchanged. No runtime benchmark was reconstructed."

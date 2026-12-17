@@ -7,6 +7,7 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -204,6 +205,37 @@ class WorkflowConfigurationTests(unittest.TestCase):
                     for paths in inputs:
                         self.assertIn("output/chromosome_coverage/parental_sex.pass", paths, rule)
 
+    def check_deepvariant_helper(self, command):
+        # A home-directory source cache may be hidden by the container's --home.
+        helper = str(REPO / "workflow" / "scripts" / "deepvariant_contigs.py")
+        invocation = next(line for line in command.splitlines()
+                          if line.strip().startswith("python3 ") and "deepvariant_contigs.py" in line)
+        self.assertEqual(shlex.split(invocation)[1], helper)
+        self.assertIn(helper, command.splitlines()[0])
+        before, after = command.split("run_deepvariant --model_type", 1)
+        self.assertIn(invocation, after)
+        self.assertIn(f"[[ ! -f {shlex.quote(helper)}", before)
+
+    def check_deepvariant_preflight(self, command):
+        # Exercise the actual rendered shell with the checker hidden or tabix absent.
+        # No calls to the real variant caller or access to a sample BAM are needed.
+        start = command.index("if [[ ! -f ")
+        preflight = command[start:command.index("if ! samtools view -H", start)]
+        helper = str(REPO / "workflow" / "scripts" / "deepvariant_contigs.py")
+        for visible, tabix, error in ((False, True, "cannot read the contig checker"),
+                                      (True, False, "requires tabix"), (True, True, None)):
+            with self.subTest(visible=visible, tabix=tabix):
+                script = preflight if visible else preflight.replace(shlex.quote(helper), "missing.py")
+                tools = "python3() { :; }\n" + ("tabix() { :; }\n" if tabix else "")
+                result = subprocess.run(["/bin/bash", "-euo", "pipefail", "-c", tools + script],
+                                        cwd=self.work, env={"PATH": ""}, capture_output=True,
+                                        text=True, timeout=10)
+                if error:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_cpu_deepvariant_checks_every_read_group_before_assigning_sample(self):
         self.configure_scatter_reference()
         self.config["deepvariant"] = {"backend": "cpu"}
@@ -216,6 +248,8 @@ class WorkflowConfigurationTests(unittest.TestCase):
                 command = output.split(f"rule {rule}:\n", 1)[1]
                 self.assertIn("--sample_name kid", command)
                 self.check_deepvariant_guard(command)
+                self.check_deepvariant_helper(command)
+                self.check_deepvariant_preflight(command)
 
     def check_deepvariant_guard(self, output):
         # Execute the actual rendered guard, substituting only the header reader.
@@ -256,6 +290,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
                 self.assertRegex(command, rf"{region_option}[= ]\S*/{chrom}\.bed\b")
                 if caller == "deepvariant_cpu":
                     self.assertIn(f"--sample_name {sample}", command)
+                    self.check_deepvariant_helper(command)
             self.assertNotIn(f"rule {caller}_gather:", output)
             self.assertNotIn(f"rule {caller}:", output)
         for joint_rule, sample_rule in (("glnexus_dv_chrom", "deepvariant_cpu_chrom"),

@@ -24,7 +24,8 @@ if caller_backend("deepvariant") == "cpu":
             **_dv_inputs,
             ref=genome,
             fai=genome_fai,
-            check_contigs=workflow.source_path("../scripts/deepvariant_contigs.py")
+            # Snakemake's source cache under the host home may be hidden inside the container.
+            check_contigs=os.path.join(workflow.basedir, "scripts", "deepvariant_contigs.py")
         output: **_dv_cpu_outputs
         threads: config["threads"]["deepvariant_cpu"]
         resources: mem_mb=32000
@@ -38,6 +39,17 @@ if caller_backend("deepvariant") == "cpu":
             sample=["--sample_name", "{subj}"]
         shell:
             """
+            # Check the post-call validator before spending time on the caller.
+            if [[ ! -f {input.check_contigs:q} || ! -r {input.check_contigs:q} ]]; then
+                echo "DeepVariant container cannot read the contig checker:" {input.check_contigs:q} >&2
+                exit 1
+            fi
+            for tool in python3 tabix; do
+                if ! command -v "$tool" >/dev/null; then
+                    echo "DeepVariant contig check requires $tool in the container" >&2
+                    exit 1
+                fi
+            done
             # Verify every read group before assigning the pedigree ID.
             if ! samtools view -H {input.bam:q} | EXPECTED_SM={wildcards.subj:q} awk -F '\\t' '
                 $1 == "@RG" {{
