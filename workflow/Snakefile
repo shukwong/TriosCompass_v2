@@ -17,6 +17,11 @@ report: "report/workflow.rst"
 # Using singularity for conda/mamba support
 # container: "docker://condaforge/mambaforge"
 
+# Resolve bundled Python helpers even if the source cache listing is stale.
+import os
+import sys
+sys.path.insert(0, os.path.join(workflow.basedir, "scripts"))
+
 include: "rules/runtime.smk"
 include: "rules/common.smk"
 include: "rules/pedigree.smk"

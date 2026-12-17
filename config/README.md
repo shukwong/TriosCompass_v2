@@ -28,11 +28,34 @@ any configured mapping or read-group replacement. This excludes MAPQ 255
 share one temporary indexed BAM per sample under `<output_dir>/mq60/`.
 Snakemake removes it after the callers finish. With `ref.calling_contigs` set,
 the filter reads only those contigs. It explicitly uses the same alignment
-index as coverage QC, even when QC is disabled. The workflow reuses the newest
-nonempty BAI, CSI or CRAI that is at least as recent as its alignment. If none
-qualifies, it builds an index under `<output_dir>/chromosome_coverage/indexes/`
-and leaves the source files untouched. Whole-genome MQ60 filtering scans the
-alignment directly and does not need a source index.
+index as coverage QC, even when QC is disabled. Whole-genome MQ60 filtering
+scans the alignment directly and does not need a source index.
+
+#### Reuse an index written just before its alignment
+
+By default, the newest nonempty BAI, CSI or CRAI alongside an input BAM or CRAM
+must be at least as recent as the alignment. For a verified matching pair with a
+small timestamp difference, merge the following setting into the existing
+`bam_input` section of your run YAML (for example, `config/common.yaml`).
+
+```yaml
+bam_input:
+  reset_RG: false
+  index_mtime_tolerance_seconds: 60
+```
+
+Use a nonnegative integer number of seconds. The default is `0`. With `60`, an
+index exactly 60 seconds older qualifies. Missing, empty or older-than-allowed
+indexes trigger a rebuild under `<output_dir>/chromosome_coverage/indexes/`.
+Input files and timestamps are left untouched. The tolerance applies to regional
+MQ60 filtering and indexed chromosome coverage for existing alignments. It
+does not relax checks for newly mapped or read-group-replaced alignments, or
+change how unfiltered callers locate their own indexes.
+
+Only enable this for indexes known to match their alignments. A stale index can
+silently omit reads. File times alone cannot establish a match. Regional MQ60
+workers recheck older indexes using GNU `date -r` with nanosecond precision.
+Samtools may still warn about the timestamp of a matching older index.
 
 ### Run small-variant DNMs on CPUs
 
@@ -578,7 +601,7 @@ bam_qc:
 
 The first ONYX run downloads the published `human_hg38_k33_v1` database and checks its SHA-256. For offline runs or shared installations, set `fastq_input.onyx.database` to the extracted preset directory containing `build_info.json` and `kmc/k33/`. The workflow supplies a pinned Conda environment and BioContainers image. Set `containers.onyx` to use a local image. For BAM input, supply `fastq_input.onyx.manifest` to apply the same raw-read gate. It is a tab-separated table with `SAMPLE_ID`, `R1` and `R2` columns, one row per pair of files, with paths absolute or relative to that table. BAM-only runs without such a table use the post-alignment gate.
 
-**Post-alignment check.** By default the workflow runs mosdepth 0.3.3 on each indexed BAM or CRAM. It supplies a BED of contiguous A/C/G/T reference positions on canonical chromosomes, including lowercase bases. The options `-Q 20 -F 3844` exclude low-mapping-quality, unmapped, secondary, supplementary, duplicate and QC-failed alignments. Mosdepth follows internal CIGAR operations and corrects overlapping mates. Set `containers.mosdepth` to use a local image containing mosdepth 0.3.3 and Python 3. The workflow supplies the mask with `--by` and uses `-n` to omit the genome-wide per-base file. It uses the newest nonempty index alongside the BAM or CRAM if the index is at least as recent as the alignment. Otherwise, it builds an index in the output directory. [Mosdepth usage and counting method](https://github.com/brentp/mosdepth/tree/v0.3.3#usage)
+**Post-alignment check.** By default the workflow runs mosdepth 0.3.3 on each indexed BAM or CRAM. It supplies a BED of contiguous A/C/G/T reference positions on canonical chromosomes, including lowercase bases. The options `-Q 20 -F 3844` exclude low-mapping-quality, unmapped, secondary, supplementary, duplicate and QC-failed alignments. Mosdepth follows internal CIGAR operations and corrects overlapping mates. Set `containers.mosdepth` to use a local image containing mosdepth 0.3.3 and Python 3. The workflow supplies the mask with `--by` and uses `-n` to omit the genome-wide per-base file. It follows the [input index timestamp policy](#reuse-an-index-written-just-before-its-alignment), including the optional tolerance. [Mosdepth usage and counting method](https://github.com/brentp/mosdepth/tree/v0.3.3#usage)
 
 For example, with four allocated CPUs, the native measurement for one BAM is equivalent to the following command. The workflow creates `eligible.bed` from the indexed FASTA and checks its contigs against the alignment header.
 

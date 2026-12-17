@@ -24,6 +24,8 @@ fastq_input:
     threads: 4
 bam_input:
   reset_RG: false
+  # Only allow older indexes for verified matching BAM/CRAM and index pairs.
+  index_mtime_tolerance_seconds: 0
 bam_qc:
   chromosome_coverage:
     enable: true

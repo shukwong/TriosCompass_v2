@@ -2,6 +2,10 @@
 
 # Keep generated indexes in the results, including on read-only inputs (BIOWULF_AGENTS.md).
 _alignment_indexes = output_dir + "/chromosome_coverage/indexes"
+_index_tolerance_seconds = config.get("bam_input", {}).get("index_mtime_tolerance_seconds", 0)
+if type(_index_tolerance_seconds) is not int or _index_tolerance_seconds < 0:
+    raise ValueError("bam_input.index_mtime_tolerance_seconds must be a nonnegative integer")
+_index_tolerance_ns = _index_tolerance_seconds * 1_000_000_000
 
 
 def _alignment_sidecars(bam):
@@ -16,7 +20,7 @@ def alignment_index(w):
         indexes = [p for p in _alignment_sidecars(bam) if os.path.isfile(p) and os.path.getsize(p) > 0]
         if indexes and os.path.isfile(bam):
             newest = max(indexes, key=lambda p: os.stat(p).st_mtime_ns)
-            if os.stat(newest).st_mtime_ns >= os.stat(bam).st_mtime_ns:
+            if os.stat(bam).st_mtime_ns - os.stat(newest).st_mtime_ns <= _index_tolerance_ns:
                 return newest
     return _alignment_indexes + "/" + w.subj + ".idx"
 

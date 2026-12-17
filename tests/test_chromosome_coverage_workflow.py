@@ -294,6 +294,60 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         self.assertFalse(any(str(older) in paths for paths in inputs), inputs)
         self.assertTrue(any("output/chromosome_coverage/indexes/mom.idx" in paths for paths in inputs), inputs)
 
+    def test_index_mtime_tolerance_requires_nonnegative_integer(self):
+        for value in (-1, 1.5, True, "60", None):
+            with self.subTest(value=value):
+                self.config["bam_input"] = {"index_mtime_tolerance_seconds": value}
+                result, output = self.dryrun(targets=("chromosome_coverage_qc",), expect_success=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("bam_input.index_mtime_tolerance_seconds", output)
+
+    def test_coverage_selects_newest_nonempty_index_within_tolerance(self):
+        self.config["bam_input"] = {"index_mtime_tolerance_seconds": 60}
+        self.manifest.write_text(self.manifest.read_text().replace("mom.bam", "mom.cram"))
+        stamp = 1_700_000_000_500_000_000
+        for name in ("dad.bam", "mom.cram", "kid.bam"):
+            (self.work / name).touch()
+            os.utime(self.work / name, ns=(stamp, stamp))
+        for name, age in (("dad.bam.csi", 55), ("dad.bai", 45), ("mom.cram.crai", 60)):
+            index = self.work / name
+            index.write_bytes(b"index")
+            os.utime(index, ns=(stamp, stamp - age * 10**9))
+        (self.work / "kid.bai").touch()
+        _, output = self.dryrun(targets=("chromosome_coverage_qc",))
+        inputs = "\n".join(re.findall(r"(?m)^rule chromosome_coverage:\n\s+input: ([^\n]+)", output))
+        self.assertIn(str(self.work / "dad.bai"), inputs)
+        self.assertNotIn("dad.bam.csi", inputs)
+        self.assertIn(str(self.work / "mom.cram.crai"), inputs)
+        self.assertIn("output/chromosome_coverage/indexes/kid.idx", inputs)
+
+    @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
+    def test_regional_mq60_index_tolerance_is_inclusive_and_opt_in(self):
+        self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
+        self.config["ref"]["calling_contigs"] = ["chr5"]
+        self.write_trio()
+        stamp = 1_700_000_000_500_000_000
+        for sample, seconds, age_ns, rebuild in (
+            ("dad", 60, 60_000_000_000, False),
+            ("mom", 60, 60_000_000_001, True),
+            ("kid", 0, 1, True),
+        ):
+            with self.subTest(sample=sample):
+                self.config["bam_input"] = {"index_mtime_tolerance_seconds": seconds}
+                source = self.work / (sample + ".bam")
+                idx = self.work / (sample + ".bam.bai")
+                subprocess.run(["samtools", "index", source], check=True)
+                os.utime(source, ns=(stamp, stamp))
+                os.utime(idx, ns=(stamp, stamp - age_ns))
+                target = f"output/mq60/{sample}.bam"
+                result = self.run_target(target, cores=1)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                rebuilt = self.work / f"output/chromosome_coverage/indexes/{sample}.idx"
+                self.assertEqual(rebuilt.exists(), rebuild, result.stdout)
+                self.assertEqual(idx.stat().st_mtime_ns, stamp - age_ns)
+                reads = subprocess.check_output(["samtools", "view", self.work / target], text=True)
+                self.assertEqual([line.split("\t")[2] for line in reads.splitlines()], ["chr5"] * 30)
+
     @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
     def test_regional_mq60_uses_current_bam_and_cram_indexes_without_coverage_qc(self):
         self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
