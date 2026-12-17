@@ -32,7 +32,7 @@ if caller_backend("deepvariant") == "cpu":
         benchmark: _dv_benchmark
         container: tc_container("deepvariant_cpu")
         params:
-            regions=_dv_regions,
+            regions=_mq60_call_options("deepvariant", _dv_regions),
             expected_file=lambda w, input: input.bed if _dv_scatter else input.fai,
             requested=[] if _dv_scatter else calling_contigs,
             # Empty gVCFs otherwise share the sample name "default" in GLnexus.

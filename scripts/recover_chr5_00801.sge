@@ -11,7 +11,8 @@
 # Only if run_deepvariant succeeded and the post-call script alone failed, use
 # qsub TriosCompass_v2/scripts/recover_chr5_00801.sge recover
 # This revalidates, then updates Snakemake metadata and output timestamps for
-# this one existing pair. Use a normal rerun if the inputs or call settings changed.
+# this one existing pair. Recovery requires the proper-pair BAM mode.
+# Use a normal rerun if the inputs or call settings changed.
 work=$PWD
 exec >"$work/dv-check.${JOB_ID:?Submit this script with qsub}.log" 2>&1 || exit 1
 type module >/dev/null 2>&1 || source /etc/profile
@@ -35,7 +36,8 @@ repo="$work/TriosCompass_v2"
 helper="$repo/workflow/scripts/deepvariant_contigs.py"
 g=output_mq60/deepvariant_cpu_chrom/chr5/00801.g.vcf.gz
 bed=output_mq60/small_variant_intervals/chr5.bed
-bam=output_mq60/mq60/00801.bam
+# Never certify an old MAPQ-only call as a proper-pair call.
+bam=output_mq60/mq60/proper_pairs/00801.bam
 fail() { echo "STOP: $*" >&2; exit 1; }
 [[ -d "$image" && -r "$helper" ]] || fail "Check the sandbox and repository paths"
 for f in "$g" "$g.tbi" "$bed"; do

@@ -321,11 +321,57 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
         self.assertIn(str(self.work / "mom.cram.crai"), inputs)
         self.assertIn("output/chromosome_coverage/indexes/kid.idx", inputs)
 
+    def mq60_fixture(self, contig):
+        self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
+        self.config["deepvariant"] = {"mq60_only": True}
+        self.ref.write_text(f">chr1\nAAAAAAAA\n>{contig}\nAAAAAAAA\n")
+        subprocess.run(["samtools", "faidx", self.ref], check=True)
+        original = (f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:8\n@SQ\tSN:{contig}\tLN:8\n"
+                    "other\t99\tchr1\t1\t60\t4M\t=\t5\t8\tAAAA\tIIII\n"
+                    "other\t147\tchr1\t5\t60\t4M\t=\t1\t-8\tTTTT\tIIII\n")
+        # Proper pairing is tested on each alignment. A lower-MAPQ mate does
+        # not remove its properly paired MQ60 partner.
+        pairs = [(f"mq{q}", 99, 147, q, q) for q in (59, 60, 61, 255)]
+        pairs.extend([("mixed", 99, 147, 60, 59), ("discordant", 97, 145, 60, 60)])
+        added = "".join(f"{name}\t{first}\t{contig}\t1\t{mq1}\t4M\t=\t5\t8\tAAAA\tIIII\n"
+                        for name, first, _, mq1, _ in pairs)
+        added += f"unpaired\t0\t{contig}\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\n"
+        added += f"orphan\t73\t{contig}\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\n"
+        added += "".join(f"{name}\t{second}\t{contig}\t5\t{mq2}\t4M\t=\t1\t-8\tTTTT\tIIII\n"
+                         for name, _, second, _, mq2 in pairs)
+        return original, added
+
+    def assert_mq60_bam(self, target, contig, whole=False):
+        def records(*regions):
+            reads = subprocess.check_output(["samtools", "view", self.work / target, *regions], text=True)
+            return [(row[0], int(row[1]), row[2], int(row[4])) for row in csv.reader(reads.splitlines(), delimiter="\t")]
+
+        expected = [("mq60", 99, contig, 60), ("mixed", 99, contig, 60), ("mq60", 147, contig, 60)]
+        self.assertGreater((self.work / (target + ".bai")).stat().st_size, 0)
+        self.assertCountEqual(records(contig), expected)
+        if whole:
+            expected.extend([("other", 99, "chr1", 60), ("other", 147, "chr1", 60)])
+        self.assertCountEqual(records(), expected)
+
+    @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
+    def test_whole_mq60_requires_proper_mapped_pairs_without_source_index(self):
+        original, added = self.mq60_fixture("chr2")
+        # Even an inconsistent PROPER_PAIR bit cannot override a missing
+        # PAIRED flag or an unmapped read or mate.
+        added += "".join(f"bad{flag}\t{flag}\tchr2\t5\t60\t4M\t=\t1\t-8\tAAAA\tIIII\n"
+                         for flag in (2, 99 | 4, 99 | 8))
+        source = self.work / "kid.bam"
+        subprocess.run(["samtools", "view", "-bo", source, "-"], input=original + added, text=True, check=True)
+        target = "output/mq60/proper_pairs/kid.bam"
+        result = self.run_target(target, cores=1)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.work / "output/chromosome_coverage/indexes/kid.idx").exists())
+        self.assert_mq60_bam(target, "chr2", whole=True)
+
     @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
     def test_regional_mq60_index_tolerance_is_inclusive_and_opt_in(self):
-        self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
+        original, added = self.mq60_fixture("chr5")
         self.config["ref"]["calling_contigs"] = ["chr5"]
-        self.write_trio()
         stamp = 1_700_000_000_500_000_000
         for sample, seconds, age_ns, rebuild in (
             ("dad", 60, 60_000_000_000, False),
@@ -335,31 +381,24 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
             with self.subTest(sample=sample):
                 self.config["bam_input"] = {"index_mtime_tolerance_seconds": seconds}
                 source = self.work / (sample + ".bam")
+                subprocess.run(["samtools", "view", "-bo", source, "-"], input=original + added, text=True, check=True)
                 idx = self.work / (sample + ".bam.bai")
                 subprocess.run(["samtools", "index", source], check=True)
                 os.utime(source, ns=(stamp, stamp))
                 os.utime(idx, ns=(stamp, stamp - age_ns))
-                target = f"output/mq60/{sample}.bam"
+                target = f"output/mq60/proper_pairs/{sample}.bam"
                 result = self.run_target(target, cores=1)
                 self.assertEqual(result.returncode, 0, result.stdout)
                 rebuilt = self.work / f"output/chromosome_coverage/indexes/{sample}.idx"
                 self.assertEqual(rebuilt.exists(), rebuild, result.stdout)
                 self.assertEqual(idx.stat().st_mtime_ns, stamp - age_ns)
-                reads = subprocess.check_output(["samtools", "view", self.work / target], text=True)
-                self.assertEqual([line.split("\t")[2] for line in reads.splitlines()], ["chr5"] * 30)
+                self.assert_mq60_bam(target, "chr5")
 
     @unittest.skipUnless(shutil.which("samtools"), "samtools is required")
     def test_regional_mq60_uses_current_bam_and_cram_indexes_without_coverage_qc(self):
-        self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
+        original, added = self.mq60_fixture("chr2")
         self.config["ref"]["calling_contigs"] = ["chr2"]
-        self.config["deepvariant"] = {"mq60_only": True}
-        self.ref.write_text(">chr1\nAAAAAAAA\n>chr2\nAAAAAAAA\n")
-        subprocess.run(["samtools", "faidx", self.ref], check=True)
         self.manifest.write_text(self.manifest.read_text().replace("mom.bam", "mom.cram"))
-        original = ("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:8\n@SQ\tSN:chr2\tLN:8\n"
-                    "old\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\n")
-        added = "".join(f"mq{mq}\t0\tchr2\t1\t{mq}\t4M\t*\t0\t0\tAAAA\tIIII\n"
-                        for mq in (59, 60, 61, 255))
         for name in ("kid.bam", "mom.cram", "dad.bam"):
             with self.subTest(name=name):
                 sample = name.split(".")[0]
@@ -374,15 +413,13 @@ class ChromosomeCoverageWorkflowTests(unittest.TestCase):
                 if sample == "dad":
                     # The current BAI must win even with an obsolete CSI alongside it.
                     subprocess.run(["samtools", "index", source], check=True)
-                target = f"output/mq60/{sample}.bam"
+                target = f"output/mq60/proper_pairs/{sample}.bam"
                 result = self.run_target(target, cores=1)
                 self.assertEqual(result.returncode, 0, result.stdout)
                 rebuilt = self.work / f"output/chromosome_coverage/indexes/{sample}.idx"
                 self.assertEqual(rebuilt.exists(), sample != "dad")
                 self.assertEqual(stale.read_bytes(), before)
-                reads = subprocess.check_output(["samtools", "view", self.work / target], text=True)
-                self.assertEqual([line.split("\t")[0] for line in reads.splitlines()], ["mq60"])
-                self.assertTrue((self.work / (target + ".bai")).is_file())
+                self.assert_mq60_bam(target, "chr2")
 
     @unittest.skipUnless(shutil.which("samtools") and shutil.which("mosdepth"), "samtools and mosdepth are required")
     def test_stale_index_cannot_hide_parental_mismatch(self):

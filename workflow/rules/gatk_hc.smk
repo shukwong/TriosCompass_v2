@@ -76,7 +76,7 @@ if caller_backend("gatk_hc") == "cpu":
         benchmark:
             os.path.join(output_dir, "benchmark", _hc_sample_job, _hc_sample_benchmark)
         params:
-            intervals=_hc_intervals,
+            intervals=_mq60_call_options("gatk_hc", _hc_intervals),
             use_conda="true" if workflow.use_conda else "false"
         shell:
             _gatk_setup + """

@@ -7,29 +7,63 @@ the setting, the primary callers use genome-wide defaults and SVimmer and
 GraphTyper use chr1 through chr22. Configure the STR panel and the
 `call_dnm.interval` BED for the same region when enabling those analyses.
 
-### Use only MAPQ 60 reads for small-variant calling
+### Choose MQ60 filtering for small-variant calling
 
-Merge these keys into your run YAML to use the filter for both callers on chr14.
-Choose a separate `output_dir` for each run when comparing against the baseline.
+Set `mq60_only` and `mq60_mode` independently for each caller in the run YAML.
+For example, to run both CPU callers on their original indexed alignments
+for chr5 and chr13, merge these settings into the pilot configuration.
 
 ```yaml
+output_dir: output_native
+small_variants:
+  scatter_by_chromosome: true
 ref:
-  calling_contigs: [chr14]
+  calling_contigs: [chr5, chr13]
 deepvariant:
+  backend: cpu
   mq60_only: true
+  mq60_mode: native
 gatk_hc:
+  backend: cpu
   mq60_only: true
+  mq60_mode: native
 ```
 
-Each switch defaults to `false` and can be enabled independently. The workflow
-selects alignments with MAPQ **exactly 60** from the sample's BAM or CRAM after
-any configured mapping or read-group replacement. This excludes MAPQ 255
-(unavailable) and applies no additional read-flag filters. Both enabled callers
-share one temporary indexed BAM per sample under `<output_dir>/mq60/`.
-Snakemake removes it after the callers finish. With `ref.calling_contigs` set,
-the filter reads only those contigs. It explicitly uses the same alignment
-index as coverage QC, even when QC is disabled. Whole-genome MQ60 filtering
-scans the alignment directly and does not need a source index.
+| Settings | DeepVariant | HaplotypeCaller | Extra BAM |
+| --- | --- | --- | --- |
+| `mq60_only: false` (default) | Caller defaults | Caller defaults | None |
+| `mq60_only: true`, `mq60_mode: native` | MAPQ ≥ 60 | MAPQ = 60 | None |
+| `mq60_only: true`, `mq60_mode: bam` (default mode) | MAPQ = 60, proper pairs | MAPQ = 60, proper pairs | One per sample |
+
+**Native mode** works with CPU backends only, with or without chromosome
+splitting. It passes `--make_examples_extra_args=min_mapping_quality=60` to
+[DeepVariant 1.6.1](https://github.com/google/deepvariant/blob/v1.6.1/deepvariant/make_examples_options.py#L269-L276)
+and `--minimum-mapping-quality 60 --maximum-mapping-quality 60` to
+[GATK HaplotypeCaller](https://github.com/broadinstitute/gatk/blob/4.3.0.0/src/main/java/org/broadinstitute/hellbender/engine/filters/MappingQualityReadFilter.java#L20-L42).
+DeepVariant's minimum alone cannot exclude higher values, including MAPQ 255
+(unavailable). Each caller retains its usual read filters. The workflow adds
+no proper-pair requirement in this mode. Supply a matching index alongside
+each input alignment, as for an unfiltered run.
+
+**BAM mode** works with CPU and Parabricks backends. Samtools selects each
+alignment with `-f 3 -F 12 -e 'mapq == 60'`. Both ends must be marked mapped
+and the read must be flagged paired and properly paired. The MAPQ test is
+per alignment, so a MAPQ 60 read can survive when its mate has MAPQ 59.
+The filter runs after any configured mapping or read-group replacement.
+Both callers can share the temporary indexed BAM under
+`<output_dir>/mq60/proper_pairs/`. Snakemake removes it after use and leaves
+the original alignment unchanged. With `ref.calling_contigs` set, the filter
+reads only those contigs using the same alignment index as coverage QC, even
+when QC is disabled. Whole-genome BAM filtering scans the alignment directly
+and does not need a source index.
+
+Finish active jobs before updating the checkout.
+Existing configurations with `mq60_only: true` and no mode select BAM filtering,
+which now excludes improper pairs. Use a fresh `output_dir` for each comparison
+and update the Snakemake target to match, for example
+`output_native/dnm_vcf/FAM_00803.dnm.vcf.gz`. Older MAPQ-only BAMs under
+`<output_dir>/mq60/` used a different selection. Differences between native
+and BAM results can reflect pairing as well as mapping quality.
 
 #### Reuse an index written just before its alignment
 
@@ -48,13 +82,13 @@ Use a nonnegative integer number of seconds. The default is `0`. With `60`, an
 index exactly 60 seconds older qualifies. Missing, empty or older-than-allowed
 indexes trigger a rebuild under `<output_dir>/chromosome_coverage/indexes/`.
 Input files and timestamps are left untouched. The tolerance applies to regional
-MQ60 filtering and indexed chromosome coverage for existing alignments. It
+MQ60 BAM filtering and indexed chromosome coverage for existing alignments. It
 does not relax checks for newly mapped or read-group-replaced alignments, or
-change how unfiltered callers locate their own indexes.
+change how native-mode or unfiltered callers locate their own indexes.
 
 Only enable this for indexes known to match their alignments. A stale index can
 silently omit reads. File times alone cannot establish a match. Regional MQ60
-workers recheck older indexes using GNU `date -r` with nanosecond precision.
+BAM workers recheck older indexes using GNU `date -r` with nanosecond precision.
 Samtools may still warn about the timestamp of a matching older index.
 
 ### Run small-variant DNMs on CPUs
@@ -70,9 +104,11 @@ ref:
 deepvariant:
   backend: cpu
   mq60_only: true
+  mq60_mode: native
 gatk_hc:
   backend: cpu
   mq60_only: true
+  mq60_mode: native
 ```
 
 Target `output_chr14_cpu_mq60/dnm_vcf/GIAB.dnm.vcf.gz` for family `GIAB`.
@@ -230,9 +266,11 @@ call_dnm:
 deepvariant:
   backend: cpu
   mq60_only: true
+  mq60_mode: native
 gatk_hc:
   backend: cpu
   mq60_only: true
+  mq60_mode: native
 ```
 
 With `calling_contigs: []`, the workflow assigns every sequence in the
@@ -290,7 +328,7 @@ gathered trio VCF to stop before normalization. This leaves any incomplete
 normalization records in place for a later retry. A full DNM run still
 checks the VCF supplied to slivar, including GATK normalization, the trio
 gather and the chromosome jobs that produced it. If you refreshed only the trio VCF
-after changing `mq60_only`, restore the FASTA so the workflow can normalize
+after changing `mq60_only` or `mq60_mode`, restore the FASTA so the workflow can normalize
 the new calls before running slivar. The same applies if you change
 `ref.calling_contigs` or force upstream work.
 
@@ -310,7 +348,7 @@ inputs, so the workflow rejects that combination before replacing files.
 
 The workflow checks recorded inputs and parameters even with
 `--rerun-triggers mtime`. For files supplied without Snakemake metadata,
-verify the original MQ60 setting yourself. The filenames alone cannot
+verify the original MQ60 setting and mode yourself. The filenames alone cannot
 distinguish filtered and unfiltered calls.
 
 For a human reference, the numbered chromosomes, X, Y and mitochondrial
@@ -348,8 +386,8 @@ The calling jobs inherit `threads.deepvariant_cpu` and `threads.gatkhc_cpu`.
 In an SGE profile's `set-resources` list use `deepvariant_cpu_chrom` and
 `gatkhc_cpu_chrom` for per-job memory and `h_rt` overrides. The chromosome
 joint-calling rules are `glnexus_dv_chrom`, `gatk_combine_gvcf_chrom` and
-`gatk_genotype_gvcf_cpu_chrom`. Both callers share the same indexed MQ60 BAM
-per sample when enabled.
+`gatk_genotype_gvcf_cpu_chrom`. Only callers using BAM mode share the temporary
+indexed MQ60 BAM for each sample.
 
 Per-sample chromosome gVCFs and indexes remain available under
 `{output_dir}/deepvariant_cpu_chrom/{chromosome}/{sample}.g.vcf.gz` and

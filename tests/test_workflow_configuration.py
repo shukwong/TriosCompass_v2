@@ -99,7 +99,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
         targets = ("output/deepvariant_pb/kid.deepvariant.g.vcf.gz.tbi",
                    "output/gatkhc_pb/kid.gatk.g.vcf.gz.tbi")
         raw = str(self.work / "kid.bam")
-        filtered = "output/mq60/kid.bam"
+        filtered = "output/mq60/proper_pairs/kid.bam"
         for dv, hc in ((True, False), (False, True), (True, True)):
             with self.subTest(deepvariant=dv, gatk_hc=hc):
                 self.config["deepvariant"] = {"mq60_only": dv}
@@ -109,7 +109,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
                 self.config["ref"]["calling_contigs"] = ["chr1"] if reset_rg else []
                 _, output = self.dryrun(targets)
                 self.assertEqual(output.count("rule small_variant_mq60_bam:"), 1)
-                self.assertIn("-e 'mapq == 60'", output)
+                self.assertIn("-f 3 -F 12 -e 'mapq == 60'", output)
                 producer_inputs = output.split("rule small_variant_mq60_bam:\n", 1)[1].splitlines()[0]
                 source = "output/fixed-rg/kid.bam" if reset_rg else raw
                 self.assertIn(source, producer_inputs)
@@ -131,6 +131,97 @@ class WorkflowConfigurationTests(unittest.TestCase):
                     if reset_rg:
                         self.assertEqual(args[args.index("-L") + 1], "chr1")
 
+    def test_native_mq60_scattered_trio_uses_source_bams_on_sge(self):
+        self.configure_scatter_reference()
+        self.config["ref"]["calling_contigs"] = ["chr1", "chr2"]
+        self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
+        for caller in ("deepvariant", "gatk_hc"):
+            self.config[caller] = {"backend": "cpu", "mq60_only": True, "mq60_mode": "native"}
+        self.prepare_profile_runtime()
+        profile = REPO / "workflow/profiles/sge"
+        _, output = self.dryrun(("output/dnm_vcf/FAM1.dnm.vcf.gz",),
+                                extra_args=("--profile", str(profile), "--conda-frontend", "conda"))
+        self.assertNotIn("rule small_variant_mq60_bam:", output)
+        self.assertNotIn("rule chromosome_coverage_index:", output)
+        self.assertNotIn("output/mq60/", output)
+        self.assertIn("rule dnm_vcf:", output)
+        for sample in ("kid", "mom", "dad"):
+            bam = self.work / f"{sample}.bam"
+            self.assertEqual(output.count(f"--reads {bam} "), 2)
+            self.assertEqual(output.count(f"-I {bam} "), 2)
+        self.assertEqual(output.count("--make_examples_extra_args=min_mapping_quality=60"), 6)
+        self.assertEqual(output.count("--minimum-mapping-quality 60"), 6)
+        self.assertEqual(output.count("--maximum-mapping-quality 60"), 6)
+
+    def test_cpu_mq60_modes_are_independent(self):
+        targets = ("output/deepvariant_pb/kid.deepvariant.g.vcf.gz.tbi",
+                   "output/gatkhc_pb/kid.gatk.g.vcf.gz.tbi")
+        filtered = "output/mq60/proper_pairs/kid.bam"
+        for dv, hc in (("native", "native"), ("native", "bam"), ("bam", "native"), (None, None)):
+            with self.subTest(deepvariant=dv, gatk_hc=hc):
+                for caller, mode in (("deepvariant", dv), ("gatk_hc", hc)):
+                    self.config[caller] = {"backend": "cpu", "mq60_only": mode is not None,
+                                           "mq60_mode": mode or "native"}
+                _, output = self.dryrun(targets)
+                prefilter = int("bam" in (dv, hc))
+                self.assertEqual(output.count("rule small_variant_mq60_bam:"), prefilter)
+                self.assertEqual(output.count("-f 3 -F 12 -e 'mapq == 60'"), prefilter)
+                for mode, command, flag, options in (
+                    (dv, "run_deepvariant --model_type", "--reads", ["--make_examples_extra_args=min_mapping_quality=60"]),
+                    (hc, " HaplotypeCaller ", "-I", ["--minimum-mapping-quality 60", "--maximum-mapping-quality 60"]),
+                ):
+                    line, = [line for line in output.splitlines() if command in line]
+                    args = shlex.split(line)
+                    expected = filtered if mode == "bam" else str(self.work / "kid.bam")
+                    self.assertEqual(args[args.index(flag) + 1], expected)
+                    for option in options:
+                        self.assertEqual(line.count(option), int(mode == "native"))
+
+    def test_switch_to_native_mq60_refreshes_only_the_selected_caller(self):
+        # A native threshold changes no input paths. Record both unfiltered
+        # calls so a dry run must detect the change via Snakemake metadata.
+        self.config["bam_qc"]["chromosome_coverage"] = {"enable": False}
+        self.config["small_variants"] = {"scatter_by_chromosome": True}
+        for caller in ("deepvariant", "gatk_hc"):
+            self.config[caller] = {"backend": "cpu"}
+        configfile = self.work / "config.yaml"
+        configfile.write_text(self.yaml.safe_dump(self.config))
+        bed = self.work / "output/small_variant_intervals/chr1.bed"
+        bed.parent.mkdir(parents=True)
+        bed.write_text(self.interval.read_text())
+        rules = {"deepvariant": "deepvariant_cpu_chrom", "gatk_hc": "gatkhc_cpu_chrom"}
+        targets = [f"output/{rule}/chr1/kid.g.vcf.gz" for rule in rules.values()]
+        for target in targets:
+            path = self.work / target
+            path.parent.mkdir(parents=True)
+            path.touch()
+            Path(str(path) + ".tbi").touch()
+        self.prepare_trio_command(configfile, keep_temp=True)
+        result = self.invoke_trio(*targets, "--touch", "--force")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for selected in rules:
+            with self.subTest(selected=selected):
+                for caller in rules:
+                    self.config[caller] = {"backend": "cpu", "mq60_only": caller == selected, "mq60_mode": "native"}
+                _, output = self.dryrun(targets)
+                for caller, rule in rules.items():
+                    self.assertEqual(output.count(f"rule {rule}:"), int(caller == selected))
+                self.assertNotIn("rule small_variant_mq60_bam:", output)
+
+    def test_mq60_mode_validation(self):
+        for caller, settings, error in (
+            ("deepvariant", {"mq60_only": "true"}, "mq60_only must be true or false"),
+            ("gatk_hc", {"mq60_mode": "unknown"}, "mq60_mode must be bam or native"),
+            ("deepvariant", {"mq60_only": True, "mq60_mode": "native"}, "mq60_mode native requires deepvariant.backend: cpu"),
+            ("gatk_hc", {"mq60_only": True, "mq60_mode": "native"}, "mq60_mode native requires gatk_hc.backend: cpu"),
+        ):
+            with self.subTest(caller=caller, settings=settings):
+                self.config[caller] = settings
+                result, output = self.dryrun(("output/dnm_vcf/FAM1.dnm.vcf.gz",), expect_success=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{caller}.{error}", output)
+                del self.config[caller]
+
     def test_cpu_trio_dnm_uses_mq60_and_only_the_scoped_chromosome(self):
         self.configure_container_only()
         self.config["containers"]["deepvariant_cpu"] = "/images/deepvariant_cpu.sif"
@@ -145,10 +236,10 @@ class WorkflowConfigurationTests(unittest.TestCase):
         for rule in ("gatk_genotype_gvcf_cpu", "call_dnm_dv", "call_dnm_gatk", "dnm_vcf"):
             self.assertIn(f"rule {rule}:", output)
         for sample in ("kid", "dad", "mom"):
-            bam = f"output/mq60/{sample}.bam"
+            bam = f"output/mq60/proper_pairs/{sample}.bam"
             self.assertRegex(output, r"--reads[= ]" + re.escape(bam))
             self.assertIn("-I " + bam, output)
-        self.assertEqual(output.count("-e 'mapq == 60'"), 3)
+        self.assertEqual(output.count("-f 3 -F 12 -e 'mapq == 60'"), 3)
         self.assertEqual(len(re.findall(r"--regions[= ]chr1\b", output)), 3)
         self.assertGreaterEqual(output.count("-L chr1"), 3)
         for gpu_request in ("pbrun ", "--nv ", "gpu=1", "partition=gpu", "gres=gpu"):
@@ -285,7 +376,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
                 sample = re.search(r"\bsubj=(\w+)", block).group(1)
                 chrom = re.search(r"\bchrom=(chr\d+)", block).group(1)
                 self.assertIn(chrom, ("chr2", "chr1"))
-                self.assertIn(f"output/mq60/{sample}.bam", block.splitlines()[0])
+                self.assertIn(f"output/mq60/proper_pairs/{sample}.bam", block.splitlines()[0])
                 command = block.split("\n\n[", 1)[0]
                 self.assertRegex(command, rf"{region_option}[= ]\S*/{chrom}\.bed\b")
                 if caller == "deepvariant_cpu":
@@ -992,6 +1083,17 @@ esac""",
         self.check_dnm_blocked("--allowed-rules", "call_dnm_dv",
                                expected_error="Interrupted deepvariant_trio_gather")
         self.assertTrue(all(marker.exists() for marker in markers))
+
+    def test_archived_trio_rejects_changed_native_mq60_with_same_bam(self):
+        self.prepare_cached_trio()
+        self.ref.unlink()
+        calls = (self.work / "invocations").read_text()
+        # Both runs use the same source alignment. Only the caller arguments change.
+        self.config["gatk_hc"].update(mq60_only=True, mq60_mode="native")
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        self.run_local_trio(expect_success=False)
+        self.run_local_trio("--rerun-triggers", "mtime", expect_success=False)
+        self.assertEqual((self.work / "invocations").read_text(), calls)
 
     def test_archived_trio_rejects_changed_mq60_inputs(self):
         self.prepare_cached_trio()

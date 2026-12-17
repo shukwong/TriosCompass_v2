@@ -55,10 +55,12 @@ small_variants:
 deepvariant:
   backend: parabricks
   mq60_only: false
+  mq60_mode: bam  # When enabled: bam (proper pairs) or native (CPU only).
   glnexus_config: DeepVariant_unfiltered
 gatk_hc:
   backend: parabricks
   mq60_only: false
+  mq60_mode: bam  # When enabled: bam (proper pairs) or native (CPU only).
   gatk_hard_filter:
     enable: true
     filter: QD>=2 & FS<=60 & SOR<4 & MQ>38 & MQRankSum>= -12.5 & ReadPosRankSum >=

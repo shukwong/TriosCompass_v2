@@ -1,12 +1,41 @@
-_mq60_bam = os.path.join(output_dir, "mq60", "{subj}.bam")
+# Keep the proper-pair input distinct from older MAPQ-only intermediates,
+# including when a temporary BAM has been deleted but its calls remain.
+_mq60_bam = os.path.join(output_dir, "mq60", "proper_pairs", "{subj}.bam")
 
 
-def small_variant_alignment_inputs(caller):
+def _mq60_mode(caller):
     enabled = config[caller].get("mq60_only", False)
     if not isinstance(enabled, bool):
         raise ValueError(f"{caller}.mq60_only must be true or false")
+    mode = config[caller].get("mq60_mode", "bam")
+    if mode not in ("bam", "native"):
+        raise ValueError(f"{caller}.mq60_mode must be bam or native")
+    if not enabled:
+        return None
+    if mode == "native" and caller_backend(caller) != "cpu":
+        raise ValueError(f"{caller}.mq60_mode native requires {caller}.backend: cpu")
+    return mode
+
+
+def _mq60_call_options(caller, regions):
+    # Keep the existing list-valued parameter and shell command for unfiltered
+    # runs. Adding even an empty parameter invalidates archived Snakemake calls.
+    if _mq60_mode(caller) != "native":
+        return regions
+    flags = {
+        # DeepVariant make_examples supports a minimum only.
+        "deepvariant": ["--make_examples_extra_args=min_mapping_quality=60"],
+        "gatk_hc": ["--minimum-mapping-quality", "60", "--maximum-mapping-quality", "60"],
+    }[caller]
+    # Scatter rules resolve the chromosome BED from the job's inputs.
+    if callable(regions):
+        return lambda w, input: regions(w, input) + flags
+    return regions + flags
+
+
+def small_variant_alignment_inputs(caller):
     inputs = {"coverage_qc": chromosome_coverage_gate}
-    if enabled:
+    if _mq60_mode(caller) == "bam":
         inputs.update(bam=_mq60_bam, bai=_mq60_bam + ".bai")
     else:
         inputs["bam"] = get_bam_by_subj
@@ -53,7 +82,8 @@ rule small_variant_mq60_bam:
                 exit 1
             fi
         fi
-        samtools view --no-PG -@ $(({threads} - 1)) -T {input.ref:q} -b -e 'mapq == 60' \
+        # Require PAIRED and PROPER_PAIR. Reject UNMAP and MUNMAP.
+        samtools view --no-PG -@ $(({threads} - 1)) -T {input.ref:q} -b -f 3 -F 12 -e 'mapq == 60' \
             {params.multi_region} --write-index -o {output.bam:q}##idx##{output.bai:q} \
             {input.alignment:q} {input.idx:q} {params.contigs:q}
         """
