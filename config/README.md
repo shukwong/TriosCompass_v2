@@ -239,7 +239,17 @@ With the FASTA available, a restricted GATK run can stop at a reference
 index, interval BED, or chromosome call even if normalization is stale.
 For example, use `--until gatk_genotype_gvcf_cpu_chrom` for all selected
 chromosomes or `--until` with a chromosome VCF path for just that file.
-Allow the requested rules and any prerequisites that need rebuilding.
+A rule name requests all its outputs, including compressed VCFs and their
+indexes. A file path limits the request to that file and its prerequisites.
+
+Allow every step needed to reach the stop. For example, after a failed
+child call, a chromosome genotype retry needs `gatkhc_cpu_chrom`,
+`gatk_combine_gvcf_chrom` and `gatk_genotype_gvcf_cpu_chrom`. If any of
+those steps is excluded or the BAM needed for the retry is unavailable,
+the workflow stops before it can reuse a stale combined gVCF. A current
+parental gVCF can still be reused without its original BAM. An interruption
+on another chromosome does not block a single-file retry.
+
 If you also request a DNM output in `--until` or use `--omit-from`, the
 workflow retains the full checks for stale calls.
 

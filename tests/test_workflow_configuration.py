@@ -666,6 +666,180 @@ esac""",
                 self.check_dnm_blocked("--until", bed, *extra, "--allowed-rules", "call_dnm_gatk",
                                        "small_variant_scatter_interval", expected_error="include gatk_cgp")
 
+    def fail_gatk_child(self, child, *, partial=False):
+        fail = self.work / "fail-kid"
+        fail.write_text("partial" if partial else "early")
+        result = self.invoke_trio(child, "--forcerun", child)
+        fail.unlink()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.work / child).exists(), partial)
+        markers = self.incomplete_markers((child, child + ".tbi"))
+        self.assertTrue(all(p.exists() for p in markers))
+        self.assertFalse((self.work / (child + ".tbi")).exists())
+        return markers
+
+    def prepare_interrupted_gatk_stop(self, *, partial=False):
+        self.prepare_cached_trio(normalize=True)
+        child = "output/gatkhc_cpu_chrom/chr1/kid.g.vcf.gz"
+        genotype = "output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz"
+        # The cached combined gVCF will produce C. Retrying the child produces T.
+        self.update_shard_alt(child, "T", "C")
+        self.run_local_trio()
+        self.assertEqual(self.cached_alts(genotype), ["C", "G"])
+        markers = self.fail_gatk_child(child, partial=partial)
+        return child, genotype, markers
+
+    def check_gatk_stop_retry(self, *, by_rule):
+        child, genotype, markers = self.prepare_interrupted_gatk_stop()
+        if not by_rule:
+            (self.work / genotype).unlink()
+        before = (self.work / "invocations").read_text()
+        stage = "gatk_genotype_gvcf_cpu_chrom"
+        result = self.invoke_trio(self.dnm_target, "--until", stage if by_rule else genotype,
+                                  "--allowed-rules", "call_dnm_gatk", stage,
+                                  "gatk_combine_gvcf_chrom", "gatkhc_cpu_chrom")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.work / "invocations").read_text()[len(before):].splitlines()
+        self.assertEqual([line.split()[0] for line in calls],
+                         ["HaplotypeCaller", "CombineGVCFs", "GenotypeGVCFs"])
+        self.assertFalse(any(p.exists() for p in markers))
+        for path in (child, genotype):
+            self.assertEqual(self.cached_alts(path), ["T", "G"])
+            self.assertTrue((self.work / (path + ".tbi")).exists())
+        for path in (self.gather_target, self.normalized_target):
+            self.assertEqual(self.cached_alts(path), ["C", "G"])
+        self.assertFalse((self.work / self.dnm_target).exists())
+
+    def test_gatk_stop_retries_child_before_rebuilding_chromosome_file(self):
+        self.check_gatk_stop_retry(by_rule=False)
+
+    def test_gatk_stop_retries_child_behind_cached_chromosome_rule(self):
+        self.check_gatk_stop_retry(by_rule=True)
+
+    def test_gatk_stop_rejects_interrupted_child_without_retry(self):
+        _, genotype, markers = self.prepare_interrupted_gatk_stop()
+        self.trio_command.remove("--rerun-incomplete")
+        self.check_dnm_blocked("--until", genotype, "--allowed-rules", "call_dnm_gatk",
+                               "gatk_genotype_gvcf_cpu_chrom", "gatk_combine_gvcf_chrom",
+                               "gatkhc_cpu_chrom", expected_error="--rerun-incomplete")
+        self.assertTrue(all(p.exists() for p in markers))
+
+    def test_gatk_stop_rejects_interrupted_child_or_combine_excluded_from_retry(self):
+        child, genotype, markers = self.prepare_interrupted_gatk_stop(partial=True)
+        # Even a surviving pair of files is unsafe if its producer failed.
+        (self.work / (child + ".tbi")).touch()
+        for allowed, blocked in (("gatk_combine_gvcf_chrom", "gatkhc_cpu_chrom"),
+                                 ("gatkhc_cpu_chrom", "gatk_combine_gvcf_chrom")):
+            with self.subTest(blocked=blocked):
+                self.check_dnm_blocked("--until", genotype, "--allowed-rules", "call_dnm_gatk",
+                                       "gatk_genotype_gvcf_cpu_chrom", allowed, expected_error=blocked)
+                self.assertTrue(all(p.exists() for p in markers))
+
+    def test_gatk_stop_requires_source_only_for_a_needed_retry(self):
+        child, genotype, markers = self.prepare_interrupted_gatk_stop()
+        (self.work / genotype).unlink()
+        bam = self.work / "kid.bam"
+        archived = bam.rename(self.work / "kid.bam.offline")
+        selection = ("--until", genotype)
+        restricted = ("--allowed-rules", "call_dnm_gatk", "gatk_genotype_gvcf_cpu_chrom",
+                      "gatk_combine_gvcf_chrom", "gatkhc_cpu_chrom")
+        for flags in (restricted, ()):
+            with self.subTest(restricted=bool(flags)):
+                self.check_dnm_blocked(*selection, *flags, expected_error="kid.bam")
+                self.assertFalse((self.work / genotype).exists())
+                self.assertTrue(all(p.exists() for p in markers))
+
+        # A current parent's gVCF can still be reused without its BAM.
+        archived.rename(bam)
+        (self.work / "mom.bam").unlink()
+        result = self.invoke_trio(self.dnm_target, *selection, *restricted)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.cached_alts(child), ["T", "G"])
+        self.assertEqual(self.cached_alts(genotype), ["T", "G"])
+        self.assertFalse(any(p.exists() for p in markers))
+
+    def test_gatk_stop_checks_excluded_intermediate_even_with_final_rules_allowed(self):
+        self.prepare_cached_trio(normalize=True)
+        self.update_shard_alt("output/gatkhc_cpu_chrom/chr1/kid.g.vcf.gz", "T", "C")
+        self.check_dnm_blocked("--until", "gatk_genotype_gvcf_cpu_chrom", "--allowed-rules",
+                               "call_dnm_gatk", "gatk_cgp", "gatk_trio_gather",
+                               "gatk_genotype_gvcf_cpu_chrom", "gatkhc_cpu_chrom",
+                               expected_error="gatk_combine_gvcf_chrom")
+
+    def test_gatk_stop_restores_unsplit_compressed_genotype_and_index(self):
+        self.prepare_cached_trio(normalize=True, scatter=False)
+        self.remove_trio_gather()  # Remove only normalization and its index.
+        compressed = self.work / self.gather_target
+        compressed.unlink()
+        index = self.work / (self.gather_target + ".tbi")
+        index.unlink()
+        self.assertTrue(compressed.with_suffix("").exists())
+        stage = "gatk_genotype_gvcf_cpu"
+        result = self.invoke_trio(self.dnm_target, "--until", stage,
+                                  "--allowed-rules", "call_dnm_gatk", stage)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.cached_alts(compressed), ["T", "G"])
+        self.assertTrue(index.exists())
+        self.assertFalse(any(p.exists() for p in self.trio_outputs))
+        self.assertFalse((self.work / self.dnm_target).exists())
+
+    def test_gatk_stop_restores_only_missing_index_behind_cached_dnm(self):
+        self.configure_scatter_reference()
+        self.config["ref"]["calling_contigs"] = ["chr1", "chr2"]
+        self.prepare_cached_trio(normalize=True)
+        self.run_local_trio(target=self.dnm_target)
+        base = self.work / "output/gatk_genotype_gvcf_cpu_chrom/FAM1"
+        missing = base / "chr1.vcf.gz.tbi"
+        missing.unlink()
+        protected = [base / "chr2.vcf.gz", base / "chr2.vcf.gz.tbi",
+                     self.work / self.gather_target, *self.trio_outputs, self.work / self.dnm_target]
+        before = [p.stat().st_mtime_ns for p in protected]
+        stage = "gatk_genotype_gvcf_cpu_chrom"
+        for expected in (1, 0):
+            calls = (self.work / "invocations").read_text()
+            result = self.invoke_trio(self.dnm_target, "--until", stage, "--rerun-triggers", "mtime",
+                                      "--allowed-rules", "call_dnm_gatk", stage)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(missing.exists())
+            extra = (self.work / "invocations").read_text()[len(calls):].splitlines()
+            self.assertEqual([line.split()[0] for line in extra], ["GenotypeGVCFs"] * expected)
+            self.assertEqual([p.stat().st_mtime_ns for p in protected], before)
+
+    def test_gatk_stop_ignores_interruption_on_unselected_chromosome(self):
+        self.configure_scatter_reference()
+        self.config["ref"]["calling_contigs"] = ["chr1", "chr2"]
+        self.prepare_cached_trio(normalize=True)
+        child = "output/gatkhc_cpu_chrom/chr2/kid.g.vcf.gz"
+        markers = self.fail_gatk_child(child)
+        directory = self.work / "output/gatk_genotype_gvcf_cpu_chrom/FAM1"
+        untouched = (directory / "chr2.vcf.gz").stat().st_mtime_ns
+        target = directory / "chr1.vcf.gz"
+        allowed = ("--allowed-rules", "call_dnm_gatk", "gatk_genotype_gvcf_cpu_chrom")
+        # Only chr2 needs the missing source. chr1 has a current combined gVCF.
+        (self.work / "kid.bam").unlink()
+        for flags in (allowed, ()):
+            with self.subTest(restricted=bool(flags)):
+                target.unlink()
+                result = self.invoke_trio(self.dnm_target, "--until", str(target.relative_to(self.work)), *flags)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.cached_alts(target), ["T", "G"])
+                self.assertEqual((directory / "chr2.vcf.gz").stat().st_mtime_ns, untouched)
+                self.assertTrue(all(p.exists() for p in markers))
+        self.check_dnm_blocked("--until", "gatk_genotype_gvcf_cpu_chrom", *allowed,
+                               expected_error="Interrupted gatkhc_cpu_chrom")
+
+    def test_gatk_stop_preserves_unrelated_interrupted_normalization(self):
+        _, markers = self.interrupt_trio_stage("normalize")
+        genotype = "output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz"
+        (self.work / genotype).unlink()
+        result = self.invoke_trio(self.dnm_target, "--until", genotype, "--allowed-rules",
+                                  "call_dnm_gatk", "gatk_genotype_gvcf_cpu_chrom")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.cached_alts(genotype), ["T", "G"])
+        self.assertEqual(self.cached_alts(self.normalized_target), ["T"])
+        self.assertTrue(all(p.exists() for p in markers))
+        self.assertFalse((self.work / self.dnm_target).exists())
+
     def test_gatk_restricted_controller_retries_only_interrupted_normalization(self):
         _, markers = self.interrupt_trio_stage("normalize")
         self.check_dnm_blocked("--allowed-rules", "call_dnm_gatk",
@@ -811,15 +985,8 @@ esac""",
         # Fail a sample overwrite after a successful trio run. The genotype
         # shard itself still looks complete and has no incomplete marker.
         shard = "output/gatkhc_cpu_chrom/chr1/kid.g.vcf.gz"
-        fail = self.work / "fail-kid"
-        fail.write_text("partial" if partial else "early")
-        self.run_local_trio("--forcerun", shard, expect_success=False)
-        fail.unlink()
+        markers = self.fail_gatk_child(shard, partial=partial)
         outputs = (shard, shard + ".tbi")
-        markers = self.incomplete_markers(outputs)
-        self.assertTrue(all(marker.exists() for marker in markers))
-        self.assertEqual((self.work / shard).exists(), partial)
-        self.assertFalse((self.work / (shard + ".tbi")).exists())
         self.assertTrue((self.work / "output/gatk_genotype_gvcf_cpu_chrom/FAM1/chr1.vcf.gz").exists())
         archived = self.ref.rename(self.work / "ref.fa.archived")
         self.run_local_trio(expect_success=False)
