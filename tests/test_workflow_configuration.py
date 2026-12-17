@@ -4,6 +4,7 @@ from base64 import urlsafe_b64encode
 import csv
 import gzip
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -518,8 +519,11 @@ esac""",
         if keep_temp:
             self.trio_command.append("--notemp")
 
-    def prepare_cached_trio(self, *, normalize=False, keep_temp=True, scatter=True):
+    def prepare_cached_trio(self, *, normalize=False, keep_temp=True, scatter=True, mq60=False):
         configfile, target = self.prepare_gatk_programs(scatter=scatter)
+        if mq60:
+            self.config["gatk_hc"]["mq60_only"] = True
+            configfile.write_text(self.yaml.safe_dump(self.config))
         self.gather_target = target
         self.normalized_target = "output/gatk_cgp/FAM1.cgp_norm.vcf.gz"
         self.dnm_target = "output/slivar/GATK_FAM1.dnm.vcf.gz"
@@ -590,6 +594,69 @@ esac""",
         self.assertIn(expected_error, log)
         self.assertFalse((self.work / self.dnm_target).exists(), log)
         self.assertEqual((self.work / "invocations").read_text(), calls, log)
+
+    def test_mq60_regional_unchanged_parent_with_archived_bam_and_index(self):
+        # The last successful run used each source BAM's matching sidecar.
+        # Moving the BAM and BAI offline must not look like an index change.
+        self.config["ref"]["calling_contigs"] = ["chr1"]
+        for sample in ("kid", "mom", "dad"):
+            (self.work / f"{sample}.bam.bai").write_text("synthetic index")
+        self.prepare_cached_trio(normalize=True, keep_temp=False, mq60=True)
+        (self.work / "mom.bam.bai").unlink()
+        self.check_current_calls_without_mother_bam()
+        self.config["gatk_hc"]["mq60_mode"] = "native"
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        self.check_dnm_blocked("--dry-run", expected_error="mom.bam")
+
+    def test_mq60_merged_target_checks_only_selected_caller_until(self):
+        self.prepare_dv_chromosome(archive=False, record_calls=True)
+        (self.work / "mom.bam").unlink()
+        for caller in ("deepvariant", "gatk_hc"):
+            self.config[caller].update(mq60_only=True, mq60_mode="native")
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        target = "output/dnm_vcf/FAM1.dnm.vcf.gz"
+        for chosen, other in (("deepvariant_cpu_chrom", "gatkhc_cpu_chrom"),
+                              ("gatkhc_cpu_chrom", "deepvariant_cpu_chrom")):
+            with self.subTest(chosen=chosen):
+                shard = f"output/{chosen}/chr1/kid.g.vcf.gz"
+                result = self.invoke_trio(target, "--dry-run", "--until", shard)
+                log = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, log)
+                self.assertEqual(log.count(f"rule {chosen}:"), 1, log)
+                self.assertNotIn(f"rule {other}:", log)
+                self.assertNotIn("rule dnm_vcf:", log)
+
+    def check_current_calls_without_mother_bam(self):
+        # Snakemake can drop a producer whose input is missing. The existing
+        # sample call is still safe to use until its inputs or settings change.
+        (self.work / "mom.bam").unlink()
+        _, plan = self.dryrun((self.dnm_target,))
+        self.assertNotIn("rule gatkhc_cpu_chrom:", plan)
+        self.assertNotIn("rule deepvariant_cpu_chrom:", plan)
+
+    def test_gatk_native_mq60_requires_missing_parent_bam(self):
+        self.prepare_cached_trio(normalize=True, keep_temp=False)
+        self.check_current_calls_without_mother_bam()
+        self.config["gatk_hc"].update(mq60_only=True, mq60_mode="native")
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        self.check_dnm_blocked("--dry-run", expected_error="mom.bam")
+
+    def test_gatk_proper_pair_migration_requires_missing_parent_bam(self):
+        self.prepare_cached_trio(normalize=True, keep_temp=False, mq60=True)
+        self.check_current_calls_without_mother_bam()
+        # Recreate the recorded BAM/BAI paths from the MAPQ-only workflow.
+        # The same YAML now selects proper pairs, with the temporary BAMs gone.
+        for sample in ("dad", "mom", "kid"):
+            bam = f"output/mq60/proper_pairs/{sample}.bam"
+            self.assertFalse((self.work / bam).exists())
+            for suffix in ("", ".tbi"):
+                path = f"output/gatkhc_cpu_chrom/chr1/{sample}.g.vcf.gz{suffix}"
+                record = self.work / ".snakemake/metadata" / urlsafe_b64encode(path.encode()).decode()
+                metadata = json.loads(record.read_text())
+                self.assertIn(bam, metadata["input"])
+                metadata["input"] = [p.replace("mq60/proper_pairs/", "mq60/") for p in metadata["input"]]
+                record.write_text(json.dumps(metadata))
+        self.check_dnm_blocked("--dry-run", expected_error="mom.bam")
 
     def test_cached_dnm_rejects_stale_normalization_after_mq60_refresh(self):
         self.prepare_cached_trio(normalize=True)
@@ -998,7 +1065,7 @@ esac""",
         self.check_archived_until_gather(["T", "G"])
         self.assertTrue(all(marker.exists() for marker in markers))
 
-    def prepare_dv_chromosome(self, *, archive=True):
+    def prepare_dv_chromosome(self, *, archive=True, record_calls=False):
         configfile, _ = self.prepare_gatk_programs(scatter=True)
         self.config["deepvariant"] = {"backend": "cpu"}
         configfile.write_text(self.yaml.safe_dump(self.config))
@@ -1019,8 +1086,31 @@ esac""",
                           "chr1\t10\t.\tA\tC\t99\tPASS\t.\n")
             (self.work / (path + ".tbi")).touch()
         (self.work / "invocations").touch()
+        if record_calls:
+            result = self.invoke_trio(*paths, "--touch", "--force")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         if archive:
             self.ref.unlink()
+
+    def test_dv_native_mq60_requires_missing_parent_bam(self):
+        self.prepare_dv_chromosome(archive=False, record_calls=True)
+        self.check_current_calls_without_mother_bam()
+        self.config["deepvariant"].update(mq60_only=True, mq60_mode="native")
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        self.check_dnm_blocked("--dry-run", expected_error="mom.bam")
+
+    def test_dv_restricted_gather_rejects_pre_native_joint_calls(self):
+        self.prepare_dv_chromosome(archive=False, record_calls=True)
+        allowed = ("--allowed-rules", "call_dnm_dv", "deepvariant_trio_gather")
+        # With the original settings the controller can safely gather the
+        # chromosome. After a change it must also be allowed to refresh GLnexus.
+        self.config["deepvariant"].update(mq60_only=True, mq60_mode="native")
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        self.check_dnm_blocked("--dry-run", *allowed, expected_error="Remove --allowed-rules")
+        self.config["deepvariant"]["mq60_only"] = False
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        self.run_local_trio(*allowed, target=self.dnm_target)
+        self.assertEqual(self.cached_alts(self.dnm_target), ["C"])
 
     def test_archived_dv_dnm_gathers_complete_chromosomes(self):
         self.prepare_dv_chromosome()
@@ -1083,6 +1173,58 @@ esac""",
         self.check_dnm_blocked("--allowed-rules", "call_dnm_dv",
                                expected_error="Interrupted deepvariant_trio_gather")
         self.assertTrue(all(marker.exists() for marker in markers))
+
+    def test_gatk_mtime_refreshes_changed_native_calls(self):
+        self.prepare_cached_trio(normalize=True, keep_temp=False)
+        self.config["gatk_hc"].update(mq60_only=True, mq60_mode="native")
+        configfile = self.work / "config.yaml"
+        configfile.write_text(self.yaml.safe_dump(self.config))
+        # Make sure these are real rebuilds and the next run is a no-op.
+        before = (self.work / "invocations").read_text()
+        self.run_local_trio("--rerun-triggers", "mtime", target=self.dnm_target)
+        after = (self.work / "invocations").read_text()
+        calls = after[len(before):]
+        self.assertEqual(calls.count("HaplotypeCaller"), 3, calls)
+        self.assertEqual(calls.count("CombineGVCFs"), 1, calls)
+        self.run_local_trio("--rerun-triggers", "mtime", target=self.dnm_target)
+        self.assertEqual((self.work / "invocations").read_text(), after)
+
+    def test_unsplit_gatk_mtime_rechecks_bam_selection(self):
+        self.prepare_cached_trio(normalize=True, scatter=False)
+        self.config["gatk_hc"].update(mq60_only=True, mq60_mode="bam")
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        result = self.invoke_trio(self.dnm_target, "--dry-run", "--rerun-triggers", "mtime")
+        log = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, log)
+        self.assertEqual(log.count("rule small_variant_mq60_bam:"), 3, log)
+        self.assertEqual(log.count("rule gatkhc_cpu:"), 3, log)
+
+    def test_dv_mtime_rechecks_native_settings_even_with_restricted_gather(self):
+        self.prepare_dv_chromosome(archive=False, record_calls=True)
+        self.config["deepvariant"].update(mq60_only=True, mq60_mode="native")
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        args = ("--dry-run", "--rerun-triggers", "mtime")
+        result = self.invoke_trio(self.dnm_target, *args)
+        log = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, log)
+        self.assertEqual(log.count("rule deepvariant_cpu_chrom:"), 3, log)
+        self.assertIn("rule glnexus_dv_chrom:", log)
+        self.check_dnm_blocked(*args, "--allowed-rules", "call_dnm_dv", "deepvariant_trio_gather",
+                               expected_error="Remove --allowed-rules")
+
+    def test_dv_mtime_checks_only_selected_chromosome_jobs(self):
+        self.prepare_dv_chromosome(archive=False, record_calls=True)
+        self.config["deepvariant"].update(mq60_only=True, mq60_mode="native")
+        (self.work / "config.yaml").write_text(self.yaml.safe_dump(self.config))
+        (self.work / "mom.bam").unlink()
+        args = ("--dry-run", "--rerun-triggers", "mtime")
+        shard = "output/deepvariant_cpu_chrom/chr1/kid.g.vcf.gz"
+        result = self.invoke_trio(self.dnm_target, *args, "--until", shard)
+        log = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, log)
+        self.assertEqual(log.count("rule deepvariant_cpu_chrom:"), 1, log)
+        self.assertNotIn("rule glnexus_dv_chrom:", log)
+        self.check_dnm_blocked(*args, expected_error="mom.bam")
 
     def test_archived_trio_rejects_changed_native_mq60_with_same_bam(self):
         self.prepare_cached_trio()

@@ -65,6 +65,26 @@ and update the Snakemake target to match, for example
 `<output_dir>/mq60/` used a different selection. Differences between native
 and BAM results can reflect pairing as well as mapping quality.
 
+#### Reusing results after an MQ60 change
+
+Keep the `.snakemake` directory with the results. For a DNM or chromosome
+gather target, the controller checks the recorded sample inputs and caller
+arguments. This includes upgrades from the older MAPQ-only BAM path, even
+if the temporary BAMs have already been removed. A current parental gVCF
+can be reused after its source BAM and index are archived. If a changed filter requires
+a new call and the necessary BAM is unavailable, the controller stops and
+names the missing file. Restore that file and its index before retrying.
+
+Use Snakemake's default rerun triggers when changing filters. For DNM
+and chromosome gather targets, the controller also checks recorded inputs
+and parameters for the MQ60 BAM filter and sample callers under
+`--rerun-triggers mtime`. This extra check is specific to those stages.
+When targeting an individual sample gVCF or joint-genotyping job directly,
+timestamp-only checks can miss a mode change. Use the default triggers for
+those targets. If metadata is missing, use a fresh output directory or
+verify the original settings independently. The gVCF filenames are the
+same across modes.
+
 #### Reuse an index written just before its alignment
 
 By default, the newest nonempty BAI, CSI or CRAI alongside an input BAM or CRAM
@@ -297,7 +317,10 @@ are ready, the DeepVariant DNM target can build or refresh the combined
 trio VCF and run slivar in one invocation. If you restrict the controller
 with `--allowed-rules`, include `deepvariant_trio_gather` to permit a refresh.
 With only `call_dnm_dv` allowed, the workflow can reuse a current combined
-VCF but stops if it needs rebuilding, even when the FASTA is available.
+VCF. Adding `deepvariant_trio_gather` permits concatenation of current
+chromosomes. If a filter change requires new sample calls or GLnexus
+genotypes, remove `--allowed-rules` or include all the rules named in the
+error. These checks apply even when the FASTA is available.
 
 For GATK, a controller restricted to `call_dnm_gatk` can reuse a current
 normalized VCF. If the trio VCF has changed, allow `gatk_cgp` to normalize
@@ -311,6 +334,8 @@ For example, use `--until gatk_genotype_gvcf_cpu_chrom` for all selected
 chromosomes or `--until` with a chromosome VCF path for just that file.
 A rule name requests all its outputs, including compressed VCFs and their
 indexes. A file path limits the request to that file and its prerequisites.
+When stopping a merged trio run at one caller’s chromosome, the controller
+checks only the requested branch and any shared prerequisites.
 
 Allow every step needed to reach the stop. For example, after a failed
 child call, a chromosome genotype retry needs `gatkhc_cpu_chrom`,
@@ -345,11 +370,6 @@ to prepare those files from a complete index without validating unrelated
 BEDs. With the FASTA archived, run reference-only `--until` and `--omit-from`
 separately. Snakemake 7 can otherwise reschedule a gather without its VCF
 inputs, so the workflow rejects that combination before replacing files.
-
-The workflow checks recorded inputs and parameters even with
-`--rerun-triggers mtime`. For files supplied without Snakemake metadata,
-verify the original MQ60 setting and mode yourself. The filenames alone cannot
-distinguish filtered and unfiltered calls.
 
 For a human reference, the numbered chromosomes, X, Y and mitochondrial
 chromosome get one job group each. Each auxiliary sequence shares a group with the preceding

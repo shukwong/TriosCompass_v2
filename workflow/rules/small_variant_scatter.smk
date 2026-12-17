@@ -153,15 +153,36 @@ def _scatter_names():
     return tuple(groups)
 
 
-def _check_call_jobs(paths, archived, excluded, *, explicit=False):
+_small_variant_alignment_rules = {
+    "small_variant_mq60_bam",
+    "deepvariant_cpu", "deepvariant_cpu_chrom", "deepvariant_pb",
+    "gatkhc_cpu", "gatkhc_cpu_chrom", "gatkhc_pb",
+}
+
+
+def _missing_source_bam(wildcards):
+    # An upstream BAM can be archived independently of the reference FASTA.
+    # Inspect just the selected family or sample, before read-group replacement.
+    samples = ([wildcards.subj] if "subj" in wildcards.keys()
+               else [person.id for person in families[wildcards.fam]])
+    if config["fastq_input"]["enable"]:
+        # If the mapped BAM is gone, the plan must also check its FASTQs.
+        return any(not os.path.isfile(get_bam(sample)) for sample in samples)
+    alignments = globals().get("sample_bam_dict", {})
+    return any(sample in alignments and not os.path.isfile(alignments[sample]) for sample in samples)
+
+
+def _check_call_jobs(paths, archived, excluded, wildcards, *, explicit=False):
     from snakemake.common import Mode
     from snakemake.dag import DAG
 
-    if workflow.mode in (Mode.cluster, Mode.subprocess):
-        return  # The controller already checked these inputs before dispatch.
+    if not paths or workflow.mode in (Mode.cluster, Mode.subprocess):
+        return  # Only the controller checks selected inputs before dispatch.
 
     dag = workflow.persistence.dag
-    check_cache = archived or bool(excluded)
+    triggers = workflow.rerun_triggers
+    check_settings = not {"input", "params"}.issubset(triggers)
+    check_cache = archived or bool(excluded) or check_settings or _missing_source_bam(wildcards)
     if not check_cache and not _has_incomplete_markers(dag):
         return
 
@@ -191,6 +212,15 @@ def _check_call_jobs(paths, archived, excluded, *, explicit=False):
         # inspect their ancestors, but leave actual file needs to Snakemake.
         if explicit or path not in job.temp_output:
             plan.targetfiles.add(path)
+
+    if check_settings and not archived:
+        # A native threshold changes no filenames. For calls feeding a trio,
+        # retain input/parameter checks even under --rerun-triggers mtime.
+        # Add the same reruns to the validation and actual controller DAGs.
+        for job in plan.jobs:
+            if job.rule.name in _small_variant_alignment_rules and _settings_changed(job, triggers):
+                plan.forcefiles.update(job.output)
+                dag.forcefiles.update(job.output)
 
     if _has_incomplete_markers(dag):
         # Snakemake 7 only checks markers for files that exist. A failed
@@ -258,33 +288,39 @@ def _check_call_jobs(paths, archived, excluded, *, explicit=False):
                 )
         # Even with --rerun-triggers mtime, do not label unfiltered calls
         # as MQ60 or reuse a different set of reference intervals.
-        triggers = workflow.rerun_triggers
-        if (("input" not in triggers and any(workflow.persistence.input_changed(job)))
-                or ("params" not in triggers and any(workflow.persistence.params_changed(job)))):
+        if _settings_changed(job, triggers):
             raise ValueError(f"Restore {genome} to rerun {job.rule.name} with changed inputs or parameters")
 
 
-def _gatk_until_inputs(dag, fam):
+def _settings_changed(job, triggers):
+    return (("input" not in triggers and any(workflow.persistence.input_changed(job)))
+            or ("params" not in triggers and any(workflow.persistence.params_changed(job))))
+
+
+def _caller_until_inputs(dag, fam, caller):
     # Snakemake 7 evaluates the DNM input before pruning jobs for --until.
     # Only bypass normalization when every stop is upstream and --omit-from
     # cannot reselect downstream jobs. Keep excluded producers out of the plan.
     if not (dag.untilfiles or dag.untilrules) or dag.omitrules or dag.omitfiles:
         return None
-    upstream = {
-        "genome_faidx", "genome_dict", "small_variant_scatter_index",
-        "small_variant_scatter_interval", "gatk_trio_gather",
-        _hc_sample_job, _hc_combine_job, _hc_genotype_job,
-        "gatkhc_pb", "gatk_genotype_gvcf_pb",
+    shared = {"genome_faidx", "genome_dict", "small_variant_scatter_index",
+              "small_variant_scatter_interval"}
+    stages = {
+        "gatk_hc": {"gatk_trio_gather", _hc_sample_job, _hc_combine_job, _hc_genotype_job,
+                    "gatkhc_pb", "gatk_genotype_gvcf_pb"},
+        "deepvariant": {"deepvariant_trio_gather", "deepvariant_cpu", "deepvariant_cpu_chrom",
+                        "deepvariant_pb", "glnexus_dv", "glnexus_dv_chrom"},
     }
-    allowed = upstream.intersection(producer.name for producer in dag.rules)
-    if not _until_only(dag, allowed):
+    available = {rule.name for rule in dag.rules}
+    if not _until_only(dag, available & shared.union(*stages.values())):
         return None
 
-    # Validate the actual stop and its ancestors, never the stages after it.
-    # Concrete files and non-wildcard rules are already targets, but they
-    # still need the same interrupted-job checks as a wildcard stop.
-    paths = sorted(dag.untilfiles)
-    for name in sorted(dag.untilrules):
+    # Snakemake visits both branches of a merged DNM target before pruning
+    # to --until. Check just this caller's stops and any shared reference jobs.
+    allowed = available & (shared | stages[caller])
+    paths = sorted(p for p in dag.untilfiles
+                   if any(workflow.get_rule(name).is_producer(p) for name in allowed))
+    for name in sorted(dag.untilrules & allowed):
         producer = workflow.get_rule(name)
         values = {"fam": fam}
         if "subj" in producer.wildcard_names:
@@ -307,18 +343,14 @@ def _checked_call_inputs(pattern, *, caller=None, scatter=True):
         archived = not os.path.isfile(genome)
         # An excluded intermediate (e.g. CombineGVCFs) can hide a failed
         # child even when both the child and the requested rule are allowed.
-        excluded = set()
-        if caller == "gatk_hc":
-            excluded = {r.name for r in workflow.rules if r not in dag.rules}
-        elif caller == "deepvariant" and workflow.get_rule("deepvariant_trio_gather") not in dag.rules:
-            excluded.add("deepvariant_trio_gather")
+        excluded = {r.name for r in workflow.rules if r not in dag.rules}
         try:
             # Scope recovery even without --allowed-rules. An interrupted
             # chromosome outside --until must not require its source BAM.
-            if not archived and caller == "gatk_hc":
-                selected = _gatk_until_inputs(dag, wildcards.fam)
+            if not archived and caller:
+                selected = _caller_until_inputs(dag, wildcards.fam, caller)
                 if selected is not None:
-                    _check_call_jobs(selected, archived, excluded, explicit=True)
+                    _check_call_jobs(selected, archived, excluded, wildcards, explicit=True)
                     # Snakemake 7 determines required jobs before applying
                     # --until. A cached DNM can otherwise mask a missing
                     # product of a wildcard rule, especially with mtime only.
@@ -326,11 +358,8 @@ def _checked_call_inputs(pattern, *, caller=None, scatter=True):
                     return selected
 
             if not scatter:
-                # Unsplit GATK also normalizes the trio, but has no scatter
-                # checkpoint. Leave normal runs to Snakemake.
                 path = pattern.format(**dict(wildcards.items()))
-                if excluded:
-                    _check_call_jobs([path], archived, excluded)
+                _check_call_jobs([path], archived, excluded, wildcards)
                 return path
 
             if archived and _until_reference_only(dag):
@@ -366,7 +395,7 @@ def _checked_call_inputs(pattern, *, caller=None, scatter=True):
                 if archived and _checkpoint_omitted(dag):
                     raise ValueError("Cannot reuse cached calls with the scatter checkpoint omitted")
                 paths = [pattern.format(**dict(wildcards.items()))]
-            _check_call_jobs(paths, archived, excluded)
+            _check_call_jobs(paths, archived, excluded, wildcards)
             return paths if shards else paths[0]
         except (ValueError, RuleException, WorkflowError) as error:
             if not archived:
@@ -384,10 +413,7 @@ def ordered_shards(pattern):
 
 
 def dnm_call_input(caller, pattern):
-    scatter = small_variant_scatter(caller)
-    if caller == "gatk_hc" or scatter:
-        return _checked_call_inputs(pattern, caller=caller, scatter=scatter)
-    return pattern
+    return _checked_call_inputs(pattern, caller=caller, scatter=small_variant_scatter(caller))
 
 
 scatter_bed = output_dir + "/small_variant_intervals/{chrom}.bed"

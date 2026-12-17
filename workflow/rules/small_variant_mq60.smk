@@ -42,10 +42,24 @@ def small_variant_alignment_inputs(caller):
     return inputs
 
 
+def _mq60_source_index(w):
+    bam = get_bam_by_subj(w)
+    if not os.path.isfile(bam):
+        # An archived alignment has no current sidecar to discover. Compare
+        # the original selection without substituting a generated .idx path.
+        # The BAM itself is still a required input for every actual rebuild.
+        previous = workflow.persistence.input(_mq60_bam.format(subj=w.subj)) or []
+        if bam in previous:
+            for path in _alignment_sidecars(bam):
+                if path in previous:
+                    return path
+    return alignment_index(w)
+
+
 rule small_variant_mq60_bam:
     input:
         alignment=get_bam_by_subj,
-        idx=alignment_index if calling_contigs else [],
+        idx=_mq60_source_index if calling_contigs else [],
         coverage_qc=chromosome_coverage_gate,
         ref=genome,
         fai=genome_fai
