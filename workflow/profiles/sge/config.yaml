@@ -35,6 +35,10 @@ set-resources:
   - collectmultiplemetrics:mem_mb=80000
   - gatkhc_pb:mem_mb=200000
   - gatkhc_pb:h_rt=24:00:00
+  # Request 32 GiB per job at the default slot counts (4 and 1).
+  # Keep mem_mb unchanged so GATK retains its current Java heap.
+  - gatkhc_cpu_chrom:s_vmem=8192M
+  - gatk_genotype_gvcf_cpu_chrom:s_vmem=32768M
   - gatk_combine_gvcf_chrom:mem_mb=80000
   - gatk_combine_gvcf_chrom:h_rt=144:00:00
   - glnexus_dv_chrom:mem_mb=80000

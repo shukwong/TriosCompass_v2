@@ -233,6 +233,13 @@ Synchronous mode does not use the asynchronous cancellation hook.
   slots receive `s_vmem=8192M` each. Check `maxvmem` in `qreport -j JOB_ID`
   against the job total when diagnosing a worker that received SIGXCPU.
   Grid Engine can send this signal for excess virtual memory or CPU time.
+- CPU HaplotypeCaller and GenotypeGVCFs each request 32 GiB of virtual
+  memory per chromosome job.
+  `gatkhc_cpu_chrom` uses four slots at `s_vmem=8192M` each and
+  `gatk_genotype_gvcf_cpu_chrom` uses one slot at `s_vmem=32768M`.
+  These overrides leave the default `mem_mb=16000` and Java heap limit
+  (`-Xmx12800m`) unchanged. If you change the slot count, adjust
+  `s_vmem` to keep the same job total.
 - An explicit `h_rt` in `HH:MM:SS` takes priority over `runtime` in minutes.
   With neither, the fallback is 10 hours. The profile requests `ljob` for
   CPU jobs over 48 hours and `lmem` instead when rounded memory exceeds
