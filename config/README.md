@@ -169,6 +169,14 @@ dataset YAML explicitly. For Parabricks, set `parabricks.singularity_cmd` in
 that YAML to a working local image command with `--nv` and the required HGC
 mounts. The example binds for `/data,/fdb,/lscratch` are specific to Biowulf.
 
+The SGE profile disables Snakemake's per-rule benchmark TSVs for all rules.
+This avoids a `psutil.NoSuchProcess` failure when Snakemake starts monitoring
+a container. The same setting applies when you run Snakemake directly inside
+a Grid Engine job with `JOB_ID` and one of `SGE_ROOT`, `SGE_O_WORKDIR` or
+`SGE_TASK_ID` set. Use `qreport -j JOB_ID` for elapsed time, CPU usage and
+peak virtual memory. Existing TSVs are left in place. Local and Slurm runs
+continue to collect benchmarks.
+
 #### Check the scheduler before running a family
 
 From an HGC session with the workflow environment activated, set `REPO` to

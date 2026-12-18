@@ -61,6 +61,9 @@ class WorkflowConfigurationTests(unittest.TestCase):
             "multiqc": {"enable": False},
         }
         self.env = dict(os.environ, XDG_CACHE_HOME=str(self.work / "cache"), TMPDIR=str(self.work / "tmp"))
+        # Exercise each launch mode independently of the test runner's scheduler.
+        self.env.pop("JOB_ID", None)
+        self.env.pop("TRIOSCOMPASS_SGE_WORKER", None)
         self.env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + self.env["PATH"]
 
     def write_pep(self):
@@ -131,6 +134,17 @@ class WorkflowConfigurationTests(unittest.TestCase):
                     self.assertEqual(args[args.index("--in-bam") + 1], filtered if enabled else raw)
                     if reset_rg:
                         self.assertEqual(args[args.index("-L") + 1], "chr1")
+
+    def test_direct_qsub_disables_benchmarks_but_sge_login_keeps_them(self):
+        target = ("output/deepvariant_pb/kid.deepvariant.g.vcf.gz",)
+        self.env["SGE_ROOT"] = "/opt/gridengine"
+        _, local = self.dryrun(target)
+        self.assertIn("benchmark: output/benchmark/deepvariant_pb/kid.tsv", local)
+
+        self.env["JOB_ID"] = "12345"
+        _, queued = self.dryrun(target)
+        self.assertIn("rule deepvariant_pb:", queued)
+        self.assertNotIn("benchmark:", queued)
 
     def test_native_mq60_scattered_trio_uses_source_bams_on_sge(self):
         self.configure_scatter_reference()
@@ -370,6 +384,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
         profile = REPO / "workflow" / "profiles" / "sge"
         _, output = self.dryrun(("output/dnm_vcf/FAM1.dnm.vcf.gz",),
                                 extra_args=("--profile", str(profile), "--conda-frontend", "conda"))
+        self.assertNotIn("benchmark:", output)
         for caller, region_option in (("deepvariant_cpu", "--regions"), ("gatkhc_cpu", "-L")):
             shards = output.split(f"rule {caller}_chrom:\n")[1:]
             self.assertEqual(len(shards), 6)
@@ -509,6 +524,7 @@ esac""",
         self.assertEqual([call.split()[0] for call in calls],
                          ["HaplotypeCaller"] * 3 + ["CombineGVCFs", "GenotypeGVCFs"], calls)
         self.assertIn("-Xmx75904m", calls[3])
+        self.assertFalse((self.work / "output/benchmark").exists())
 
     def prepare_trio_command(self, configfile, keep_temp):
         self.trio_command = [
@@ -1763,6 +1779,7 @@ else:
         self.assertIn("rule all:", output)
         self.assertIn("partition=gpu", output)
         self.assertIn("mem_mb=200000", output)
+        self.assertIn("benchmark: output/benchmark/deepvariant_pb/kid.tsv", output)
 
 
 if __name__ == "__main__":

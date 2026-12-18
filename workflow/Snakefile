@@ -83,5 +83,19 @@ rule all:
         optional_output=optional_output
 
 
+# Cover the SGE controller, its workers and stand-alone Snakemake runs in qsub.
+# SGE_ROOT alone can also be set on a login host.
+_sge_job = os.environ.get("JOB_ID") and any(
+    os.environ.get(key) for key in ("SGE_ROOT", "SGE_O_WORKDIR", "SGE_TASK_ID")
+)
+if (os.path.basename(workflow.jobscript or "") == "sge-jobscript.sh"
+        or os.environ.get("TRIOSCOMPASS_SGE_WORKER") == "1" or _sge_job):
+    # BenchmarkTimer can lose the container launcher PID before the first
+    # psutil sample. Clear all benchmarks before Snakemake builds either DAG.
+    # Snakemake 7.32.4's public benchmark setter requires a path, even for None.
+    for _rule in workflow.rules:
+        _rule._benchmark = None
+
+
 # Fail closed before execution if a newly added rule bypasses container mode.
 tc_validate_rules(workflow.rules)
