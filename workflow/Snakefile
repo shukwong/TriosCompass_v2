@@ -77,3 +77,5 @@ rule all:
 
 # Fail closed before execution if a newly added rule bypasses container mode.
 tc_validate_rules(workflow.rules)
+
+include: "rules/cleanup.smk"

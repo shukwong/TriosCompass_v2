@@ -61,6 +61,7 @@ Zhu W, Yeager M, Dawson ET, Jain K, Hicks B, Dean M, Chanock SJ, Wong WSW (2026)
           - [Example of VizAln realignment of the DNM (started at chr6:38571975) in the family *t0612*](#example-of-vizaln-realignment-of-the-dnm-started-at-chr638571975-in-the-family-t0612)
       - [dnSV predictions](#dnsv-predictions)
       - [Snakemake report for TriosCompass](#snakemake-report-for-trioscompass)
+      - [Reclaim space after a run](#reclaim-space-after-a-run)
     - [V. Test dataset](#v-test-dataset)
       - [Uncompressing the Zip File](#uncompressing-the-zip-file)
       - [Installation](#installation)
@@ -954,6 +955,45 @@ snakemake  --report TriosCompass_full_report.zip --profile TriosCompass_v2/workf
 + A snapshot of the report HTML page. 
 
 ![](https://github.com/NCI-CGR/TriosCompass_v2/blob/main/img/README_2024-09-06-11-43-08.png?raw=true)
+
+---
+
+#### Reclaim space after a run
+
+TriosCompass automatically cleans up after the full `all` target finishes successfully. To keep the intermediates, set this top-level option in your dataset YAML before running Snakemake.
+
+```yaml
+keep_intermediates: true  # The default is false.
+```
+
+| Files | Automatic cleanup |
+| --- | --- |
+| Plain `*.deepvariant.g.vcf`, `*.gatk.g.vcf`, `*.genotype_gvcf.g.vcf` and SVimmer `*.merged.vcf` in the workflow | Compares each file byte for byte with the decompressed `.gz` and requires a nonempty `.gz.tbi`. Keeps the compressed VCF and index. |
+| RUFUS trio `*.bam.generator.Jhash` databases | Removes only databases from the completed attempt identified by the family log under the default `rufus/work/` location. Checks the manifest, summary count and matching raw final and published VCF records. |
+| Other files | Leaves original inputs, trimmed FASTQs, BAMs, indexes, filtered calls, QC, reports, logs, manifests and earlier RUFUS attempts in place. |
+
+The controller performs the comparisons before it exits. Allow time for reading the plain and compressed files in full. Cleanup runs only when the sole target is `all` (including the default) and Snakemake actually completes it. It can include upstream files reused on resume. Failed, partial, dry, touch and already up-to-date runs skip cleanup, as do `--notemp` and `--no-hooks`. The YAML option controls this cleanup step only. Snakemake still manages its own `temp()` files.
+
+The script checks the DNM summary against the indexed family calls. Other locks or a failed controller or validation record block deletion. A failed preflight leaves all candidates in place and logs a warning. If you validate outside Snakemake or need the k-mer databases for additional queries, set `keep_intermediates: true` and use manual cleanup later.
+
+**Manual cleanup for earlier runs**
+
+After the workflow and all other jobs using the files have finished successfully, review the results. From the checkout, replace `output` with the run's `output_dir`. Use a compute node for full comparisons.
+
+```bash
+python3 scripts/cleanup_intermediates.py output            # Preview paths and estimated space
+python3 scripts/cleanup_intermediates.py output --verify   # Optional read-only comparison
+```
+
+The manual command scans the selected output directory. Add `--rufus-hashes` to preview and remove databases from **all** matching completed attempts under `rufus/work/`, including earlier ones. It leaves unfinished attempts and custom work locations alone. Check the scheduler yourself because the script can only see local locks and status records.
+
+After reviewing the preview, **verify and permanently remove** the plain duplicates with this command.
+
+```bash
+python3 scripts/cleanup_intermediates.py output --delete
+```
+
+Leave `bam_qc.bam2bam.enable` at its default of `false` unless you need two additional filtered BAMs per sample. The validator expects both exports when enabled.
 
 ---
 

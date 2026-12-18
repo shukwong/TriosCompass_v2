@@ -4,6 +4,9 @@ name: example_trio
 pepfile: config/example_bam_pep.yaml
 pepschema: ../schemas/rerf_fastq_schema.yaml
 output_dir: output
+# After a successful full run, remove verified plain VCF copies and completed
+# RUFUS k-mer databases. Set true to keep these intermediates for reuse.
+keep_intermediates: false
 ref:
   sequence: ref/Homo_sapiens_assembly38.fasta
   build: hg38
