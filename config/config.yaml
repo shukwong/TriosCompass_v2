@@ -62,6 +62,7 @@ call_dnm:
   cluster_reports: true  # Generate both per-trio reports in the default workflow.
   cluster_distance_bp: 46415  # Inclusive gap between consecutive variants on one chromosome.
   interval: ref/hg38.wgs_interval.bed
+  # exclude_regions_bed: ref/repeats.bed.gz  # exclude normalized SNV/indel anchors in these intervals
   max_err: 0.02
   AB: 0.3
   dv:
@@ -86,6 +87,7 @@ call_dnm:
 calibration:
   enable: false
   # trio_reviews: trios.tsv          # TSV columns: review_tsv and analysis_dir
+  # exclude_regions_bed: ref/repeats.bed.gz  # test this BED against the original run
   # auto_search: true
   # heldout_families: [FAM03]        # PED family IDs reserved for evaluation
   # min_tp_retention: 0.95

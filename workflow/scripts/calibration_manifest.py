@@ -7,6 +7,7 @@ import re
 import yaml
 
 from calibration_evidence import assembly_id, iter_review_tsv, ped_trio_identity
+from repeat_bed import optional_repeat_bed
 
 
 def read_yaml(path):
@@ -79,6 +80,8 @@ def _archive_config(directory, row, where, *, explicit_ped, ref_dir):
             paths.extend(((config["ref"], "sequence"), (config["call_dnm"], "interval")))
         else:
             apply_ref_dir(config, ref_dir)
+        if optional_repeat_bed(config["call_dnm"].get("exclude_regions_bed")) is not None:
+            paths.append((config["call_dnm"], "exclude_regions_bed"))
         if explicit_ped:
             config.pop("ped_dir", None)
         else:

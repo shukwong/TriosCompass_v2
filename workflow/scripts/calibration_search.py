@@ -49,6 +49,8 @@ def _number(raw):
 
 def _features(row, child_strand_bias=False):
     """Decision boundaries in the same units as the production predicates."""
+    if str(row.get("excluded_region")) == "1":
+        return None
     if any(str(row.get(k)) != "1" for k in ("callable", "dv_present", "hc_present")):
         return None
     male_x = row["chrom"] == "chrX" and str(row["child_sex"]) == "1"

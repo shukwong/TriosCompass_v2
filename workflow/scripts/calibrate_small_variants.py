@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 import tempfile
 
-from calibration_evidence import assembly_id, extract_family, normalize_reviews, read_review_rows
+from calibration_evidence import (assembly_id, extract_family, normalize_reviews, prepare_calibration_masks,
+                                  read_review_rows, write_positions_bed)
 from calibration_manifest import (apply_ref_dir, archive_files, family_inputs, read_manifest, read_ped_manifest,
                                   read_trio_reviews, read_yaml, route_reviews)
 from calibration_profiles import compare_profiles, normalize_fp_targets, replay_family, resolve_profiles, validate_score_options
 from calibration_search import learn_profiles
+from repeat_bed import optional_repeat_bed
 
 
 def open_output(path):
@@ -126,6 +128,18 @@ def calibrate(args):
     if len({assembly_id(build) for build in builds.values()}) > 1:
         raise ValueError(f"Cannot pool different reference builds: {builds}")
     profiles_by_run = {run: resolve_profiles(configs[run]["call_dnm"], overrides) for run in by_run}
+    comparison_bed = args.exclude_regions_bed.resolve() if args.exclude_regions_bed else None
+    if comparison_bed and "bed_only" in overrides:
+        raise ValueError("Profile name 'bed_only' is reserved when comparing an exclusion BED")
+    original_beds = {}
+    for run in by_run:
+        bed = optional_repeat_bed(configs[run]["call_dnm"].get("exclude_regions_bed"))
+        original_beds[run] = bed.resolve() if bed is not None else None
+    active_beds = {run: comparison_bed or original for run, original in original_beds.items()}
+    common_beds = set(active_beds.values())
+    # An overlay of numeric cutoffs leaves each dataset's own mask in place
+    # when there is no single BED shared by all runs.
+    common_bed = next(iter(common_beds)) if len(common_beds) == 1 else None
     use_child_strand = args.child_strand_bias or any(
         "child_strand_bias" in profile["hc"] for profiles in profiles_by_run.values() for profile in profiles.values()
     )
@@ -135,6 +149,10 @@ def calibrate(args):
             if profiles[name] != first_profiles[name]:
                 raise ValueError(f"Profile {name!r} resolves to different cutoffs across runs (including {run!r}). "
                                  "Specify the differing cutoff values explicitly to define one pooled profile.")
+
+    for run, bed in original_beds.items():
+        if bed is not None:
+            profiles_by_run[run]["baseline"]["exclude_regions_bed"] = str(bed)
 
     units = []
     provenance = {}
@@ -160,6 +178,8 @@ def calibrate(args):
             "dataset_output": str(cfg["output_dir"]), "ped_files": ped_files,
             "families": sorted(families), "profiles": profiles_by_run[run],
         }
+        if original_beds[run]:
+            provenance[run]["exclude_regions_bed"] = str(original_beds[run])
         if "ped_files" not in cfg:
             provenance[run]["ped_dir"] = str(cfg["ped_dir"])
         if run is not None:
@@ -183,6 +203,8 @@ def calibrate(args):
         metadata["runs"] = provenance
     else:
         metadata.update(provenance[None])
+    if comparison_bed:
+        metadata["comparison_exclude_regions_bed"] = str(comparison_bed)
     if use_child_strand:
         metadata["child_strand_sources"] = [
             {"run_id": run, "family_id": family, "child_gvcf": str(files["child_gvcf"])}
@@ -196,6 +218,12 @@ def calibrate(args):
     (args.outdir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
     rows, replay_inputs, archives, baselines = [], {}, {}, {}
     with tempfile.TemporaryDirectory(dir=args.outdir, prefix=".replay-") as temporary:
+        masks = prepare_calibration_masks(
+            [*original_beds.values(), comparison_bed],
+            ((r["chrom"], int(r["pos_1based"])) for _, _, reviews, _ in units for r in reviews),
+            Path(temporary),
+        )
+        unit_masks = {}
         for i, (run, family, reviews, files) in enumerate(units):
             unit = (run, family) if pooled else family
             archives[unit] = files["archive"]
@@ -208,17 +236,25 @@ def calibrate(args):
                 reviews, files["ped"], reference, files["dv_vcf"], files["hc_vcf"],
                 files["raw_hc_vcf"], work, interval=interval, child_gvcf=files.get("child_gvcf"),
             )
+            original = masks[original_beds[run]]
+            active = masks[active_beds[run]]
+            unit_masks[unit] = (original, active)
+            if len(masks) > 1:
+                for row in evidence:
+                    anchor = (row["chrom"], int(row["pos_1based"]))
+                    row["original_excluded_region"] = int(anchor in original.reviewed_positions)
+                    row["excluded_region"] = int(anchor in active.reviewed_positions)
             rows.extend(evidence)
-            positions = sorted({(r["chrom"], int(r["pos_1based"])) for r in evidence})
+            positions = {(r["chrom"], int(r["pos_1based"])) for r in evidence}
             regions = work / "review.bed"
-            with regions.open("w") as stream:
-                for chrom, pos in positions:
-                    stream.write(f"{chrom}\t{pos - 1}\t{pos}\n")
+            write_positions_bed(regions, positions)
             replay_inputs[unit] = dict(dv_vcf=files["dv_vcf"], hc_vcf=files["hc_vcf"], ped=files["ped"],
                                        interval=interval, review_regions=regions, child_gvcf=files.get("child_gvcf"),
                                        child=reviews[0]["child_id"], reference=reference)
 
         profiles = dict(first_profiles)
+        if comparison_bed:
+            profiles["bed_only"] = {"exclude_regions_bed": str(comparison_bed)}
         if args.auto_search:
             tuning = [row for row in rows if row["family_id"] not in heldout]
             tuning_runs = {row.get("run_id") for row in tuning}
@@ -229,16 +265,26 @@ def calibrate(args):
             )
             profiles.update(candidates)
             search = dict(details, tuning_families=sorted(all_families - heldout), candidate_profiles=candidates)
+            if common_bed:
+                search["exclude_regions_bed"] = str(common_bed)
             (args.outdir / "search.json").write_text(json.dumps(search, indent=2, allow_nan=False) + "\n")
 
+        if common_bed:
+            for name in profiles:
+                if name != "baseline":
+                    profiles[name] = dict(profiles[name], exclude_regions_bed=str(common_bed))
         profile_index = {name: index for index, name in enumerate(profiles)}
+        comparison_baseline = "bed_only" if comparison_bed else "baseline"
 
         def replay(unit, name, full_pool):
             inputs = replay_inputs[unit]
             review_bed = inputs["review_regions"]
-            profile = baselines[unit] if name == "baseline" else profiles[name]
+            profile = baselines[unit] if name in ("baseline", comparison_baseline) else profiles[name]
+            original, active = unit_masks[unit]
+            mask = original if name == "baseline" else active
             scope = "genome" if full_pool else "sites"
             return replay_family(profile, **inputs, regions=None if full_pool else review_bed,
+                                 exclude_regions_bed=mask.full_bed if full_pool else mask.review_bed,
                                  workdir=review_bed.parent / scope / str(profile_index[name]))
 
         report = compare_profiles(
@@ -246,7 +292,7 @@ def calibrate(args):
             baselines=baselines if pooled else None,
             heldout_families=heldout, min_tp_retention=args.min_tp_retention,
             min_labels_per_class=args.min_labels_per_class, full_pool=args.full_pool, auto_search=args.auto_search,
-            fp_targets=fp_targets, fp_ceiling_only=args.fp_ceiling_only,
+            fp_targets=fp_targets, fp_ceiling_only=args.fp_ceiling_only, comparison_baseline=comparison_baseline,
         )
     lock.unlink()
     if fp_targets:
@@ -273,6 +319,9 @@ def main():
     parser.add_argument("--child-strand-bias", action="store_true",
                         help="Read strand counts from each child's indexed HC gVCF into reviewed evidence. "
                              "With --auto-search, also evaluate child FS, SOR and ALT reads on each strand.")
+    parser.add_argument("--exclude-regions-bed", type=Path, metavar="BED",
+                        help="Use this BED in place of each original run's exclusion BED for candidate profiles. "
+                             "Compare original numeric cutoffs plus this BED (bed_only) with the original run.")
     parser.add_argument("--min-tp-retention", type=float, default=0.95)
     parser.add_argument("--max-fp-retention", metavar="FRACTION", type=float, nargs="+", action="extend", default=[],
                         help="With --auto-search, select a profile per strict FP retention limit on tuning families "
@@ -285,7 +334,7 @@ def main():
     args = parser.parse_args()
     try:
         calibrate(args)
-    except (OSError, ValueError) as error:
+    except (OSError, EOFError, ValueError) as error:
         parser.exit(1, f"Calibration failed: {error}\n")
 
 
