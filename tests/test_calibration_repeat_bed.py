@@ -29,7 +29,8 @@ class RepeatBedCalibrationTests(unittest.TestCase):
             cfg = make_run(folder, family, ab, calls, archived)
             if family == "validation":
                 self.original.write_text("chr1\t4\t5\n")
-                cfg["call_dnm"]["exclude_regions_bed"] = self.original.name
+                cfg["call_dnm"].update(exclude_regions_bed=self.original.name,
+                                       cluster_reports=True, cluster_distance_bp=46415)
             (folder / "config.yaml").write_text(json.dumps(cfg))
             (folder / "callable.bed").write_text("chr1\t0\t60\n")
             manifest.append(f"{family}\t{family}/config.yaml")

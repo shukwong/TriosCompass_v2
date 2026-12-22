@@ -1,6 +1,8 @@
 ### One sample may have data from multiple flowcells 
 rule fq2bam:
-    input: 
+    input:
+        # With ancient(), Snakemake 7 can skip missing BAMs when the gate reruns.
+        onyx_qc=onyx_gate,
         #R1s=lambda w: expand(output_dir+"/fastp/{id}.R1.fastp.fastq.gz", id=[ w.SAMPLE_ID + '_'+ flowcell + '_L' + str(lane) for flowcell,lane in subj_flowcell_dict[w.SAMPLE_ID]]),
         R1s = lambda w: expand(output_dir+"/fastp/{id}.R1.fastp.fastq.gz", 
                        id=[ w.SAMPLE_ID + '_'+ flowcell + '_L' + str(lane) 

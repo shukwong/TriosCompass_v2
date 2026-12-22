@@ -86,7 +86,8 @@ class ProductionRepeatBedTests(unittest.TestCase):
             snakefile = root / "Snakefile"
             snakefile.write_text("output_dir = config['output_dir']\nfam_ids = ['F']\n"
                                  "CHILD_DICT = {'F': 'F_child'}\ngenome='ref.fa'\ngenome_fai='ref.fa.fai'\n"
-                                 "def tc_container(key): return None\n"
+                                 "chromosome_coverage_gate = []\noptional_output = []\n"
+                                 "def tc_container(key, fallback=None): return None\n"
                                  f"include: {str(ROOT / 'workflow/rules/call_dnm.smk')!r}\n")
             env = dict(os.environ, XDG_CACHE_HOME=str(root / "cache"))
             env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
@@ -114,7 +115,7 @@ class ProductionRepeatBedTests(unittest.TestCase):
                             rec.samples["F_child"]["SB"] = (8, 8, 8, 8)
                             dest.write(rec)
                     pysam.tabix_index(str(gvcf), preset="vcf")
-                cfg = dict(call_dnm=settings, output_dir=mode, ped_dir="ped")
+                cfg = dict(call_dnm=settings, output_dir=mode, ped_dir="ped", phasing={"enable": False})
                 (root / "config.yaml").write_text(yaml.safe_dump(cfg))
                 final = "dnm_vcf/F.dnm.vcf.gz"
                 run = subprocess.run([sys.executable, "-m", "snakemake", "--cores", "1", "--nolock", "--snakefile",

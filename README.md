@@ -48,10 +48,12 @@ Zhu W, Yeager M, Dawson ET, Jain K, Hicks B, Dean M, Chanock SJ, Wong WSW (2026)
       - [config/config.yaml](#configconfigyaml)
     - [V. Run TriosCompass](#v-run-trioscompass)
     - [IV. Outputs](#iv-outputs)
+      - [Chromosome coverage and parental sex checks](#chromosome-coverage-and-parental-sex-checks)
       - [MultiQC report](#multiqc-report)
       - [DNM predictions, parental origins and visualizations](#dnm-predictions-parental-origins-and-visualizations)
         - [DNM predictions](#dnm-predictions)
         - [Calibrating small-variant cutoffs](#calibrating-small-variant-cutoffs)
+        - [De novo mutation clusters and SNV summaries](#de-novo-mutation-clusters-and-snv-summaries)
         - [Parental origins of DNMs](#parental-origins-of-dnms)
         - [JIGV visulization](#jigv-visulization)
       - [dnSTR predictions and visulizations](#dnstr-predictions-and-visulizations)
@@ -60,6 +62,7 @@ Zhu W, Yeager M, Dawson ET, Jain K, Hicks B, Dean M, Chanock SJ, Wong WSW (2026)
           - [Example of VizAln realignment of the DNM (started at chr6:38571975) in the family *t0612*](#example-of-vizaln-realignment-of-the-dnm-started-at-chr638571975-in-the-family-t0612)
       - [dnSV predictions](#dnsv-predictions)
       - [Snakemake report for TriosCompass](#snakemake-report-for-trioscompass)
+      - [Reclaim space after a run](#reclaim-space-after-a-run)
     - [V. Test dataset](#v-test-dataset)
       - [Uncompressing the Zip File](#uncompressing-the-zip-file)
       - [Installation](#installation)
@@ -797,11 +800,23 @@ dnSTR_summary           GATK_DV            manta                  smoove
 ```
 
 
-There are 4 major outputs from TriosCompass:
+TriosCompass produces these outputs.
+
++ Chromosome coverage and parental sex checks
 + MultiQC reports
 + DNM predictions, parental origins and visualizations
 + dnSTR predictions and visulizations
 + dnSV predictions
+
+#### Chromosome coverage and parental sex checks
+
+For human WGS FASTQs, ONYX checks X/Y markers in 50,000 raw read pairs per sample. A mismatch or indeterminate result in either parent stops the workflow before alignment and variant calling. With existing BAMs, supply the optional raw-read manifest to run ONYX on their source FASTQs.
+
+After alignment, mosdepth measures depth across every A/C/G/T position on chromosomes 1–22, X, Y and MT. The HTML report opens with a median-depth table. A second table shows mean, mode, percent uncovered and percent at ≥20×. Only the mode excludes positions at 0×. The same measurements supply the parental X/Y coverage check before variant calling.
+
+Run the Snakemake target `chromosome_coverage_qc` for the reports or `parental_sex_gate` to enforce the checks. Each sample also gets native mosdepth summaries, cumulative depth distributions and indexed interval means. [Configuration, outputs and QC targets](config/README.md#chromosome-coverage-and-parental-sex-checks)
+
+The GIAB 80× example uses the original HG002, HG003 and HG004 alignments with minimum mapping quality 20 and normal mate-overlap correction. [Chromosome coverage report](data/giab80x_chromosome_qc/coverage.html) · [Chromosome depths (TSV)](data/giab80x_chromosome_qc/chromosomes.tsv) · [Post-alignment sex checks (TSV)](data/giab80x_chromosome_qc/sex_checks.tsv)
 
 #### MultiQC report
 The MultiQC report is a colletion of QC metrics of NGS data.
@@ -850,6 +865,12 @@ MultiQC_output/
 The final DNM candidates are predicted by both DV and HC.  And we extract the variant information from DV output and save it as {output}/dnm_vcf/{fam}.dnm.vcf.gz, where {output} and {fam} are placeholders for the output directory and trio ID, respecitively.
 
 Besides, the counts of DNMs for all trios are summarised in the file {output}/dnm_vcf_summary/DNM_summary.txt.
+
+##### De novo mutation clusters and SNV summaries
+
+The default workflow writes two TSVs per trio in `{output_dir}/dnm_vcf_summary/`. The cluster table (`{fam}.dnm_clusters.tsv`) lists each member allele and its parental origin alongside the cluster's origin. The SNV summary (`{fam}.dnm_snv_summary.tsv`) reports the six substitution counts, transitions, transversions, and Ts/Tv for all, clustered, and unclustered de novo SNVs.
+
+Set the maximum gap between consecutive variants with `call_dnm.cluster_distance_bp` (default **46,415 bp**). The GIAB 80× preset enables phasing, so it also reports maternal, paternal, mixed, and undetermined cluster counts. For other runs, set `phasing.enable: true` to use parental-origin evidence. Set `call_dnm.cluster_reports: false` to skip these reports in the default run. [Configuration and report definitions](config/README.md#de-novo-mutation-clusters)
 
 ##### Parental origins of DNMs
 
@@ -948,6 +969,45 @@ snakemake  --report TriosCompass_full_report.zip --profile TriosCompass_v2/workf
 + A snapshot of the report HTML page. 
 
 ![](https://github.com/NCI-CGR/TriosCompass_v2/blob/main/img/README_2024-09-06-11-43-08.png?raw=true)
+
+---
+
+#### Reclaim space after a run
+
+TriosCompass automatically cleans up after the full `all` target finishes successfully. To keep the intermediates, set this top-level option in your dataset YAML before running Snakemake.
+
+```yaml
+keep_intermediates: true  # The default is false.
+```
+
+| Files | Automatic cleanup |
+| --- | --- |
+| Plain `*.deepvariant.g.vcf`, `*.gatk.g.vcf`, `*.genotype_gvcf.g.vcf` and SVimmer `*.merged.vcf` in the workflow | Compares each file byte for byte with the decompressed `.gz` and requires a nonempty `.gz.tbi`. Keeps the compressed VCF and index. |
+| RUFUS trio `*.bam.generator.Jhash` databases | Removes only databases from the completed attempt identified by the family log under the default `rufus/work/` location. Checks the manifest, summary count and matching raw final and published VCF records. |
+| Other files | Leaves original inputs, trimmed FASTQs, BAMs, indexes, filtered calls, QC, reports, logs, manifests and earlier RUFUS attempts in place. |
+
+The controller performs the comparisons before it exits. Allow time for reading the plain and compressed files in full. Cleanup runs only when the sole target is `all` (including the default) and Snakemake actually completes it. It can include upstream files reused on resume. Failed, partial, dry, touch and already up-to-date runs skip cleanup, as do `--notemp` and `--no-hooks`. The YAML option controls this cleanup step only. Snakemake still manages its own `temp()` files.
+
+The script checks the DNM summary against the indexed family calls. Other locks or a failed controller or validation record block deletion. A failed preflight leaves all candidates in place and logs a warning. If you validate outside Snakemake or need the k-mer databases for additional queries, set `keep_intermediates: true` and use manual cleanup later.
+
+**Manual cleanup for earlier runs**
+
+After the workflow and all other jobs using the files have finished successfully, review the results. From the checkout, replace `output` with the run's `output_dir`. Use a compute node for full comparisons.
+
+```bash
+python3 scripts/cleanup_intermediates.py output            # Preview paths and estimated space
+python3 scripts/cleanup_intermediates.py output --verify   # Optional read-only comparison
+```
+
+The manual command scans the selected output directory. Add `--rufus-hashes` to preview and remove databases from **all** matching completed attempts under `rufus/work/`, including earlier ones. It leaves unfinished attempts and custom work locations alone. Check the scheduler yourself because the script can only see local locks and status records.
+
+After reviewing the preview, **verify and permanently remove** the plain duplicates with this command.
+
+```bash
+python3 scripts/cleanup_intermediates.py output --delete
+```
+
+Leave `bam_qc.bam2bam.enable` at its default of `false` unless you need two additional filtered BAMs per sample. The validator expects both exports when enabled.
 
 ---
 

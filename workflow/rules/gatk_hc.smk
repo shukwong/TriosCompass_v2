@@ -9,6 +9,7 @@ def _gatk_java_heap_mb(wildcards, resources):
 
 rule gatkhc_pb:
     input:
+        coverage_qc=chromosome_coverage_gate,
         bam=get_bam_by_subj,
         ref=genome,
         ref_dict=genome_dict
@@ -73,6 +74,7 @@ rule gatk_combine_gvcf:
 
 rule gatk_genotype_gvcf_pb:
     input: 
+        coverage_qc=chromosome_coverage_gate,
         gvcf=output_dir+"/gatk_combine_gvcf/{fam}.combine_gvcf.g.vcf.gz",
         ref=genome
     output:

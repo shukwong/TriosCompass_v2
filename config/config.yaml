@@ -1,9 +1,12 @@
 # Portable defaults; override sample/reference paths with --configfile.
-# Optional new analyses remain disabled until explicitly enabled.
+# ONYX screens raw FASTQs. Indexed chromosome coverage runs after alignment.
 name: example_trio
 pepfile: config/example_bam_pep.yaml
 pepschema: ../schemas/rerf_fastq_schema.yaml
 output_dir: output
+# After a successful full run, remove verified plain VCF copies and completed
+# RUFUS k-mer databases. Set true to keep these intermediates for reuse.
+keep_intermediates: false
 ref:
   sequence: ref/Homo_sapiens_assembly38.fasta
   build: hg38
@@ -13,6 +16,11 @@ parabricks:
   fq2bam_extra: --num-gpus 1 --low-memory
 fastq_input:
   enable: false
+  onyx:
+    enable: true
+    pairs: 50000
+    database: null  # Optional existing human_hg38_k33_v1 directory.
+    manifest: null  # Optional raw-read TSV for BAM-input runs.
   fastqc:
     enable: true
     wrapper: v1.3.2/bio/fastqc
@@ -20,6 +28,11 @@ fastq_input:
 bam_input:
   reset_RG: false
 bam_qc:
+  chromosome_coverage:
+    enable: true
+    method: mosdepth
+    # reference_bases defaults to acgt for mosdepth and all for bedcov or whole.
+    threads: 4
   flagstat:
     enable: true
   collectwgsmetrics:
@@ -46,6 +59,8 @@ gatk_hc:
     filter: QD>=2 & FS<=60 & SOR<4 & MQ>38 & MQRankSum>= -12.5 & ReadPosRankSum >=
       -8
 call_dnm:
+  cluster_reports: true  # Generate both per-trio reports in the default workflow.
+  cluster_distance_bp: 46415  # Inclusive gap between consecutive variants on one chromosome.
   interval: ref/hg38.wgs_interval.bed
   # exclude_regions_bed: ref/repeats.bed.gz  # exclude normalized SNV/indel anchors in these intervals
   max_err: 0.02
@@ -153,6 +168,8 @@ igv_reports:
   exclude_flags: 1536
   max_variants: 0
 containers:
+  # This image includes mosdepth 0.3.3 and Python for native output reduction.
+  mosdepth: docker://quay.io/biocontainers/tmb:1.3.0--pyh5e36f6f_0
   samtools: docker://euformatics/samtools:1.19.2
   picard: docker://quay.io/biocontainers/picard:2.27.3--hdfd78af_0
   telomerecat: docker://quay.io/wtsicgp/telomerecat:4.0.0

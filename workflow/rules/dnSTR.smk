@@ -75,7 +75,8 @@ if config["dnSTR"]["hipstr"]["enable"]:
         """
 
     rule monstr:
-        input: 
+        input:
+            coverage_qc=chromosome_coverage_gate,
             vcf = output_dir + "/dumpstr_locus/{caller}_{chunk}.vcf.gz",
             ped = output_dir + "/merge_ped/all.ped"
         output: 
