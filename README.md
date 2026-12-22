@@ -421,6 +421,10 @@ call_dnm:
 
 DeepVariant and GATK drop a candidate from their filtered `.dnm.vcf.gz` files if its normalized VCF position falls inside an interval. The consensus and final child VCF inherit this exclusion. Supply plain or gzip-compressed BED with tab-separated chromosome, start and end columns. BED uses zero-based, half-open coordinates. For example, `chr1  100  110` covers VCF positions 101 through 110. The position used for an indel is its anchor. Omit the setting to disable repeat filtering. In container-only mode, set `containers.calibration` to an image with Python for BED preparation.
 
+The optional [GRCh38 shared tandem-repeat mask](data/shared_tandem.GRCh38.bed.gz) contains only bases annotated by **both** [UCSC hg38 Simple Repeats](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/simpleRepeat.txt.gz) and [GIAB v3.1 GRCh38 all tandem repeats](https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/genome-stratifications/v3.1/GRCh38/LowComplexity/GRCh38_allTandemRepeats.bed.gz). It covers 130,662,825 bases in 620,071 merged intervals on chr1–chr22, chrX and chrY. The workflow leaves it off by default. To evaluate it from the repository root, use `--exclude-regions-bed data/shared_tandem.GRCh38.bed.gz` in calibration. For runs from another directory, supply the corresponding path.
+
+To reproduce the mask, extract columns 2–4 of the binned UCSC table and columns 1–3 of the GIAB BED. Sort each by chromosome and numeric start, then merge each with `bedtools merge`. Intersect the merged tracks with `bedtools intersect` using its default clipped output and merge the result again. No flanks were added. The source archive MD5s were `1269c9fad0881f4309f0cec1ca8a23ff` (UCSC) and `444642c357bda5bd58cdde4d8a5e6261` (GIAB). The bundled BED.gz SHA-256 is `3e6d4a20365cd4a355f1baef49bb6ba8276ec9f1e30fbfd4a4e037e931c30300`.
+
 To measure how many reviewed TPs and FPs a BED would remove before using it in production, pass `--exclude-regions-bed` to calibration. [Calibration example and output interpretation](SMALL_VARIANT_CALIBRATION.md#evaluate-a-repeat-bed)
 
 #### The STR reference panel to call dnSTRs
